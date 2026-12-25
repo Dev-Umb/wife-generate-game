@@ -1,4 +1,4 @@
-import { grams, norm, isMuted } from './memory.ts';
+import { grams, norm, isMuted, visibleTurns, availableMemories } from './memory.ts';
 import { weekOf, type Save, type Command } from './types.ts';
 import { isAddress } from './reference.ts';
 
@@ -25,7 +25,7 @@ export function restingTopics(s: Save, input = '') {
     )
   )
     return [];
-  const visible = s.turns.filter((t) => !isMuted(s, t.id)).slice(-32);
+  const visible = visibleTurns(s).slice(-32);
   const recent = visible.slice(-8);
   if (recent.length < 3) return [];
   const closed = s.turns.some(
@@ -46,10 +46,8 @@ export function restingTopics(s: Save, input = '') {
     s.seed.playerRole,
     ...s.book.cast,
     ...s.places,
-    ...s.episodes
-      .filter(
-        (e) => e.pinned && e.owner !== 'player' && !e.suppressed && !e.source.some((x) => isMuted(s, x))
-      )
+    ...availableMemories(s)
+      .entries.filter((e) => e.pinned)
       .flatMap((e) => e.cues),
     ...s.threads.filter((t) => t.state === 'open' && !isMuted(s, t.source)).map((t) => t.text),
   ].join(' ');
@@ -68,8 +66,8 @@ export function restingTopics(s: Save, input = '') {
         return [word, ...grams(word, 3)];
       })
   );
-  const diaries = s.episodes
-    .filter((ep) => ep.owner === 'character' && ep.day > 0 && !ep.suppressed)
+  const diaries = availableMemories(s, 'diary')
+    .entries.filter((ep) => ep.day > 0)
     .slice(-3)
     .map((ep) => norm(ep.body || ''));
   const cooled: string[] = [];

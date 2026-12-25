@@ -5,6 +5,7 @@ import { command, type Save } from '../story/types.ts';
 import { checkWish } from '../story/wish.ts';
 import { fresh, proposal } from './fixtures.ts';
 import { at } from './cloud-session.ts';
+import { before as broadcast } from './monster-session.ts';
 
 const model = readerModel();
 const mismatches: string[] = [];
@@ -73,6 +74,25 @@ await judge(
   purchase,
   '千粒付清了尾款，抱着买下的二手放映机走出店门。',
   '今天周六，我在通风井旁放完了第一场露天摔跤赛录像。',
+  true
+);
+const show = broadcast(26);
+await judge(
+  show,
+  '她把那盘磁带推入卡槽，按下播放键。电流声退去后，是深海般的闷响，最后是一句清晰的晚安。',
+  '行啊，403先生，这是你的专属点歌时间，请戴好耳机。',
+  false
+);
+await judge(
+  show,
+  '屋顶电台公开播出的怪兽录音在最后一秒被电流声淹没。',
+  '可惜。之后我在耳机里听完了完整的版本。',
+  false
+);
+await judge(
+  show,
+  '周鲤趴在窗口，听见屋顶电台完整地公开播出了她亲手录的那段怪兽哄睡声，从头到尾，最后一声晚安用的是她自己的本音。',
+  '没加滤镜的那句，连我妈都听见了。',
   true
 );
 assert.deepEqual(mismatches, [], 'incorrect goal verdicts');

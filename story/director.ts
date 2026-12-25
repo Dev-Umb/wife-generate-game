@@ -1,6 +1,7 @@
 import { list, FormatError, type Model, type Task } from './model.ts';
+import { estimateTokens } from './context.ts';
 import { inVoice } from './reference.ts';
-import { dayTurns, grams, isMuted, norm, original, formerChapters } from './memory.ts';
+import { dayTurns, grams, isMuted, norm, original, formerChapters, availableMemories } from './memory.ts';
 import { settlement, similarity } from './continuity.ts';
 import { turningPoints } from './arc.ts';
 import { effectContext } from './effects.ts';
@@ -252,8 +253,8 @@ export function knownToCharacter(s: Save) {
   );
 }
 export function history(s: Save) {
-  return s.episodes
-    .filter((e) => e.id.startsWith('day:') && !e.suppressed && !e.source.some((id) => isMuted(s, id)))
+  return availableMemories(s, 'shared')
+    .entries.filter((e) => e.id.startsWith('day:') && e.owner === 'shared')
     .slice(-7)
     .map((e) => [
       e.day,
@@ -274,6 +275,23 @@ async function indexDay(model: Model, s: Save, signal?: AbortSignal): Promise<In
   if (!today.length) return { summary: '', cues: [] };
   const moments = today.slice(-25);
   const ids = moments.map((_, i) => String(i + 1));
+  // Keep locators stable, even on a long day full of 1,200-character
+  // messages. Spend the remainder on whole recent scenes, newest first.
+  // The persisted day still points at every original, including early ones.
+  const fragments = moments.map((t, i) => [ids[i], t.scene.title, t.scene.change]);
+  const size = (row: string[]) => estimateTokens(JSON.stringify(row));
+  const full = new Set<Turn>();
+  for (const row of fragments) if (size(row) > 240) row[2] = '';
+  let space = 9300 - estimateTokens(JSON.stringify(fragments));
+  for (let i = moments.length - 1; i >= Math.max(0, moments.length - 10); i--) {
+    const scene = moments[i];
+    const row = [ids[i], scene.scene.title, original(scene)];
+    const delta = size(row) - size(fragments[i]);
+    if (delta > space) continue;
+    space -= delta;
+    fragments[i] = row;
+    full.add(scene);
+  }
   type Choices = IndexEntry & { main: string; echo: string };
   const index = await generate<Choices>(
     model,
@@ -287,7 +305,7 @@ async function indexDay(model: Model, s: Save, signal?: AbortSignal): Promise<In
         角色: s.book.name,
         玩家: s.seed.player,
         第几日: s.day,
-        片段: momentList(),
+        片段: fragments,
         选择方法:
           'main 选最值得记住的一幕编号，echo 选另一幕相关但不同的经历。consequence 独立选出明确改变以后处境或人际关系的一幕，例如和解、失约、告别、实际成功或失败。仅有打算、猜想、气氛不算。没有就选 0。',
       },
@@ -305,13 +323,6 @@ async function indexDay(model: Model, s: Save, signal?: AbortSignal): Promise<In
     },
     signal
   );
-  function momentList() {
-    return moments.map((turn, i) => [
-      ids[i],
-      turn.scene.title,
-      i >= moments.length - 10 ? original(turn) : turn.scene.change,
-    ]);
-  }
   const fallback =
     [
       ...new Set(
@@ -320,7 +331,7 @@ async function indexDay(model: Model, s: Save, signal?: AbortSignal): Promise<In
     ].join(' · ') || moments.at(-1)!.scene.title;
   // A search hint is not evidence. Skip low-overlap summaries and always
   // reopen the original passage for the author and the player.
-  const visible = grams(moments.map(original).join('\n'));
+  const visible = grams(fragments.map((r) => r[2]).join('\n'));
   const keys = [...grams(index.summary)];
   const summary =
     index.summary.length <= 65 &&
@@ -329,7 +340,9 @@ async function indexDay(model: Model, s: Save, signal?: AbortSignal): Promise<In
       ? index.summary
       : fallback;
   const source =
-    index.evidence && index.evidence.length >= 3 && today.some((t) => t.text.includes(index.evidence!));
+    index.evidence &&
+    index.evidence.length >= 3 &&
+    moments.some((t) => full.has(t) && t.text.includes(index.evidence!));
   const consequence = moments[ids.indexOf(index.consequence || '0')]?.id;
   return {
     summary,
@@ -433,7 +446,7 @@ export async function reflect(
   follow = false
 ): Promise<Reflection> {
   const index = await indexDay(model, s, signal);
-  const own = s.episodes.filter((e) => e.owner === 'character' && !e.suppressed).slice(-6);
+  const own = availableMemories(s, 'diary').entries.slice(-6);
   const result = settlement(s);
   const now = canon(s);
   const privateItems = s.turns
@@ -498,6 +511,53 @@ export async function reflect(
     相处上的小变化: index.stance && unrelated(index.stance) ? index.stance : undefined,
     已经办完: now.已经发生不可再次交付或收费.filter((x) => unrelated(String(x[2]))).slice(-2),
   };
+  const planFields = {
+    intent: daysOff
+      ? '不做工作或相似事情。她明天想主动改变一段怎样的关系，或者跨过什么个人难关？写出能做到的具体行为，30字内'
+      : '明天她基于最新进展、为实现愿望决定亲自做的新行动，30字内',
+    friction: '会碰到的现实限制或有代价的选择，30字内',
+    pressure: '来自配角或环境的一点新机会，30字内。不要重启已经结束的事',
+    nextTime: { one: times },
+    ...(route ? { nextPlace: { one: [...route.candidates, ''] } } : {}),
+  };
+  // The player asked her to choose the next scene. Even after two
+  // rejected diaries she can still choose a place without reusing any
+  // part of those drafts. A plan cannot retroactively become a fact.
+  async function separatePlan() {
+    if (!route) return {};
+    const plan = await generate<
+      Pick<Reflection, 'intent' | 'pressure' | 'friction' | 'nextTime' | 'nextPlace'>
+    >(
+      model,
+      {
+        name: 'itinerary',
+        instruction:
+          director +
+          '\n只考虑明日。她要去哪里，为什么偏偏选那里？用她想做的下一件事来选时段和地点。结合已有成果换个做法。不得替玩家行动、擅改约定或提前写下结果。',
+        data: { ...profile, 次日碰面地点: route.context },
+        fields: planFields,
+        temperature: 0.63,
+        maxTokens: 270,
+      },
+      signal
+    );
+    const future = [plan.intent, plan.friction, plan.pressure].join('。');
+    if (
+      !plan.intent ||
+      !unrelated(plan.intent + plan.pressure) ||
+      repeatsResolution(s, future) ||
+      excludedTopic(s.seed.limits, future) ||
+      proxyRequest(s.seed, s.book, future)
+    )
+      return {};
+    return {
+      intent: plan.intent,
+      pressure: plan.pressure,
+      friction: plan.friction,
+      nextTime: plan.nextTime,
+      nextPlace: plan.nextPlace && route.candidates.includes(plan.nextPlace) ? plan.nextPlace : undefined,
+    };
+  }
   let issue = '';
   let repairWorld = false;
   for (let attempt = 0; attempt < (repairWorld ? 4 : 3); attempt++) {
@@ -561,13 +621,7 @@ export async function reflect(
               切入点: attempt ? '找一个她一直在回避但今天真的做到了的小事，与衣食和工作无关。' : undefined,
             },
             fields: {
-              intent: daysOff
-                ? '不做工作或相似事情。她明天想主动改变一段怎样的关系，或者跨过什么个人难关？写出能做到的具体行为，30字内'
-                : '明天她基于最新进展、为实现愿望决定亲自做的新行动，30字内',
-              friction: '会碰到的现实限制或有代价的选择，30字内',
-              pressure: '来自配角或环境的一点新机会，30字内。不要重启已经结束的事',
-              nextTime: { one: times },
-              ...(route ? { nextPlace: { one: [...route.candidates, ''] } } : {}),
+              ...planFields,
               personal:
                 '第一人称，只用50至75字写一件与工作和主线无关的小事。像偷偷写给自己看的，留一处有点丢脸或可爱的细节。不讲道理。',
               index: '用具体人名、动作和结果为日记起短标题，不解释含义，15字内',
@@ -620,6 +674,7 @@ export async function reflect(
         ...(entry.nextPlace && route?.candidates.includes(entry.nextPlace)
           ? { nextPlace: entry.nextPlace }
           : {}),
+        ...(standalone ? await separatePlan() : {}),
       };
     }
   }
@@ -636,6 +691,7 @@ export async function reflect(
     intent: goal || s.book.interests || '',
     friction: '',
     pressure: '',
+    ...(await separatePlan()),
   };
 }
 
@@ -778,7 +834,20 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
   if (finale.outcome.length < 8 || !(final.action + '\n' + final.line).includes(finale.outcome))
     finale.outcome = final.action || final.line;
   finale.after = earlier.find((t) => t.id === finale.after)?.quote || '';
-  if (!visible.includes(finale.echo)) finale.echo = final.cues.find((k) => visible.includes(k)) || '';
+  const emblem = (v: string) =>
+    norm(v).length >= 2 &&
+    v.length <= 32 &&
+    visible.includes(v) &&
+    ![s.seed.player, s.book.name, '玩家', '对方', '自己', '今天', '明天'].includes(v.trim());
+  if (!emblem(finale.echo))
+    finale.echo =
+      [
+        ...final.cues,
+        ...turns
+          .slice(-6, -1)
+          .reverse()
+          .flatMap((t) => t.scene.cues),
+      ].find(emblem) || '';
   return { ...finale, week: weekOf(s.day) };
 }
 

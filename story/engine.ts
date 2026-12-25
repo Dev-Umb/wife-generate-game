@@ -1,15 +1,20 @@
 import { list, FormatError, type Model, type Task } from './model.ts';
 import { inVoice } from './reference.ts';
+import { observeDraft } from './context.ts';
+import { opensAt, todaysMeeting, meetingContext } from './meetings.ts';
 import { addressedGuest, guestScene } from './cast.ts';
 import { soloHistory, wantsReply, localReplyIssue } from './solitude.ts';
 import {
   grams,
+  availableMemories,
+  reopen,
   recall,
   onReturn,
   rememberTurn,
   dayTurns,
   original,
   isMuted,
+  visibleTurns,
   rememberPlayer,
   selectByMeaning,
   type Recalled,
@@ -223,7 +228,7 @@ const fields: Task<Draft>['fields'] = {
 };
 
 function recentTurns(s: Save) {
-  return s.turns.filter((t) => !isMuted(s, t.id)).slice(-4);
+  return visibleTurns(s).slice(-4);
 }
 
 /** After two failed drafts, remove the story's old prose, options and object
@@ -240,6 +245,8 @@ async function shortScene(
   const current = canon(s);
   const previous = final && recentTurns(s).at(-1);
   const resting = restingTopics(s, c.text);
+  const openDay = (c.kind === 'advance' || c.kind === 'continue') && !c.text.trim() && !remote;
+  const leaveProps = openDay && /旧物|物件|原主|凭空取回|已经离场|旧道具|不在手边|这件东西/.test(issue);
   type Cut = Pick<Scene, 'line' | 'action' | 'title' | 'mood' | 'cues' | 'goalStatus'>;
   const image = final
     ? '最后一幕只留主角亲口说给玩家的一句话，旁白留空。用第一人称，说你心里真正愿意或不愿意做的事。不可用第三人称、叙述、动作和引号。'
@@ -281,8 +288,10 @@ async function shortScene(
       达成标志: current.达成标志,
       个人界限: current.明确不可公开,
       约定: current.仍有效的玩家约定或限制,
-      物件去向: current.物件去向,
-      现场已经改变: effectContext(s, c),
+      物件去向: leaveProps ? undefined : current.物件去向,
+      现场已经改变: leaveProps ? undefined : effectContext(s, c),
+      今天的会面: openDay ? meetingContext(s) : undefined,
+      今天打算: openDay ? s.plan.intent : undefined,
       她的安排: current.她曾说过的安排只作意向.filter((x) => !containsTopic(resting, x.她的原话)),
       早前取消: current.已结束的约定,
       眼前的事:
@@ -291,10 +300,9 @@ async function shortScene(
           : '写一件与工作、工具和原有打算无关的小事，让她自己开口。用不同的人际关系和新的兴趣打开局面。',
       外部人物: c.kind === 'act' || c.kind === 'talk' ? undefined : s.book.cast,
       只回应这句话: c.kind === 'talk' ? '就原来的地点，直接说一句答复，不用道具，不引入第三人。' : undefined,
-      改稿要求: issue.replace(
-        /又绕回了已经用过多次的细节「[^」]+」。/g,
-        '这一次完全不谈之前的玩笑和个人习惯。'
-      ),
+      改稿要求: leaveProps
+        ? '新的一天，不触碰道具。让她直接向对方提出一个不同的请求，或主动改变两人之间的距离。'
+        : issue.replace(/又绕回了已经用过多次的细节「[^」]+」。/g, '这一次完全不谈之前的玩笑和个人习惯。'),
       时间跳跃: elapsedDirection(c.text),
       刚刚玩家说: c.text,
     },
@@ -308,10 +316,17 @@ async function shortScene(
       },
       line: final
         ? '她对玩家的回应，可以承认遗憾，40字以内'
-        : c.kind === 'act'
-          ? '用第一人称主动讲一件刚办完的小事，不向玩家提问'
-          : '自然的一句口语，25字内。静默时留空',
-      action: final || remote || c.kind === 'talk' ? { one: [''] } : image + ' 30字以内，一句。',
+        : openDay
+          ? '让人听出她今天主动做了什么选择、心情和昨天哪里不同。用一句陈述给对方开个头，25字内。'
+          : c.kind === 'act'
+            ? '用第一人称主动讲一件刚办完的小事，不向玩家提问'
+            : '自然的一句口语，25字内。静默时留空',
+      action:
+        final || remote || c.kind === 'talk'
+          ? { one: [''] }
+          : openDay
+            ? '用她亲自做的一件新事开场，直接写动作的结果，不要发呆、注视或描写姿势。35字内。'
+            : image + ' 30字以内，一句。',
       title: fields.title,
       mood: fields.mood,
       cues: fields.cues,
@@ -387,6 +402,7 @@ function recordsFor(s: Save, c: Command) {
   return { scope, owed, trail: entrusted ? undefined : trail, entrusted };
 }
 export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], records = recordsFor(s, c)) {
+  selected = reopen(s, selected);
   const { scope, owed, trail, entrusted } = records;
   const record = owed ?? trail ?? entrusted;
   const recent = recentTurns(s);
@@ -445,12 +461,8 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
     !cut && !jumping && (!!scope || !!record || !!witness.quotes.length || needsFacts(c, evidence, memories));
   const past = history(s).filter((d) => !hasRetiredTopic(JSON.stringify(d), retired));
   const safeRecent = recent.filter((t) => !hasRetiredTopic(original(t), retired));
-  const impressions = s.episodes
-    .filter(
-      (e) => e.owner === 'character' && !e.suppressed && e.impression && !isMuted(s, e.impression.source)
-    )
-    .slice(-2)
-    .map((e) => e.impression!.idea);
+  const diary = availableMemories(s, 'diary');
+  const impressions = diary.entries.map(diary.impression).filter(Boolean).slice(-2);
   const beat = pacing(s, c, recent);
   const plan = activePlan(s, resting);
   const lead =
@@ -903,7 +915,7 @@ async function writeSolo(model: Model, s: Save, c: Command, signal?: AbortSignal
 // plan proved impossible. Omit alternatives, rejected drafts and old props.
 function immediateChoice(s: Save, c: Command, wish: string, issue: string) {
   const facts = canon(s);
-  const last = s.turns.filter((t) => !isMuted(s, t.id)).at(-1);
+  const last = visibleTurns(s).at(-1);
   return {
     主角: [s.book.name, s.book.identity, s.book.voice],
     自己的愿望: wish,
@@ -1044,6 +1056,16 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
     task.data = {
       本人: [s.book.name, s.book.voice, s.book.identity, s.book.interests],
       这是自己还在学着面对的事: settlement(s)?.scene.goalProof || s.goal,
+      当前进度:
+        'forecast' in help
+          ? {
+              时段: timeOf(s.period),
+              原文: turningPoints(s)
+                .slice(-3)
+                .map((t) => [t.day, t.quote]),
+              约定: facts.她曾说过的安排只作意向,
+            }
+          : undefined,
       世界规则: facts.不可改写,
       约定和界限: [facts.仍有效的玩家约定或限制, facts.明确不可公开],
       场合: s.remote
@@ -1333,10 +1355,12 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
                           已完成: canon(s).已落定的结果,
                           此刻: [s.remote ? '已分开，不可见面' : s.location, timeOf(s.period)],
                           现状: recentTurns(s)
+                            .filter((t) => t.day === s.day)
                             .map((t) => t.scene.change)
                             .filter((x) => !hasRetiredTopic(x, retired))
                             .slice(-3),
                           刚才的对话: recentTurns(s)
+                            .filter((t) => t.day === s.day)
                             .slice(-1)
                             .map((t) => t.scene.line)
                             .filter((x) => !hasRetiredTopic(x, retired)),
@@ -1386,11 +1410,13 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
         (skipsTime(c.text) ||
           stepsBack(c) ||
           ['advance', 'resolve', 'act', 'divert', 'continue', 'meet', 'quiet', 'talk'].includes(c.kind));
+      const delivery = observeDraft();
       const draft = guest
         ? await guestScene(model, task, s, c, guest, issue, signal)
         : reduce
           ? await shortScene(model, s, c, issue, signal)
-          : await model.ask(
+          : await delivery.ask(
+              model,
               {
                 ...task,
                 data: {
@@ -1402,6 +1428,12 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
                   ...(page && !renewed ? { 玩家看清的原文: page } : {}),
                   ...(record ? { 相关记录: record.context } : {}),
                   ...(continuity ? { 延续至今的变化: continuity } : {}),
+                  ...(['advance', 'continue'].includes(c.kind)
+                    ? {
+                        换日: '这是隔夜后的第一幕。上一次对话已经结束。一起经历过的事可以影响今天的决定，但不能假定人们仍然待在那里或手中还拿着昨天的东西。演出新发生的事。',
+                        今天的会面: !s.remote ? meetingContext(s) : undefined,
+                      }
+                    : {}),
                 },
                 fields:
                   renewed && !s.remote
@@ -1551,25 +1583,21 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
       }
       if (!issue) {
         if (!evidence.some((t) => t.text === proposal.replaces)) proposal.replaces = '';
-        const recalled = new Set(
-          reduce || renewed || (personalHelp && (help.kind === 'question' || help.kind === 'repair'))
-            ? []
-            : (decisive || personalHelp ? memories.slice(0, 2) : memories)
-                .filter((m) => !freelyActing || anchored(m.original))
-                .map((m) => m.id)
-        );
+        const recalled = new Set(delivery.delivered(memories).map((m) => m.id));
         if (!reduce && !renewed && !personalHelp && asking)
           for (const q of witness.quotes) recalled.add('scene:' + q.turn);
         if (record) for (const id of record.ids) recalled.add(id);
+        const ids = guest
+          ? []
+          : pending
+            ? ['scene:' + pending.last.id]
+            : correction
+              ? ['scene:' + correction.receipt.id]
+              : [...recalled];
         return {
           proposal,
-          recalled: guest
-            ? []
-            : pending
-              ? ['scene:' + pending.last.id]
-              : correction
-                ? ['scene:' + correction.receipt.id]
-                : [...recalled],
+          recalled: ids,
+          context: delivery.summary(memories, ids),
           attempts: attempt,
         };
       }
@@ -1635,11 +1663,16 @@ async function morning(s: Save, c: Command, model: Model, progress: Progress, si
       impression,
     });
   s.day++;
-  s.period = expressedPeriod(c.text, true) ?? Math.max(0, times.indexOf(day.nextTime || ''));
+  const meeting =
+    !s.remote && !c.alone && !c.text.trim() && (choose || c.destination)
+      ? todaysMeeting(s, c.destination)
+      : undefined;
+  s.period = expressedPeriod(c.text, true) ?? meeting?.slot ?? Math.max(0, times.indexOf(day.nextTime || ''));
   s.plan = { intent: day.intent, friction: day.friction, pressure: day.pressure };
   if (c.kind === 'advance') {
     if (c.destination) s.location = c.destination;
-    else if (choose && day.nextPlace) s.location = day.nextPlace;
+    else if (choose) s.location = meeting?.place || day.nextPlace || s.location;
+    if (choose && !meeting) s.period = Math.max(s.period, opensAt(s, s.location) ?? 0);
   }
   if (c.kind === 'continue') {
     s.goal = s.chapters.at(-1)!.nextGoal;
@@ -1796,7 +1829,8 @@ export async function play(
   progress(
     c.kind === 'begin' ? '揭开第一幕…' : c.kind === 'resolve' ? '写下这一周的结局…' : '下一幕正在发生…'
   );
-  const { proposal, recalled, attempts } = await writeScene(model, next, c, progress, signal);
+  const rendered = await writeScene(model, next, c, progress, signal);
+  const { proposal, recalled, attempts } = rendered;
   if (!suggestions) proposal.options = [];
   else if (c.kind !== 'resolve' && !proposal.options.length && deferOptions) {
     // The reader can paint and persist the verified scene immediately.
@@ -1826,6 +1860,11 @@ export async function play(
     at: now,
     scene,
     recalled,
+    ...('context' in rendered
+      ? { context: rendered.context }
+      : recalled.length
+        ? { context: observeDraft().summary([], recalled) }
+        : {}),
     attempts,
     model: model.label,
   };

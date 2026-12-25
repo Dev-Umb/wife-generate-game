@@ -2,31 +2,60 @@ import React, { useEffect, useRef, useState } from 'react';
 import { builtInPortrait, paper } from '../services/illustration.ts';
 import type { Emotion } from '../story/types.ts';
 
-/** Only the camera/card moves. Keep the artwork intact. */
+import { useGame } from './ui.tsx';
+import { paperMask } from './matte.ts';
+
+/** The stage may mask plain white paper at display time. Keep the file,
+ * its alpha, its aspect ratio and its data in the archive untouched. */
 function useCutout(src: string) {
-  const [transparent, found] = useState('');
+  const { isolate } = useGame();
+  const [visual, show] = useState<{ src: string; mask?: string }>();
   useEffect(() => {
-    if (!src.startsWith('data:image/png') && !src.startsWith('data:image/webp')) return;
+    show(undefined);
+    if (!/^data:image\/(?:png|webp|jpeg);/i.test(src)) return;
     const image = new Image();
-    let active = true;
+    let active = true,
+      url: string | undefined;
     image.onload = () => {
       if (!active) return;
       const canvas = document.createElement('canvas');
       canvas.width = canvas.height = 12;
-      const ctx = canvas.getContext('2d');
-      ctx?.drawImage(image, 0, 0, 12, 12);
-      const pixels = ctx?.getImageData(0, 0, 12, 12).data;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return;
+      ctx.drawImage(image, 0, 0, 12, 12);
+      const pixels = ctx.getImageData(0, 0, 12, 12).data;
       let clear = 0;
-      if (pixels) for (let i = 3; i < pixels.length; i += 4) if (pixels[i] < 96) clear++;
-      if (clear >= 8) found(src);
+      for (let i = 3; i < pixels.length; i += 4) if (pixels[i] < 96) clear++;
+      if (clear >= 8) {
+        show({ src });
+        return;
+      }
+      if (!isolate || image.naturalWidth > image.naturalHeight * 1.15) return;
+      const ratio = Math.min(1, 1536 / Math.max(image.naturalHeight, image.naturalWidth));
+      const width = (canvas.width = Math.max(1, Math.round(image.naturalWidth * ratio)));
+      const height = (canvas.height = Math.max(1, Math.round(image.naturalHeight * ratio)));
+      ctx.drawImage(image, 0, 0, width, height);
+      const frame = ctx.getImageData(0, 0, width, height);
+      const alpha = paperMask(frame.data, width, height);
+      if (!alpha) return;
+      frame.data.fill(255);
+      for (let i = 0; i < alpha.length; i++) frame.data[i * 4 + 3] = alpha[i];
+      ctx.putImageData(frame, 0, 0);
+      canvas.toBlob((blob) => {
+        if (!active || !blob) return;
+        url = URL.createObjectURL(blob);
+        show({ src, mask: url });
+      });
     };
     image.src = src;
     return () => {
       active = false;
       image.onload = null;
+      if (url) URL.revokeObjectURL(url);
     };
-  }, [src]);
-  return builtInPortrait(src) || transparent === src;
+  }, [src, isolate]);
+  const current = visual?.src === src && (!visual.mask || isolate) ? visual : undefined;
+  return { cutout: builtInPortrait(src) || !!current, mask: current?.mask };
 }
 interface Props {
   background?: string;
@@ -54,7 +83,7 @@ export function Stage({
 }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
-  const cutout = useCutout(portrait);
+  const { cutout, mask } = useCutout(portrait);
   useEffect(() => {
     const stage = ref.current;
     if (!motion || !stage) return;
@@ -115,7 +144,19 @@ export function Stage({
       <div className="light" />
       {portrait && !remote && (
         <div className={'hero ' + (cutout ? 'cutout' : 'cameo')}>
-          <img src={portrait} alt={name || ''} draggable={false} />
+          <img
+            src={portrait}
+            alt={name || ''}
+            draggable={false}
+            style={
+              mask
+                ? {
+                    mask: `url("${mask}") center / contain no-repeat`,
+                    WebkitMask: `url("${mask}") center / contain no-repeat`,
+                  }
+                : undefined
+            }
+          />
           {click && (
             <button
               aria-label="与角色互动"

@@ -221,7 +221,7 @@ export function Artwork(props: ArtworkProps) {
             {kind === 'portrait'
               ? slot
                 ? '未配置时沿用常驻立绘。新立绘外貌可能变化。'
-                : '透明 PNG 会作为独立立绘，带底色的图用动态肖像卡呈现。'
+                : '透明图直接用作立绘。白底图可以在「设置 · 阅读」里选择隐藏底色，其余图片以动态肖像卡呈现。'
               : ''}
           </p>
           <div className="actions minor">

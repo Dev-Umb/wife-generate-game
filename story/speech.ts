@@ -1,6 +1,7 @@
 import type { Command, Save, Scene } from './types.ts';
 import type { Model } from './model.ts';
 import { alternatePast } from './memory.ts';
+import { asksAboutPlans } from './questions.ts';
 
 /** Do this before checking the prose and deriving any facts, so a stage
  * direction is never attributed to the speaker in their memories. */
@@ -109,6 +110,7 @@ export function replyRequest(c: Command) {
   const tail = quotes.at(-1) || c.text;
   const turnBack = /(?:^|[。！…])((?:那|换)?你呢[，,。？?].{1,36}[？?])$/.exec(tail);
   const end = turnBack?.[1] || tail;
+  if (asksAboutPlans(end)) return { kind: 'question' as const, words: end, forecast: true };
   if (alternatePast(tail) && /[?？]/.test(tail)) return { kind: 'question' as const, words: tail };
   if (
     !/[?？]/.test(end) ||
@@ -136,6 +138,8 @@ export function replyDirection(request: NonNullable<ReturnType<typeof replyReque
     case 'repair':
       return '对方受到伤害，想听你道歉。用自己的话回应那份好意和刚才的伤害。你可以认错，也可以不认同并说明理由。不要反过来替对方道歉。不要顺带替人处理别的事，不把未来的计划当成现在。';
     case 'question':
+      if ('forecast' in request && request.forecast)
+        return '对方在问稍后有没有机会。根据现在的进展和实际条件，直接说可不可以或还没定，以及你的理由。没有定下的事不要代替别人承诺。现在没有跳到那个时间。';
       if ('recipient' in request && request.recipient)
         return '对方在核对刚才提及的交接。直接说清东西到底递给了谁，或说明此前只是玩笑、递错、没递成、没看清。分开传讯时不能真的递给对方。不知道就承认不清楚。别换成另一件东西或谁付的钱。';
       if (alternatePast(request.words))

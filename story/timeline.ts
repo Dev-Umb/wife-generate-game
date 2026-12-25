@@ -1,4 +1,4 @@
-import { grams, isMuted, norm, statements } from './memory.ts';
+import { grams, isMuted, visibleTurns, norm, statements } from './memory.ts';
 import { type Save, type Turn, type Scene } from './types.ts';
 import { arrangements, localWeekday } from './episodes.ts';
 
@@ -127,6 +127,13 @@ export function expressedPeriod(text: string, newDay = false) {
         /^(?:今天|我|在|到了|这天|一到|就|又|趁着)*(一早|今早|早上|清早|清晨|早晨|上午|午前|午后|中午|下午|傍晚|黄昏|薄暮|晚上|今晚|夜晚|夜里|深夜|午夜)(?![的要会能])/u
       );
     if (!m && !stated) {
+      if (
+        newDay &&
+        /^(?:我|去|在|到|值夜班|上夜班)/.test(part.trim()) &&
+        /(?:值|上)夜班(?:了|$)/.test(part.trim()) &&
+        !/下班|下了?夜班|不上|不值|不用|不去|刚|了夜班|请假|替我|问|不想/.test(part)
+      )
+        period ??= 4;
       if (newDay && /(?:送|带|买|吃|准备|做)(?:了|一份|来)?(?:早餐|早饭|早点)/.test(part)) period ??= 0;
       continue;
     }
@@ -157,7 +164,7 @@ export function repeatedDelivery(s: Save, text: string, p: Scene) {
     )
   )
     return '';
-  const history = s.turns.filter((t) => !isMuted(s, t.id)).slice(-12);
+  const history = visibleTurns(s).slice(-12);
   const current = grams(p.action + ' ' + p.line);
   for (let i = history.length - 1; i >= 0; i--) {
     const proof = statements(history[i].text).find(

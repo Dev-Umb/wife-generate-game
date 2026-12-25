@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fresh, fake, append, proposal, journal, uniqueScene } from './fixtures.ts';
 import { startTomorrow } from '../story/commands.ts';
-import { morningPlaces } from '../story/director.ts';
+import { morningPlaces, reflect } from '../story/director.ts';
 import { command, lastTurn } from '../story/types.ts';
 import { play } from '../story/engine.ts';
 import { rememberTurn } from '../story/memory.ts';
@@ -86,4 +86,32 @@ test('a known promise holds the meeting place, but not a cancelled one or a priv
   assert.ok(next.remote);
   assert.equal(next.location, s.location);
   assert.ok(!JSON.stringify(far.requests.find((t) => t.name === 'life')!.fields).includes('nextPlace'));
+});
+
+test('following her agenda survives discarded diaries without inheriting a rejected plan', async () => {
+  const s = initial();
+  const model = fake((task) =>
+    task.name === 'life'
+      ? { ...journal, personal: '', intent: '要丢掉的计划', nextPlace: '厨房' }
+      : task.name === 'itinerary'
+        ? {
+            intent: '给老朋友试唱',
+            pressure: '朋友就要离开',
+            friction: '她容易怯场',
+            nextPlace: '排练室',
+            nextTime: '薄暮',
+          }
+        : undefined
+  );
+  const day = await reflect(model, s, undefined, true);
+  assert.equal(day.intent, '给老朋友试唱');
+  assert.equal(day.personal, '');
+  assert.equal(day.nextPlace, '排练室');
+  assert.equal(day.nextTime, '薄暮');
+  assert.equal(model.requests.filter((t) => t.name === 'itinerary').length, 1);
+  assert.doesNotMatch(JSON.stringify(model.requests.at(-1)), /要丢掉的计划/);
+  const explicit = await reflect(model, s);
+  assert.equal(explicit.intent, s.goal);
+  assert.equal(explicit.nextPlace, undefined);
+  assert.equal(model.requests.filter((t) => t.name === 'itinerary').length, 1);
 });

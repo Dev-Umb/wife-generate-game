@@ -11,6 +11,7 @@ import {
 import { list, type Model } from './model.ts';
 import { soloPrefix } from './commands.ts';
 import { exchangeFor } from './exchanges.ts';
+import { questionFocus } from './questions.ts';
 
 /** Partial cues reactivate whole episodes. Private player notes never participate in retrieval. */
 export const norm = (s: string) =>
@@ -152,12 +153,20 @@ export function rememberTurn(t: Turn): Episode {
 export function isMuted(s: Save, id: string) {
   // Even an older backup without per-scene indexes must preserve separation.
   return (
-    s.turns.some((t) => t.id === id && privateTurn(t)) ||
+    s.turns.some((t) => t.id === id && (t.day > s.day || privateTurn(t))) ||
     s.episodes.some((e) => (e.owner === 'player' || e.suppressed || e.supersededBy) && e.source.includes(id))
   );
 }
 export function dayTurns(s: Save) {
-  return s.turns.filter((t) => t.day === s.day && !isMuted(s, t.id));
+  const hidden = hiddenSources(s);
+  return s.turns.filter((t) => t.day === s.day && !hidden.has(t.id));
+}
+
+/** Bulk readers share one visibility pass. Never cache this across
+ * requests: a player can disable an original or switch branches. */
+export function visibleTurns(s: Save) {
+  const hidden = hiddenSources(s);
+  return s.turns.filter((t) => !hidden.has(t.id));
 }
 
 export interface Recalled {
@@ -168,6 +177,10 @@ export interface Recalled {
   cues: string[];
   /** Include the actual transcript rather than letting an abstract stand in for it. */
   original: string;
+  /** Pointers only. The prose and ownership are read from this save again
+   * at the writing boundary, never trusted from an earlier search. */
+  sources?: string[];
+  via?: 'local' | 'index' | 'place';
 }
 export const isPlan = (thread: Thread) =>
   thread.state === 'open' &&
@@ -208,8 +221,106 @@ export function hiddenSources(s: Save) {
   const banned = new Set(
     s.episodes.filter((e) => e.owner === 'player' || e.suppressed || e.supersededBy).flatMap((e) => e.source)
   );
-  for (const t of s.turns) if (privateTurn(t)) banned.add(t.id);
+  for (const t of s.turns) if (privateTurn(t) || t.day > s.day) banned.add(t.id);
   return banned;
+}
+
+type Readable = Episode & { owner: Recalled['owner'] };
+/** The player's journal is a different reader. Search, reflection and the
+ * actor all start from the same current, admissible set of sources. A
+ * stale or partial list of references is not a shorter valid episode. */
+export function availableMemories(s: Save, purpose: 'actor' | 'shared' | 'diary' = 'actor') {
+  const hidden = hiddenSources(s);
+  const turns = new Map(s.turns.map((t, i) => [t.id, { t, i }]));
+  const entries = s.episodes.filter((e): e is Readable => {
+    if (e.owner === 'player' || e.suppressed || e.supersededBy || e.notedAt || e.day > s.day) return false;
+    if (purpose === 'shared' && e.owner === 'character') return false;
+    if (purpose === 'diary' && e.owner !== 'character') return false;
+    if (!e.source.length)
+      return !!e.body && (e.owner === 'character' || (e.owner === 'shared' && e.day === 0));
+    if (e.owner === 'character' || e.body !== undefined) return false;
+    let previous = -1;
+    for (const id of e.source) {
+      const entry = turns.get(id);
+      if (!entry || hidden.has(id) || entry.t.day !== e.day || entry.i <= previous) return false;
+      previous = entry.i;
+    }
+    return true;
+  });
+  const index = new Map(entries.map((e) => [e.id, e]));
+  function resolve(id: string, via: Recalled['via'] = 'index'): Recalled | undefined {
+    const ep = index.get(id);
+    if (!ep) return;
+    return {
+      id,
+      via,
+      sources: [...ep.source],
+      owner: ep.owner,
+      day: ep.day,
+      title: ep.title,
+      cues: ep.cues,
+      original: ep.body ?? ep.source.map((k) => original(turns.get(k)!.t)).join('\n\n'),
+    };
+  }
+  function impression(ep: Episode) {
+    if (ep.owner !== 'character' || !index.has(ep.id) || !ep.impression) return;
+    const { source, quote, idea } = ep.impression;
+    const witness = turns.get(source)?.t;
+    if (
+      witness &&
+      witness.day === ep.day &&
+      !hidden.has(source) &&
+      quote.length >= 3 &&
+      witness.text.includes(quote)
+    )
+      return idea;
+  }
+  return { entries, hidden, resolve, impression };
+}
+
+/** Only IDs survive a selection step. Never reuse selected text, even if
+ * the corresponding ID also exists on a different branch. */
+export function reopen(s: Save, selected: Pick<Recalled, 'id'>[], budget = 2300) {
+  if (!selected.length) return [];
+  const { resolve } = availableMemories(s);
+  const seen = new Set<string>(),
+    result: Recalled[] = [];
+  for (const { id } of selected) {
+    const value = resolve(id);
+    if (
+      !value ||
+      value.id === 'origin' ||
+      value.original.length > budget ||
+      !value.original ||
+      result.some((e) => e.id === id) ||
+      value.sources!.some((k) => seen.has(k))
+    )
+      continue;
+    value.sources!.forEach((k) => seen.add(k));
+    result.push(value);
+    budget -= value.original.length;
+    if (result.length === 2) break;
+  }
+  return result;
+}
+
+/** Public, read-only provenance for the reader. Resolve recorded IDs
+ * without replaying a search today. Reject future, private, unavailable
+ * and superseded material, even for a hand-edited import. */
+export function replaySources(s: Save) {
+  const { entries } = availableMemories(s, 'shared');
+  const episodes = new Map(entries.filter((e) => e.id !== 'origin').map((e) => [e.id, e]));
+  const positions = new Map(s.turns.map((t, i) => [t.id, i]));
+  return (turn: Turn) => {
+    const position = positions.get(turn.id);
+    if (position === undefined || privateTurn(turn)) return [];
+    return [...new Set(turn.recalled)].flatMap((id) => {
+      const ep = episodes.get(id);
+      if (!ep || ep.day > turn.day || ep.source.some((t) => (positions.get(t) ?? Infinity) >= position))
+        return [];
+      return [ep];
+    });
+  };
 }
 /** A message sent from a place is not a visit together. Use the very
  * same visibility rules on the map and when recalling an earlier visit. */
@@ -255,7 +366,16 @@ export function onReturn(s: Save): Recalled | undefined {
   const text = original(last);
   if (text.length > 1050) return;
   const { id, cues, day } = rememberTurn(last);
-  return { id, cues, day, title: last.scene.title, owner: 'shared', original: text };
+  return {
+    id,
+    cues,
+    day,
+    title: last.scene.title,
+    owner: 'shared',
+    original: text,
+    via: 'place',
+    sources: [last.id],
+  };
 }
 export function recall(
   s: Save,
@@ -264,15 +384,9 @@ export function recall(
   budget = 3000,
   accept?: (ep: Episode, text: string) => boolean
 ): Recalled[] {
-  const banned = hiddenSources(s);
+  const { entries, hidden: banned } = availableMemories(s);
   const seen = new Set(recent.map((t) => t.id));
-  const pool = s.episodes.filter(
-    (e): e is Episode & { owner: 'shared' | 'character' | 'about' } =>
-      e.owner !== 'player' &&
-      !e.suppressed &&
-      !e.source.some((x) => banned.has(x)) &&
-      (e.pinned || !e.source.length || !e.source.every((id) => seen.has(id)))
-  );
+  const pool = entries.filter((e) => e.pinned || !e.source.length || !e.source.every((id) => seen.has(id)));
   if (!pool.length) return [];
   const terms = grams(query);
   const focus = norm(query);
@@ -299,7 +413,7 @@ export function recall(
     const relation = linked(e);
     return relation ? [relation.topic.id, ...e.source] : e.source;
   };
-  const raw = new Map(s.turns.map((t) => [t.id, original(t)]));
+  const raw = new Map(s.turns.filter((t) => !banned.has(t.id)).map((t) => [t.id, original(t)]));
   const texts = pool.map(
     (e) =>
       e.body ??
@@ -401,6 +515,8 @@ export function recall(
       day: ep.day,
       cues: ep.cues,
       original: texts[i],
+      via: 'local',
+      sources: [...ids],
     });
     budget -= texts[i].length;
     ids.forEach((id) => sources.add(id));
@@ -436,7 +552,6 @@ export function rememberPlayer(s: Save, t: Turn, replaces = '') {
   s.episodes.push({ id, day: t.day, owner: 'about', title: text.slice(0, 82), source: [t.id], cues: keys });
 }
 
-type Readable = Episode & { owner: Recalled['owner'] };
 /** Keep some room for an early clue even after weeks of new entries. Match
  * compact indexes only. An unrelated daily transcript is never sent here. */
 function shortlist(candidates: Readable[], query: string, day?: number) {
@@ -453,7 +568,7 @@ function shortlist(candidates: Readable[], query: string, day?: number) {
     for (const { e } of priority) {
       if (!match(e) || subset.has(e)) continue;
       subset.add(e);
-      if (!--count) break;
+      if (--count <= 0) break;
     }
   };
   add((e) => !!e.pinned, 8);
@@ -477,6 +592,7 @@ export async function selectByMeaning(
   progress: Progress,
   signal?: AbortSignal
 ): Promise<Recalled[]> {
+  query = questionFocus(query);
   const day = recollectionDay(s, query);
   if (
     s.turns.length < 2 ||
@@ -486,15 +602,7 @@ export async function selectByMeaning(
       ))
   )
     return [];
-  const hidden = hiddenSources(s);
-  const candidates = s.episodes.filter(
-    (ep): ep is Readable =>
-      ep.owner !== 'player' &&
-      !ep.suppressed &&
-      !ep.supersededBy &&
-      !ep.source.some((id) => hidden.has(id)) &&
-      ep.id !== 'origin'
-  );
+  const candidates = availableMemories(s).entries.filter((ep) => ep.id !== 'origin');
   const pool = shortlist(candidates, query, day);
   if (!pool.length) return [];
   progress('在回忆里寻找线索…');
@@ -510,41 +618,44 @@ export async function selectByMeaning(
           今天: s.day,
           提到的日期: day && day > 0 ? day : undefined,
           玩家输入: query,
-          索引: pool.map((e, i) => [String(i + 1), e.owner, e.day, e.title.slice(0, 85), e.cues.slice(0, 6)]),
+          // Only the routing index is compacted, never the archived
+          // source. An imported cue can be as long as a whole transcript.
+          索引: pool.map((e, i) => [
+            String(i + 1),
+            e.owner,
+            e.day,
+            [...e.title].slice(0, 55).join(''),
+            e.cues.slice(0, 6).map((c) => [...c].slice(0, 18).join('')),
+          ]),
         },
         fields: { ids: list('能提供证据的片段编号字符串，无则空', 0, 2) },
       },
       signal
     );
     signal?.throwIfAborted();
-    const selected: Recalled[] = [];
+    const selected: Pick<Recalled, 'id'>[] = [];
+    const current = availableMemories(s);
     const seen = new Set<string>();
     let left = 2300;
     for (const key of answer.ids) {
       if (!/^\d{1,2}$/.test(key)) continue;
-      const e = pool[Number(key) - 1];
+      const e = current.entries.find((ep) => ep.id === pool[Number(key) - 1]?.id);
       if (!e || e.source.some((id) => seen.has(id)) || selected.some((m) => m.id === e.id)) continue;
-      const text = episodeText(s, e);
+      const text = current.resolve(e.id)?.original;
       if (!text) continue;
       // If a whole day cannot fit, resolve the chosen day back to its
       // strongest matching child scenes. Never split a quote mid-sentence.
-      const choices = text.length <= left ? [{ ep: e, raw: text }] : childScenes(s, e, candidates, query);
+      const choices =
+        text.length <= left ? [{ ep: e, raw: text }] : childScenes(s, e, current.entries, query);
       for (const { ep, raw } of choices) {
         if (selected.length >= 2 || !raw || raw.length > left || ep.source.some((id) => seen.has(id)))
           continue;
-        selected.push({
-          id: ep.id,
-          owner: ep.owner,
-          title: ep.title,
-          cues: ep.cues,
-          day: ep.day,
-          original: raw,
-        });
+        selected.push({ id: ep.id });
         left -= raw.length;
         ep.source.forEach((id) => seen.add(id));
       }
     }
-    return selected;
+    return reopen(s, selected);
   } catch {
     signal?.throwIfAborted();
     return []; // Local association search still runs when the selector is unavailable.

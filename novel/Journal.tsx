@@ -9,8 +9,9 @@ import {
   privateTurn,
   playerView,
   chapterSources,
+  replaySources,
 } from '../story/memory.ts';
-import { lastTurn, newId, timeOf, type Episode, type Save } from '../story/types.ts';
+import { lastTurn, newId, timeOf, type Episode, type Save, type Turn } from '../story/types.ts';
 import { expressionNames } from '../services/illustration.ts';
 import { exportText, Field, pad, Panel, Tabs, useGame, type Amend } from './ui.tsx';
 
@@ -22,6 +23,7 @@ const tabs = {
   character: '角色私记',
   archive: '画册',
 };
+const paths = { local: '线索联想', index: '索引回读', place: '故地重访', source: '原文查证' };
 export type JournalTab = keyof typeof tabs;
 interface Props {
   s: Save;
@@ -46,6 +48,35 @@ export function publicTranscript(s: Save, includeSolo = false) {
   }
   return body.join('\n');
 }
+function Sources({ s, t, from }: { s: Save; t: Turn; from: ReturnType<typeof replaySources> }) {
+  const [open, show] = useState(false);
+  const links = from(t);
+  if (!links.length) return null;
+  return (
+    <div className="past-sources">
+      <button className="bare" aria-expanded={open} onClick={() => show(!open)}>
+        {open ? '收起关联原文' : '查看关联原文'} · {links.length}
+      </button>
+      {open && (
+        <div className="original">
+          <small>当时调取过、现在仍可查的片段。私记留在各自的手账中。</small>
+          {links.map((e) => {
+            const path = t.context?.via[e.id];
+            return (
+              <section key={e.id}>
+                <small>
+                  {e.day ? '第 ' + pad(e.day) + ' 日' : '相遇以前'}　{tabs[e.owner]}
+                  {path && ' · ' + paths[path]}
+                </small>
+                <p>{episodeText(s, e)}</p>
+              </section>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 export function Journal({ s, amend, close, start = 'log' }: Props) {
   const { run } = useGame();
   const [tab, pick] = useState<JournalTab>(start);
@@ -55,15 +86,21 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
   const [includeSolo, setIncludeSolo] = useState(false);
   const [editing, edit] = useState('');
   const [index, newIndex] = useState(false);
+  const [usedOnly, showUsed] = useState(false);
   const [active, select] = useState<string>('');
   const [removing, remove] = useState('');
   const [branchAt, choosePage] = useState('');
   const match = (text: string) => norm(text).includes(norm(phrase));
   const current = lastTurn(s);
+  const from = React.useMemo(() => replaySources(s), [s]);
+  const read = current.context?.window;
+  const used = new Set(current.recalled);
+  const count = s.episodes.filter((e) => e.owner === tab && used.has(e.id)).length;
   const entries = s.episodes
     .filter(
       (e) =>
         e.owner === tab &&
+        (!usedOnly || used.has(e.id)) &&
         (!index || !e.id.startsWith('scene:')) &&
         (!phrase || match([e.title, ...e.cues, episodeText(s, e)].join(' ')))
     )
@@ -113,6 +150,7 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
           pick(k);
           search('');
           newIndex(false);
+          showUsed(false);
           reveal(false);
           choosePage('');
           select('');
@@ -231,6 +269,7 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
                         {s.book.name}　「{t.scene.line}」
                       </p>
                     )}
+                    <Sources s={s} t={t} from={from} />
                     {t.id !== current.id &&
                       (branchAt === t.id ? (
                         <div className="branch-prompt">
@@ -258,12 +297,34 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
             </>
           ) : (
             <>
-              {tab === 'shared' && (
-                <label className="option-line">
-                  <input type="checkbox" checked={index} onChange={(e) => newIndex(e.target.checked)} />
-                  只看整日索引和前篇
-                </label>
-              )}
+              <div className="memory-filters">
+                {tab === 'shared' && (
+                  <label className="option-line">
+                    <input
+                      type="checkbox"
+                      checked={index}
+                      onChange={(e) => {
+                        newIndex(e.target.checked);
+                        showUsed(false);
+                      }}
+                    />
+                    只看整日索引和前篇
+                  </label>
+                )}
+                {(count > 0 || usedOnly) && (
+                  <label className="option-line">
+                    <input
+                      type="checkbox"
+                      checked={usedOnly}
+                      onChange={(e) => {
+                        showUsed(e.target.checked);
+                        newIndex(false);
+                      }}
+                    />
+                    只看本幕调取的 {count} 条
+                  </label>
+                )}
+              </div>
               {tab === 'about' && (
                 <p className="hint">
                   角色从你亲口说过的话里记下了这些细节。有变化时直接告诉对方。更正后旧话仍可回看，不再用作当前事实。
@@ -276,11 +337,18 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
               )}
               {tab !== 'player' && (
                 <p className="hint">
-                  点开可读完整原文。「本幕调取」表示模型看过这段记忆。停用后排除原文和包含它的索引，不会改写历史、已经衍生的故事或物品。
+                  点开可读完整原文。「本幕调取」标出这次写作或查证用到的片段。停用后排除原文和包含它的索引，不会改写历史、已经衍生的故事或物品。
+                  {read && read.dropped > 0 && (
+                    <> 本幕给新对话留出空间，暂时略去 {read.dropped} 条背景或旧对话。原文仍在手账里。</>
+                  )}
                 </p>
               )}
               {entries.map((e) => {
-                const off = e.suppressed || (e.owner !== 'player' && e.source.some((id) => isMuted(s, id)));
+                const off =
+                  e.suppressed ||
+                  !!e.supersededBy ||
+                  (e.owner !== 'player' && e.source.some((id) => isMuted(s, id)));
+                const path = current.context?.via[e.id];
                 const turning =
                   e.consequence && !off ? s.turns.find((t) => t.id === e.consequence) : undefined;
                 return (
@@ -293,7 +361,7 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
                       <small>
                         {e.day ? '第 ' + pad(e.day) + ' 日' : '相遇以前'}　
                         {e.id.startsWith('day:') ? '日记索引' : e.id.startsWith('scene:') ? '片段' : ''}
-                        {current.recalled.includes(e.id) && <b>本幕调取</b>}
+                        {used.has(e.id) && <b>本幕调取{path && ' · ' + paths[path]}</b>}
                         {off && <b>{e.supersededBy ? '已更正' : '已停用'}</b>}
                         {e.pinned && <Pin />}
                       </small>

@@ -1,5 +1,6 @@
 import {
   alternatePast,
+  availableMemories,
   countedObjects,
   declarativeText,
   grams,
@@ -12,6 +13,7 @@ import { FormatError, type Model } from './model.ts';
 import { timeOf, type Command, type Emotion, type Save, type Turn } from './types.ts';
 import { disputesScene, matchesSubject, namingSubject } from './testimony.ts';
 import { disclosure } from './episodes.ts';
+import { asksOriginal, questionFocus, recallingAdvice } from './questions.ts';
 
 const asksPastGuess = (text: string) =>
   /(?:当时|那次|那回|当初|上次|之前|那晚|刚才).{0,5}猜(?:的|过|了|成|是)|你(?:当时|那时|那次|那晚|那天|上次|最初)[^。？！]{0,20}猜(?:我|的|过|了|成|是)/.test(
@@ -21,25 +23,19 @@ const asksPastGuess = (text: string) =>
 /** Reserve the small answer context for questions about joint experience.
  * “昨天我去了海边。今天去不去？” still needs an actual decision. */
 export function asksForEvent(s: Save, c: Command) {
-  const formerGuess = asksPastGuess(c.text);
+  const q = questionFocus(c.text);
+  const formerGuess = asksPastGuess(q);
   if (
     c.kind !== 'talk' ||
-    alternatePast(c.text) ||
-    disputesScene(c.text) ||
-    (!formerGuess && /你猜|猜猜/.test(c.text)) ||
-    /以后想|假设|要不要|可不可以|愿意吗|更正|先别说|别告诉|怎么办|该怎么|你会怎么|怎么才能|怎么才好|怎么做才|怎么用|怎么去|要怎么|假如|如果明天/.test(
-      c.text
-    )
+    alternatePast(q) ||
+    disputesScene(q) ||
+    (!formerGuess && /你猜|猜猜/.test(q)) ||
+    /以后想|假设|要不要|可不可以|愿意吗|更正|先别说|别告诉|你会怎么|怎么才能|怎么才好|怎么做才|假如|如果明天/.test(
+      q
+    ) ||
+    (/怎么办|该怎么|怎么用|怎么去|要怎么/.test(q) && !recallingAdvice(q))
   )
     return false;
-  const quotes = [...c.text.matchAll(/[“「『"]([^”」』"\n]+)[”」』"]/gu)];
-  // In dialogue a correction to an old fact may be followed by a
-  // separate question about the future. Don't answer the correction.
-  const last = quotes.at(-1)?.[1];
-  const q =
-    quotes.length > 1 && last && /[?？]/.test(last) && /(?:打算|准备|想去|要[去哪排找]|会去)/.test(last)
-      ? last
-      : c.text;
   // Questions about the character's own life use the normal selector:
   // a private episode may predate the first shared scene.
   if (
@@ -67,7 +63,7 @@ function narrator(q: string) {
   if (asksPastGuess(q) && /你.{0,25}猜/.test(q)) return /[?？].+[?？]/.test(q) ? undefined : '你';
   const refs = [
     ...q.matchAll(
-      /([我你])(?:当时|刚才|那天|上次|以前|之前|自己|亲口)?(?:为什么|为啥)?(?:说|答应|提到|告诉|讲过|许诺|写过)/g
+      /([我你])(?:当时|刚才|那天|上次|昨天|昨晚|以前|之前|自己|亲口)?(?:为什么|为啥)?(?:说|答应|提到|告诉|讲过|许诺|写过)/g
     ),
   ].map((m) => m[1]);
   return new Set(refs).size === 1 ? refs[0] : undefined;
@@ -417,6 +413,19 @@ async function resolvesAmbiguity(
       norm(p).includes(exact) &&
       (norm(p).includes(norm(quote)) || norm(playerAsAddressed(p)).includes(norm(quote)))
   );
+  if (same && !speaker && objectQuestion(focusedQuestion(c.text))) {
+    // A model can extract the right noun while reciting an unrelated
+    // sentence. If the independent reading isolates the same short
+    // object verbatim, the two readings agree on a safe answer.
+    const phrase = result.evidence.trim();
+    if (
+      norm(quote).includes(exact) &&
+      exact.length <= 18 &&
+      !/[我你他她，。？！“”]|若是|假如|如果|也许|或许|好像|可能|没有|并非/.test(phrase)
+    ) {
+      return { mention: phrase };
+    }
+  }
   if (same || speaker) return same;
   // In a single witnessed action the player can introduce an object and
   // the narrator can describe it with a different determiner. Both
@@ -468,6 +477,12 @@ export async function recallEvent(model: Model, s: Save, c: Command, signal?: Ab
   };
 }
 
+function objectQuestion(q: string) {
+  return (
+    /什么|哪个|哪件|哪样/.test(q) &&
+    !/为什么|怎么|原话|原文|完整|理由|原因|还有|分别|哪几|几样|几种|后来呢|为啥|谁|什么时间|什么地方/.test(q)
+  );
+}
 async function readMoments(
   model: Model,
   s: Save,
@@ -532,7 +547,7 @@ async function readMoments(
             现在问: two ? focus : focusedQuestion(c.text),
             需要答复: two
               ? '有两个问题。逐项按提示编号找最直接的证据，再合成一句话。问当时猜什么就摘猜想本身。问其实是什么就找后来的揭晓，看双方的原话。'
-              : '直接回答，只说有据可查的部分',
+              : '直接回答，只说有据可查的部分。同一句问了对象和动作时，摘出包含双方信息的连续短语，回答两者。',
             人称:
               speaker === '我'
                 ? '过往片段已经转成你回答时的人称。请直接沿用过往片段里的你我，称玩家为你，称自己为我。只复述与问题有关的部分。'
@@ -567,7 +582,15 @@ async function readMoments(
         );
         const source = sources.length === 1 ? sources[0] : sources.find((t) => t === pool[Number(key) - 1]);
         if (!source) return;
-        if (speaker !== '我' && ![...grams(quote)].some((w) => norm(a.line).includes(w))) return;
+        // A missing locator on a one-object question may be recovered
+        // by a second, independent extract below. It cannot excuse a
+        // reply that borrows words from a different scene.
+        if (
+          speaker !== '我' &&
+          ![...grams(quote)].some((w) => norm(a.line).includes(w)) &&
+          !(key === '0' && !speaker && !two && objectQuestion(focusedQuestion(c.text)))
+        )
+          return;
         return source;
       };
       const oldGuess =
@@ -598,7 +621,13 @@ async function readMoments(
           a.second === '0' &&
           (!second || !(await resolvesAmbiguity(model, s, c, second, a.extra, 2, signal))))
       ) {
-        if (!two) return;
+        if (!two) {
+          if (!i && !first && a.quote) {
+            fix = '摘录或答复没有与原文编号对应上。忽略先前草稿。请先找原文，再回答所问的细节。';
+            continue;
+          }
+          return;
+        }
         fix =
           '有一问摘的只是问题背景。找有答案的那句，尤其注意相邻两句的问答。每段摘录必须对应它的原文编号。没有证据就空着。';
         continue;
@@ -619,6 +648,10 @@ async function readMoments(
         if (two) return;
         a.line = verified.mention + '。';
         a.quote = verified.mention;
+      }
+      if (!speaker && !two && ![...grams(norm(a.quote))].some((w) => norm(a.line).includes(w))) {
+        fix = '回答必须包含所选原文的关键词，别附加其他片段里的内容。';
+        continue;
       }
       let cited = [...new Set(second ? [first, second] : [first])];
       if (
@@ -649,6 +682,28 @@ async function readMoments(
         if (sentence && sentence.length <= 70 && !/[？?]/u.test(sentence) && /[。！!]$/.test(sentence))
           a.line = sentence.trim();
       }
+      // Preserve the whole predicate for "who was doing what", even
+      // when the selector only highlighted its subject. A precise old
+      // quote is a source for this answer, not a scene to act out again.
+      const full = first.scene.line;
+      if (!two && speaker === '你' && full && norm(full).includes(norm(a.quote))) {
+        const compound =
+          /(?:什么|哪种|谁|哪个|哪位).{0,14}(?:做|干|在|说|叫|吃|拿|看|唱|写|读|画|想|送).{0,6}(?:什么|谁|哪|啥)/.test(
+            c.text
+          );
+        if (asksOriginal(c.text) && full.length <= 90) a.line = full;
+        else if (compound && !/假如|要是|如果|除非|只有|尽管|不管|倘若/.test(full)) {
+          const units = full.match(/[^，。！？!?,；;\n]+/gu) ?? [];
+          const clause = units.find((x) => norm(x).includes(norm(a.quote)));
+          if (
+            clause &&
+            norm(clause).length >= 2 &&
+            norm(clause) !== norm(full) &&
+            !/^(?:若是|难道)/.test(clause)
+          )
+            a.line = clause.trim() + '。';
+        }
+      }
       // If a short factual question caused the writer to repeat the
       // speaker's entire old reply, keep just the substantiated sentence.
       // This avoids having to reopen a settled scene merely to vary prose.
@@ -666,12 +721,7 @@ async function readMoments(
       // Short object answers are often followed by speculation about
       // where a second object went. No second question, no extra claim.
       const brief = focusedQuestion(c.text);
-      if (
-        !two &&
-        !speaker &&
-        /什么|哪个|哪件|哪样/.test(brief) &&
-        !/为什么|怎么|原话|原文|完整|理由|原因|还有|分别|哪几|几样|几种|后来呢/.test(brief)
-      ) {
+      if (!two && !speaker && objectQuestion(brief)) {
         const sentence = a.line.match(/^[^。！!？?\n]+[。！!]/u)?.[0];
         if (
           sentence &&
@@ -714,16 +764,8 @@ export async function missingMemory(model: Model, s: Save, c: Command, signal?: 
     { text: s.seed.relation },
     { text: s.seed.premise },
     { text: s.book.relation },
-    ...s.episodes
-      .filter(
-        (e) =>
-          e.owner === 'shared' &&
-          e.day === 0 &&
-          e.body &&
-          !e.suppressed &&
-          !e.supersededBy &&
-          !e.source.some((id) => isMuted(s, id))
-      )
+    ...availableMemories(s, 'shared')
+      .entries.filter((e) => e.owner === 'shared' && e.day === 0 && e.body)
       .map((e) => ({ text: e.body!, id: e.id })),
   ].filter((p) => date === undefined && p.text && (!subject || p.text.includes(subject)));
   const sources: Array<{ text: string; id?: string }> = [];

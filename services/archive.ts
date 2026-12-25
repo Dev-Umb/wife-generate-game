@@ -116,6 +116,20 @@ const turn = z.object({
   text,
   scene,
   recalled: tags,
+  context: z
+    .object({
+      via: z.record(id, z.enum(['local', 'index', 'place', 'source'])),
+      window: z
+        .object({
+          input: z.int().nonnegative(),
+          reserved: z.int().nonnegative(),
+          dropped: z.int().nonnegative(),
+          recent: z.int().nonnegative(),
+          compacted: yes,
+        })
+        .optional(),
+    })
+    .optional(),
   at: z.number(),
   model: text,
   attempts: z.int().min(1).max(20),

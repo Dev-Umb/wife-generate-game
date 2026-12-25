@@ -1,4 +1,4 @@
-import { isMuted, grams, formerChapters } from './memory.ts';
+import { isMuted, visibleTurns, grams, formerChapters, availableMemories } from './memory.ts';
 import { activePlan, restingTopics, openingContext } from './attention.ts';
 import { settlement, changesSubject, stepsBack } from './continuity.ts';
 import { skipsTime } from './timeline.ts';
@@ -7,6 +7,7 @@ import { solo, travelInProse } from './commands.ts';
 import { stage, departures } from './setting.ts';
 import type { Model } from './model.ts';
 import { finalWindow, needsResult, stageRequest } from './payoff.ts';
+import { asksAboutPlans } from './questions.ts';
 
 /** The first reply to an opening may just be a greeting. Let the writer
  * and reader distinguish it from the player creating a real opportunity.
@@ -132,6 +133,7 @@ export function initiative(s: Save, c: Command) {
     return false;
   if (finalWindow(s, c) || stageRequest(s, c)) return false;
   if (arrivalBeat(s, c) || afterAttempt(s, c)) return false;
+  if (c.kind === 'talk' && asksAboutPlans(c.text)) return false;
   if (['act', 'continue', 'resolve'].includes(c.kind) || stepsBack(c)) return true;
   const last = turningPoints(s).at(-1);
   const stagnant = s.day - (last?.day ?? s.day - dayOf(s.day) + 1) >= 2;
@@ -260,8 +262,8 @@ export function agencyContext(s: Save, c: Command) {
   const resting = restingTopics(s, c.text);
   const pivots = turningPoints(s);
   const closed = !!departures(c.text).length;
-  const latest = s.turns.filter((t) => !isMuted(s, t.id)).at(-1);
-  const origin = s.episodes.find((e) => e.id === 'origin' && !e.suppressed && e.owner === 'character');
+  const latest = visibleTurns(s).at(-1);
+  const origin = availableMemories(s, 'diary').entries.find((e) => e.id === 'origin');
   const last = pivots.at(-1);
   const missed = s.day - (last?.day ?? s.day - dayOf(s.day) + 1);
   return {

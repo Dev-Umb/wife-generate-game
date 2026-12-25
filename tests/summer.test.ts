@@ -171,6 +171,36 @@ test('object lookup may link two literal spans in one turn. The index alone cann
   assert.equal(await recallEvent(model, s, input(39)), undefined);
   assert.equal(focusedQuestion(input(37).text), '第四天我在暖房桌上重画那幅画时，比第一次多添了什么？');
 });
+test('two readers can recover an object from the original when the first reply recalls unrelated banter', async () => {
+  const s = before(37);
+  const draft = {
+    first: '0',
+    second: '0',
+    quote: '伞柄上加了两只歇脚的小鸟',
+    extra: '',
+    line: '你先把那晚的谜底揭了，我再盘算换什么。画得挺用心，但这只鸟要是能飞进我杯子里，我就信你是认真的。',
+    title: '伞柄',
+    mood: 'calm',
+  };
+  const run = (evidence: string) =>
+    recallEvent(
+      fake((t) =>
+        t.name === 'recollection'
+          ? draft
+          : t.name === 'verify_memory'
+            ? { evidence, relation: 'answers' }
+            : undefined
+      ),
+      s,
+      input(37)
+    );
+  const result = await run('两只歇脚的小鸟');
+  assert.equal(result?.reply.line, '两只歇脚的小鸟。');
+  assert.deepEqual(result?.ids, [turns[28].id]);
+  assert.equal(await run('三只燕子'), undefined);
+  mute(s, 28);
+  assert.equal(await run('两只歇脚的小鸟'), undefined);
+});
 test('a dated invitation can be quoted or rebased, never revived from an excluded memory', async () => {
   const named = before(46);
   named.turns[44].scene.line = '明早七点，明日香车站。我等你。';

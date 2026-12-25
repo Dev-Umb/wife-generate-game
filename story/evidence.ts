@@ -1,4 +1,14 @@
-import { grams, isMuted, isPlan, norm, statements, original, type Recalled } from './memory.ts';
+import {
+  grams,
+  isMuted,
+  visibleTurns,
+  isPlan,
+  norm,
+  statements,
+  original,
+  availableMemories,
+  type Recalled,
+} from './memory.ts';
 import { settlement } from './continuity.ts';
 import { receipts, lifeEvents } from './timeline.ts';
 import { nameIn } from './testimony.ts';
@@ -11,6 +21,7 @@ import { departures } from './setting.ts';
 import { effects, observed } from './effects.ts';
 import { replyRequest, replyDirection } from './speech.ts';
 import { isAddress } from './reference.ts';
+import { questionFocus } from './questions.ts';
 
 /** Distinguish what was shown from what was merely depicted. Never scan
  * an unshared solo note for the subject of the drawing. */
@@ -149,8 +160,15 @@ export function personalTopics(s: Save, c: Command) {
   const asking = /记不记|还记|刚才|那个|那件|那天|忘了|你记|之前|上回|上次|第一次|第一天|当时/.test(c.text);
   const quiet = ['advance', 'continue', 'divert', 'move', 'meet', 'act', 'resolve'].includes(c.kind);
   const recent = s.turns.slice(-3).filter((t) => !isMuted(s, t.id));
+  // On arrival at work, a tool in the player's job description can be
+  // part of the setting. Its nickname or the story behind it can still
+  // rest. All the usual ownership and repeated-action checks still run.
+  const arriving =
+    ['advance', 'move', 'meet', 'continue'].includes(c.kind) &&
+    /值班|值夜班|上班|开工|上工|当班|接班|工作|上夜班/.test(c.text);
   const important = [
     s.goal,
+    arriving ? s.seed.playerRole : '',
     s.book.premise,
     s.seed.premise,
     ...s.threads.filter((t) => isPlan(t) && !isMuted(s, t.source)).map((t) => t.text),
@@ -185,6 +203,7 @@ export function personalTopics(s: Save, c: Command) {
       w.length > 3 &&
       !/的|作|吧|我|你|名字|东西|今天|时候|这里|不要|一起|之前|地方|那个|这个|喜欢|什么/.test(suffix) &&
       !c.text.includes(suffix) &&
+      !important.includes(suffix) &&
       !s.goal.includes(suffix) &&
       !s.book.world.includes(suffix)
     )
@@ -193,13 +212,14 @@ export function personalTopics(s: Save, c: Command) {
   return [...new Set(retired)].filter((w) => !s.location.includes(w) && !isAddress(s, w)).slice(-20);
 }
 export function needsFacts(c: Command, evidence: Turn[], memories: Recalled[]) {
+  const query = questionFocus(c.text);
   return (
     c.kind === 'talk' &&
     !!(evidence.length || memories.some((m) => m.owner === 'shared' || m.owner === 'about')) &&
     /记得|记不记|想起|我说过|上次|那次|当时|那[件个本段张天]|叫什么|叫啥|谁画|哪天|当初|忘了|曾经|之前|我最|我家|你了解我/.test(
-      c.text
+      query
     ) &&
-    /[？?]|记得|记不记|想起|是什么|叫啥|叫什么|哪天|当初|忘了/.test(c.text)
+    /[？?]|记得|记不记|想起|是什么|叫啥|叫什么|哪天|当初|忘了/.test(query)
   );
 }
 const kinship = [
@@ -248,9 +268,9 @@ export function unsupportedClaim(s: Save, c: Command, line: string) {
     s.seed.relation,
     s.seed.premise,
     s.book.relation,
-    ...s.turns.filter((t) => !isMuted(s, t.id)).map((t) => t.text),
-    ...s.episodes
-      .filter((e) => e.owner === 'shared' && e.day === 0 && !e.suppressed)
+    ...visibleTurns(s).map((t) => t.text),
+    ...availableMemories(s, 'shared')
+      .entries.filter((e) => e.owner === 'shared' && e.day === 0)
       .map((e) => e.body || ''),
   ];
   const cues = [...grams(match[1])].filter(
@@ -486,7 +506,7 @@ export async function readBack(
   signal?: AbortSignal,
   trail?: { context: Record<string, unknown>; quotes: string[] }
 ) {
-  const ref = s.turns.filter((t) => !isMuted(s, t.id)).slice(-5);
+  const ref = visibleTurns(s).slice(-5);
   // A legacy draft can contradict an earlier, confirmed handover. A reader
   // pointing it out is not asking us to perpetuate the inconsistent shot.
   const { last, held, receipt } = disputedItem(s, c) ?? {};

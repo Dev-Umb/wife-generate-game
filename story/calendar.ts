@@ -1,5 +1,6 @@
 import { norm, grams } from './memory.ts';
 import { timeOf, type Seed, type Book } from './types.ts';
+import { timeSlot } from './meetings.ts';
 
 /** Parse explicit recurring time clauses from the author's world. Keep
  * the original rule next to the window. Only veto an immediate event
@@ -20,6 +21,20 @@ const periods: [RegExp, number[]][] = [
 export function windows(seed: Seed, book: Book) {
   const all: Window[] = [];
   for (const source of new Set([seed.world, seed.rules, book.law].flatMap((x) => x.split(/[。！？\n；]/)))) {
+    // An explicit list of slots can be tighter than the approximate
+    // light/time windows below. Retain its subject for disambiguation.
+    const exclusive = source.match(/^([^，,]{1,24})只在([^，,]{2,16}?)(?:才会|才|会)?(正式[^，,]{2,16})$/);
+    if (exclusive) {
+      const names = exclusive[2].split(/和|与|或|、/);
+      const valid = names.map(timeSlot);
+      if (
+        names.every((x) => /^(?:凌晨|清晨|早上|早晨|上午|中午|下午|傍晚|晚上|夜晚|夜里|深夜)$/.test(x)) &&
+        valid.every((n) => n !== undefined)
+      ) {
+        all.push({ source, activity: exclusive[1] + exclusive[3], valid });
+        continue;
+      }
+    }
     const clause = source.match(
       /^(?:[^，]*，)?([^，]{1,30}(?:时|期间|以后|过后|之后|之前|才能|才会)|(?:每天|每逢|每到|只在|只限|只有|每)[^，]{1,14})[，,：](.+)$/
     );
@@ -71,7 +86,7 @@ export function scheduleIssue(seed: Seed, book: Book, period: number, draft: str
     const activity = grams(rule.activity, 3);
     for (const passage of draft.flatMap((x) => x.split(/[。！？\n]/))) {
       if (
-        !/(?:正在|正要|准备|当场|开始|已经|举行|举办|开幕|进行|宣布|播报|播出|开放|响起|上演|登台|入场|揭晓|开场|出发|开赛|开演)/.test(
+        !/(?:正在|正要|准备|当场|开始|已经|举行|举办|开幕|进行|宣布|播报|播出|正式播|开放|响起|上演|登台|入场|揭晓|开场|出发|开赛|开演)/.test(
           passage
         )
       )

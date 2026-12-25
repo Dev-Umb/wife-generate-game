@@ -276,9 +276,18 @@ export function travelInProse(s: Save, c: Command, pending?: Purpose[]) {
       // Compound subjects convey the player's movement. They cannot
       // silently end a separation, or turn quoted speech into a trip.
       if (!s.remote) {
-        const together = spoken.match(/^我(?:跟着?|和|同|与)/)?.[0];
+        const together = spoken.match(/^我(?:跟着?|和|同|与|带着?|领着?|陪着?|拉着|牵着)/)?.[0];
         const partner = together && companion(s).find((p) => spoken.startsWith(together + p));
-        if (together && partner) spoken = '我们' + spoken.slice(together.length + partner.length);
+        if (together && partner) {
+          const tail = spoken.slice(together.length + partner.length);
+          // “带她走进” reports arrival. “带她去吧” and
+          // “带她去看电影” can still be mere proposals.
+          if (
+            !/^我(?:带|领|陪|拉|牵)/.test(together) ||
+            /^(?:一起|一块儿?|一道)?(?:来到了?|走进|走到|前往|抵达|回到|赶到|去了|到了)/.test(tail)
+          )
+            spoken = '我们' + tail;
+        }
         spoken = spoken.replace(/^我们(?:俩|两个)?(?:一起|一块儿?|一道)?/u, '我们');
       }
       if (/^我(?!们?的)/.test(spoken)) playerSubject = true;
@@ -330,7 +339,7 @@ export function travelInProse(s: Save, c: Command, pending?: Purpose[]) {
             .filter(
               (x) =>
                 text.startsWith(x) &&
-                (/^(?:$|了|去|看|坐|替|等|帮|给|买|吃|请|打|听|迎|借|取|接|拿|找|问|上班|休息|干活|工作|值班|整理|交|陪|送|守|修|读|试|聊|敲|学习?|练|上课|租|跑|玩|逛|游|参观|准备|参加|报名|拜访|取回|散步|打听|办|做|画|写|跳|唱|跟随|拍)/.test(
+                (/^(?:$|了|去|看|坐|替|等|帮|给|买|吃|请|打|听|迎|借|取|接|拿|找|问|上班|休息|干活|工作|值班|值夜班|上夜班|整理|交|陪|送|守|修|读|试|聊|敲|学习?|练|上课|租|跑|玩|逛|游|参观|准备|参加|报名|拜访|取回|散步|打听|办|做|画|写|跳|唱|跟随|拍)/.test(
                   text.slice(x.length)
                 ) ||
                   (/^[和跟与同]/.test(text.slice(x.length)) && meets(s, text.slice(x.length))))

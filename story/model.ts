@@ -1,4 +1,5 @@
 import type { TextConfig, ArtConfig } from './types.ts';
+import { packContext, type ContextRead } from './context.ts';
 
 export const localDefaults: TextConfig = {
   provider: 'llama',
@@ -39,6 +40,8 @@ export interface Task<T> {
   fields: Fields<T>;
   temperature?: number;
   maxTokens?: number;
+  /** Local observation only. The callback is never sent to a provider. */
+  onContext?: (receipt: ContextRead) => void;
 }
 export interface Model {
   label: string;
@@ -249,7 +252,13 @@ export function createModel(config: TextConfig, relay = askAimon): Model {
           ? '所有字段必填。enum 必须从可选字符串中原样取一个值，编号也用字符串。array 必须是字符串数组。返回符合如下 JSON Schema 的实例，不能返回定义本身：' +
             JSON.stringify(spec)
           : '字段说明：' + JSON.stringify(task.fields));
-      const prompt = JSON.stringify(task.data);
+      const { prompt, receipt } = packContext(task.data, {
+        system,
+        declaration: provider === 'gemini' || provider === 'llama' ? JSON.stringify(spec) : undefined,
+        output: task.maxTokens ?? 1250,
+        capacity: provider === 'llama' ? 16384 : 65536,
+      });
+      task.onContext?.(receipt);
       const temperature = task.temperature ?? 0.85;
       let raw: string | undefined;
       if (provider === 'aimon') {

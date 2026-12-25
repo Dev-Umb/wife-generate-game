@@ -16,6 +16,7 @@ export interface Preferences {
   text: TextConfig;
   art: ArtConfig;
   motion: boolean;
+  isolate: boolean;
   suggestions: boolean;
 }
 const session = 'after-seven.apis';
@@ -29,7 +30,7 @@ function load<T>(store: Storage, key: string, fallback: T): T {
 }
 type Keys = Record<string, { endpoint: string; value: string }>;
 export function getPreferences(): Preferences {
-  const fallback = { text: localDefaults, art: artDefaults, motion: true, suggestions: true };
+  const fallback = { text: localDefaults, art: artDefaults, motion: true, isolate: true, suggestions: true };
   try {
     const prefs = { ...fallback, ...load(localStorage, session, fallback) };
     const secrets = load<Keys>(sessionStorage, session, {});
@@ -53,6 +54,7 @@ function putPreferences(p: Preferences) {
       text: { ...p.text, key: '' },
       art: { ...p.art, key: '' },
       motion: p.motion,
+      isolate: p.isolate,
       suggestions: p.suggestions,
     })
   );
@@ -147,6 +149,7 @@ export function PreferencesPanel({ close, apply }: { close: () => void; apply: (
   const [text, setText] = useState(game.text);
   const [art, setArt] = useState(game.art);
   const [motion, setMotion] = useState(game.motion);
+  const [isolate, setIsolate] = useState(game.isolate);
   const [suggestions, setSuggestions] = useState(game.suggestions);
   const [tab, tabTo] = useState<keyof typeof modes>('story');
   const [status, report] = useState('');
@@ -168,7 +171,7 @@ export function PreferencesPanel({ close, apply }: { close: () => void; apply: (
         if (c.provider !== 'gemini' && c.provider !== 'local' && c.provider !== 'aimon') endpoint(c.base);
         if (c.provider !== 'gradio' && !c.model.trim()) throw new Error('模型名不能为空');
       }
-      const p = { text, art, motion, suggestions };
+      const p = { text, art, motion, isolate, suggestions };
       putPreferences(p);
       apply(p);
       close();
@@ -237,6 +240,13 @@ export function PreferencesPanel({ close, apply }: { close: () => void; apply: (
       )}
       {tab === 'read' && (
         <>
+          <label className="option-line">
+            <input type="checkbox" checked={isolate} onChange={(e) => setIsolate(e.target.checked)} />
+            让白底立绘融入场景
+          </label>
+          <p className="hint">
+            只在舞台上隐藏人物周围的纯白色。若浅色发丝或衣角被遮住，关闭后恢复肖像卡。原图始终保留。
+          </p>
           <label className="option-line">
             <input type="checkbox" checked={motion} onChange={(e) => setMotion(e.target.checked)} />
             逐字阅读与卡片动效

@@ -1,4 +1,4 @@
-import { grams, norm, isMuted } from './memory.ts';
+import { grams, norm, isMuted, visibleTurns } from './memory.ts';
 import { weekOf } from './types.ts';
 import { phaseShift, timeIssue } from './timeline.ts';
 import { solo } from './commands.ts';
@@ -234,6 +234,56 @@ function pullsTwice(prev: Turn | undefined, s: Save, c: Command, action: string)
   return false;
 }
 
+/** A character can have the same job, place, keepsake or hobby tomorrow.
+ * An interrupted gesture with yesterday's incidental prop needs a bridge. */
+export function carriesOver(s: Save, c: Command, action: string) {
+  if (!['advance', 'continue'].includes(c.kind) || s.remote || !action) return false;
+  const prior = s.turns.filter((t) => t.day === s.day - 1 && !t.remote && !isMuted(s, t.id));
+  const ongoing = [
+    s.goal,
+    s.book.look,
+    s.seed.appearance,
+    c.text,
+    ...s.items.map((i) => i.label),
+    ...s.threads.filter((t) => t.state === 'open' && !isMuted(s, t.source)).map((t) => t.text),
+  ].join(' ');
+  for (const line of action.split(/[。！？\n]/)) {
+    if (
+      /昨[晚天夜]|上次|想起|回忆|带来|带回|随身|保存|留下|从.{0,7}(包|兜|柜|箱)|又买|新买|重新|照旧|老样子/.test(
+        line
+      )
+    )
+      continue;
+    if (
+      /(?:刚才|刚刚|方才)(?:还|那|没|未|正|说|提到|被)/.test(line) &&
+      !c.text &&
+      prior
+        .slice(-3)
+        .some((t) => t.scene.cues.some((w) => w.length >= 2 && line.includes(w) && !ongoing.includes(w)))
+    )
+      return true;
+    for (const match of line.matchAll(
+      /(?:把|拿起|继续|接着|夹起|舀起|拨弄|端起|推开|搅动|捏着|盯着|放下|收起)(?:那|这|手里那|刚才那)[个把杯碗份枚只颗张条片串块支勺瓶盘盒本件]([\p{Script=Han}]{2,12})/gu
+    )) {
+      const rest = match[1];
+      for (const t of prior.slice(-6)) {
+        const prop = t.scene.cues.find(
+          (w) => w.length >= 2 && rest.startsWith(w) && t.scene.action.includes(w)
+        );
+        if (!prop || ongoing.includes(prop)) continue;
+        if (
+          !prior.some(
+            (x) =>
+              /留着|放好|保存|收好|收进|留给|明天|下次|带回/.test(x.scene.action + x.scene.line) &&
+              (x.scene.action + x.scene.line).includes(prop)
+          )
+        )
+          return true;
+      }
+    }
+  }
+  return false;
+}
 function accidentIssue(s: Save, c: Command, a: string) {
   // A confession about yesterday is not a second accident in this shot.
   const mishap =
@@ -346,6 +396,9 @@ export function stepsBack(c: Command) {
     )
   );
 }
+function questionRun(s: Save, turns: Turn[]) {
+  return turns.length >= 2 && turns.slice(-2).every((t) => t.day === s.day && question(t.scene.line));
+}
 export function pacing(s: Save, c: Command, tail: Turn[] = s.turns.slice(-4)) {
   const tired = repeatFocus(tail, s);
   const staticSet = tail.length === 4 && tail.every((t) => t.location === s.location);
@@ -358,7 +411,7 @@ export function pacing(s: Save, c: Command, tail: Turn[] = s.turns.slice(-4)) {
     phaseShift(tail, c.text) ||
     changesSubject(c) ||
     /快进|直接跳过/.test(c.text);
-  const avoidQuestion = tail.length >= 2 && tail.slice(-2).every((t) => question(t.scene.line));
+  const avoidQuestion = questionRun(s, tail);
   return {
     累次出现的线索: tired,
     转换: intervention,
@@ -506,6 +559,8 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
     return '玩家已经按时抵达，不能改成迟到。写见面后当下的反应。';
   const drift = clockIssue(s.period, scene.action, s);
   if (drift) return drift;
+  if (carriesOver(s, c, scene.action))
+    return '已经换日。昨日的对话和摆弄物件的动作已经结束，不能让她仍然握着同一件东西。略过旧物，从今天新发生的变化写起。';
   const setting = settingIssue(s, c, scene);
   if (setting) return setting;
   if (/明晚早场|明早晚场|今晚早场|清晨的夕阳|午夜的太阳刚刚升起/.test(prose))
@@ -650,7 +705,7 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
     } else if (handoffByMessage(scene.line))
       return '双方分开，玩家无法当场接过或品尝东西。改为向远处的玩家报告你这边实际发生的事，或约个见面的时间。';
   }
-  const tail = s.turns.filter((t) => !isMuted(s, t.id)).slice(-7);
+  const tail = visibleTurns(s).slice(-7);
   const recent = tail.slice(-3);
   if (pullsTwice(recent.at(-1), s, c, scene.action))
     return '上一幕已取出同一物件。此刻它不在包或口袋里。略去这个动作，直接回应玩家。';
@@ -760,12 +815,7 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
     if (norm(scene.line).length > 5 && similarity(scene.line, old.line) > 0.62)
       return '这句对白已经说过。换个角度回应，别再索要同一个答案';
   }
-  if (
-    c.kind !== 'resolve' &&
-    question(scene.line) &&
-    tail.length >= 2 &&
-    tail.slice(-2).every((t) => question(t.scene.line))
-  )
+  if (c.kind !== 'resolve' && question(scene.line) && questionRun(s, tail))
     return '已经连续提问，改用明确的行动或陈述作结';
   return '';
 }

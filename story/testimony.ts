@@ -1,5 +1,6 @@
 import {
   alternatePast,
+  availableMemories,
   declarativeText,
   grams,
   hiddenSources,
@@ -15,6 +16,8 @@ import { weekOf, type Command, type Emotion, type Save, type Turn } from './type
 import { FormatError, type Model } from './model.ts';
 import { namingSubject, exchangeFor } from './exchanges.ts';
 import { appointmentFor, localWeekday } from './episodes.ts';
+import { asksOriginal, questionFocus } from './questions.ts';
+import { todaysMeeting } from './meetings.ts';
 
 export interface Quote {
   turn: string;
@@ -30,9 +33,11 @@ export interface Testimony {
   kinOwner?: '玩家' | '角色';
   seat?: { person: '你' | '我'; place: string };
   weekday?: { original: string; now: string };
+  meetingTime?: string;
   attendance?: { goal: string; offerId: string };
   /** One unambiguous, already-spoken response to a dated invitation. */
   appointmentReply?: 'literal' | 'relative';
+  repeatLine?: boolean;
 }
 // Assign explicit recollections to the original speaker. A plan spoken on D2
 // for "tomorrow" stays a D2 quote, not a new promise every morning.
@@ -55,6 +60,12 @@ export function nameIn(text: string) {
     /(?:叫(?:做)?|取名(?:叫|为)?|外号(?:叫|是)?|名字(?:叫|是))\s*[“「『《"‘']([^”」』》"’'\n]{2,20})[”」』》"’']/
   );
   if (quoted) return quoted[1];
+  // In “那辆车叫小满，是妈妈给起的名” the second clause
+  // disambiguates 叫 from calling, summoning or asking someone to act.
+  const named = text.match(
+    /(?:这|那|我[家的]|你[家的])[^，。！？“”\n]{1,12}?叫([\p{L}\p{N}·]{2,10})[，,。]\s*(?:是|由)?[^，。！？]{0,10}?(?:取|起|想)(?:的|了这个|的这个)(?:名|外号)/u
+  );
+  if (named && !/^(?:我|他|她|你|什么|谁|人来)/.test(named[1])) return named[1];
   return text.match(
     /(?:它叫|他叫|她叫|叫做|取名(?:叫|为)?|名叫|外号(?:叫|是)?|名字(?:叫|是))\s*([\p{L}\p{N}·]{2,8})(?=$|[，。！？\s,.!])/u
   )?.[1];
@@ -134,9 +145,69 @@ export function disputesScene(q: string) {
 const tomorrowAt =
   /明([日天早晚晨])(?=(?:早上|上午|中午|下午|晚上|凌晨|傍晚|清晨)?[、，,：:\s]*[一二两三四五六七八九十\d]{1,3}(?:点|[:：]\d{1,2}))/;
 
+/** The previous answer is a cue, never evidence. A short follow-up
+ * may use one public original, looked up again under current rules. */
+function followUp(s: Save, query: string): Testimony | undefined {
+  const turn = s.turns.at(-1);
+  if (
+    !turn ||
+    turn.day !== s.day ||
+    turn.kind !== 'talk' ||
+    !turn.recalled.length ||
+    isMuted(s, turn.id) ||
+    !interrogative.test(turn.text) ||
+    !turn.scene.line ||
+    recollectionDay(s, query) !== undefined ||
+    /不记得|记不清|忘了|不知道|没印象/.test(turn.scene.line)
+  )
+    return;
+  const name =
+    asksName.test(turn.text) &&
+    /^(?:那|可|还有|所以|到底|它的|他的|她的|这次|那个)*(?:名字|名字叫啥|叫什么|名儿|外号|怎么称呼)(?:呢|哪|啊|到底是什么|来着|是什么)?[?？]/.test(
+      query.replace(/^[“「『"\s]+/u, '')
+    );
+  const verbatim =
+    asksOriginal(query) &&
+    /(?:你说|你当时|你的原话|你那句|你讲|再念)/.test(query) &&
+    /(?:你说|你当时|你讲|你告诉|你把)/.test(turn.text) &&
+    /(?:它|这句|那句|那段|原话呢|当时|刚才|那时)/.test(query);
+  if (!name && !verbatim) return;
+  const date = recollectionDay(s, turn.text);
+  const { entries } = availableMemories(s, 'shared');
+  const ids = new Set(entries.filter((e) => turn.recalled.includes(e.id)).flatMap((e) => e.source));
+  const once = s.turns.slice(0, -1).filter((t) => ids.has(t.id) && (date === undefined || date === t.day));
+  if (name) {
+    const names = once.flatMap((t) => {
+      const text = declarativeText(t.text),
+        word = nameIn(text);
+      return word ? [{ word, t, text }] : [];
+    });
+    if (names.length === 1) {
+      const { t, text, word } = names[0];
+      return { quotes: [quoteSource(t, '玩家', text)], exact: [word] };
+    }
+  }
+  if (verbatim) {
+    const cue = grams(turn.scene.line);
+    const matches = once.filter(
+      (t) =>
+        t.scene.line.length <= 90 &&
+        [...grams(t.scene.line)].some(
+          (w) => cue.has(w) && !/[我你她他它们]|怎么|什么|那么|是不是|没有|真的|一个|那种|这种|当时/.test(w)
+        )
+    );
+    if (matches.length === 1) {
+      const t = matches[0];
+      return { quotes: [quoteSource(t, '角色', t.scene.line)], exact: [t.scene.line], repeatLine: true };
+    }
+  }
+}
 export function testimony(s: Save, c: Command): Testimony {
-  const query = c.text;
+  const query = questionFocus(c.text);
   const empty: Testimony = { quotes: [], exact: [] };
+  const linked =
+    c.kind === 'talk' && !alternatePast(query) && !disputesScene(query) ? followUp(s, query) : undefined;
+  if (linked) return linked;
   const requested = recollectionDay(s, query);
   if (
     !interrogative.test(query) ||
@@ -203,6 +274,31 @@ export function testimony(s: Save, c: Command): Testimony {
   // to its answer, not to the first matching number anywhere that day.
   const literal = /原话|逐字|一字不差|原句/.test(query) && /约好|约会|约定|见面|邀约|碰头/.test(query);
   const waiting = when && /谁.{0,4}等.{0,3}谁/.test(query);
+  if (
+    when &&
+    !waiting &&
+    !literal &&
+    !seating &&
+    !asksOriginal(query) &&
+    (!requested || requested === s.day - 1) &&
+    /约|见面|碰头|散步|约定/.test(query) &&
+    !/改约|更正|改口|取消|重约|明天约|换个时间/.test(query)
+  ) {
+    const meeting = todaysMeeting(s);
+    if (meeting && !s.places.some((p) => query.includes(p) && !meeting.place.includes(p))) {
+      const { turn, time, place, activity } = meeting;
+      const wantsPlan = /干什么|做什么|干嘛|干啥|为了什么|什么事|来干/.test(query);
+      return {
+        quotes: [quoteSource(turn, '角色', turn.scene.line), quoteSource(turn, '玩家', turn.text)],
+        exact: [
+          time,
+          ...(/哪儿|哪里|地点|在哪/.test(query) ? [place] : []),
+          ...(wantsPlan && activity ? [activity] : []),
+        ],
+        meetingTime: time,
+      };
+    }
+  }
   if (
     day &&
     (literal || waiting) &&
@@ -409,6 +505,13 @@ export function missingAnswer(e: Testimony, line: string) {
     if (e.attendance && !(answers(who) && /我/.test(line)))
       return '要说清两个人各自去做什么，别忘记谁坐在哪儿。你是说话的角色，用我指自己，用你指玩家。';
   }
+  if (
+    e.meetingTime &&
+    /明(?:天|日|早|晚|晨)(?=(?:早上|上午|中午|下午|晚上|凌晨)?[，、\s]*[一二两三四五六七八九十\d]{1,3}(?:点|[:：]))/.test(
+      line
+    )
+  )
+    return '注意约定是在昨天说的。请按现在的日期回答，只用「' + e.meetingTime + '」。';
   if (e.weekday && e.weekday.now !== e.weekday.original && line.includes(e.weekday.original))
     return '那是过去的相对日期。以今天为准，只说「' + e.weekday.now + '」。';
   if (e.relation) {
@@ -492,14 +595,14 @@ export async function recallLine(
   w: Testimony,
   signal?: AbortSignal
 ): Promise<Reply | undefined> {
-  if (c.kind === 'talk' && w.appointmentReply) {
+  if (c.kind === 'talk' && (w.appointmentReply || w.repeatLine)) {
     const source = s.turns.find((t) => t.id === w.quotes[0]?.turn && !isMuted(s, t.id));
     if (!source || source.scene.line !== w.quotes[0].text) return;
     const { title, mood, line } = source.scene;
     return {
       title,
       mood,
-      line: w.appointmentReply === 'literal' ? line : line.replace(tomorrowAt, '今$1'),
+      line: w.appointmentReply === 'relative' ? line.replace(tomorrowAt, '今$1') : line,
     };
   }
   if (
@@ -545,7 +648,7 @@ export async function recallLine(
                   w.attendance.goal,
                 ]
               : undefined,
-            日期以今天为准: w.weekday?.now,
+            日期以今天为准: w.meetingTime ?? w.weekday?.now,
             现在玩家问: c.text,
             必须逐字包含: [
               ...w.exact,

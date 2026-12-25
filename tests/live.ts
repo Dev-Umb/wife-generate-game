@@ -1,6 +1,7 @@
 /**
  * Integration exercise with real generated prose. Run separately from unit tests.
- * No API keys are read, no remote services are contacted.
+ * Defaults to local inference. An explicitly selected Aimon model uses
+ * the game's loopback relay. This script reads no API keys.
  */
 import assert from 'node:assert/strict';
 import { readerModel } from './reader-model.ts';

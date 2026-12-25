@@ -135,6 +135,11 @@ export interface Turn {
   text: string;
   scene: Scene;
   recalled: string[];
+  /** IDs, routes and counts only. No hidden text or serialized prompt. */
+  context?: {
+    via: Record<string, 'local' | 'index' | 'place' | 'source'>;
+    window?: { input: number; reserved: number; dropped: number; recent: number; compacted: boolean };
+  };
   at: number;
   model: string;
   attempts: number;

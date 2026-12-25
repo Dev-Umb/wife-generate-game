@@ -152,6 +152,50 @@ export function paidExchange(goal: string, text: string) {
     .some((part) => !pending.test(part) && (sale.test(part) || payment.test(part)));
 }
 
+/** A successful local preview doesn't tell us who else received it.
+ * Only gate explicitly public transmissions. An ordinary audition, or
+ * a goal to keep something off the air, must not acquire new conditions.
+ * Evidence of a complete personal listen cannot come from a later replay. */
+export function publicTransmission(goal: string, text: string) {
+  const required = goal
+    .split(/[。！？\n；]/)
+    .find(
+      (x) =>
+        /公开(?:地)?(?:播出|播放|播送|放映|放送|转播|直播)|正式(?:公播|公映)|向(?:公众|全[城校村镇市体楼]).{0,6}(?:播出|播放|播送|放映|转播|直播)/.test(
+          x
+        ) &&
+        !/(?:不想|拒绝|不让|禁止|避免|不曾|无需|不必|别|不要|阻止|取消).{0,12}(?:公开|正式|向全)|(?:公开|正式).{0,9}(?:不算|也不行)/.test(
+          x
+        )
+    );
+  if (!required) return true;
+  const sent =
+    /公开(?:地)?(?:播|放|转播|直播)|公播|公映|正式(?:播|放映|放送|直播)|(?:广播|电台|电视台|全[城校村镇市楼]|直播间|公共频道|大喇叭|收音机|公共频段).{0,18}(?:播|放送|传出|响起|响遍|传来|传到)|(?:放映|播放|播出|播送|响彻|传遍|传到|传进|传向).{0,10}(?:全[城校村镇市楼]|千家万户|每一户|听众|各家各户)|(?:上了|通过|经由|来自|从).{0,9}(?:电台|广播|公共频道|公共频段|直播间).{0,9}(?:传|放|响|听)/;
+  const heard = /听(?:见|到|完)|亲耳/.test(required);
+  const full = /完整|全程|从头到尾|整段/.test(required);
+  // Keep adjacent confirmation together, but never join a public failure
+  // to a private success, a plan to a result or a rehearsal to a premiere.
+  const parts = text.split(
+    /(?:[。！？；\n，,]|^)(?:随后|后来|接着|这才|只好|转而|但|却|然而|可惜|私下|单独|关掉|结束后|节目结束|散场后|试播|试听|试看|重播时)/
+  );
+  return parts.some((part) => {
+    if (
+      !sent.test(part) ||
+      /还没|尚未|没(?:有|能)?(?:公开|播|听|传|放)|差一点|[？?]|(?:准备|计划|等到|打算|假如|如果|希望|明天|将要|即将|等着).{0,14}(?:播|放映|公映)|淹没|盖住|中断|没听清|听不清|缺了|少了|失败|未能|断掉/.test(
+        part
+      )
+    )
+      return false;
+    if (heard && !/(?:听见|听到|听着|听完|听清|听过|听了|亲耳|听得)/.test(part)) return false;
+    return (
+      !full ||
+      /完整|全程|整段|整场|整部|全曲|一字不漏|一秒不差|没.{0,4}(?:落下|漏|少)|从头.{0,10}(?:尾|最后)|从.{1,9}到.{0,6}(?:尾|最后)/.test(
+        part
+      )
+    );
+  });
+}
+
 /** A single shared word can refer to a component or merely to the end
  * of an event. For a proposed success only, ask a fresh reader to find
  * the observable effect, without showing the other two verdicts. */
@@ -162,7 +206,8 @@ async function resultSentence(
   basis: string,
   signal?: AbortSignal
 ) {
-  if (!paidExchange(s.goal, passages.map((t) => t.原文).join('。'))) return;
+  const text = passages.map((t) => t.原文).join('\n');
+  if (!paidExchange(s.goal, text) || !publicTransmission(s.goal, text)) return;
   const check = await model.ask<{ observed: string; missing: string; kind: string }>(
     {
       name: 'outcome',
@@ -224,7 +269,7 @@ export async function checkWish(model: Model, s: Save, c: Command, p: Scene, sig
       temperature: 0.05,
       maxTokens: 250,
       instruction: `判定一名人物的愿望。只评价她本人在新片段里确实做完或明确表态的部分。挑出愿望不可缺少的一个完成条件，找到能直接证明它的原文。
-角色在现场造成的实际结果、她亲口明确讲述自己办完的事，都可作为证据。身在现场、准备工具、事情结束、打扫现场、让别人完成，都不能证明她本人完整参与。对手方、付费、用途、时长都是必要条件，不能更换。没有明说或直接演出的细节不能脑补。
+角色在现场造成的实际结果、她亲口明确讲述自己办完的事，都可作为证据。身在现场、准备工具、事情结束、打扫现场、让别人完成，都不能证明她本人完整参与。对手方、付费、用途、时长、公开范围和传播媒介都是必要条件，不能更换或把两次不同尝试拼成一次成功。没有明说或直接演出的细节不能脑补。
 这是小说。相邻句里她对整件事明确报成、现场也有相符的最终效果且没有反证，可选 fulfilled，留给复核者核实。报成不能代替缺失的时长、见证人、对价、特定目的地或其他硬条件。
 每句有编号，basis 只选直接证明完成条件、放弃或延期的那一句的编号，不能选概述愿望、顺手收拾、计划或打算。没有证据选 0，判 no_evidence。
 fulfilled 她本人已经达到全部条件。abandoned 她明确永久放弃。postponed 她明确决定延期到本周之后。“改天”“今天算了”、中途退缩但仍有机会选 part_only。未完成或只是部分完成标 part_only。别人做的标 wrong_person。`,

@@ -55,6 +55,16 @@ interface ShelfProps {
 // Fixed local archives only. The query string cannot supply a file or URL.
 const readings = [
   {
+    key: 'monster',
+    cover: '/art/cover-monster.webp',
+    title: '请小声毁灭地球',
+    chapter: '底噪里的晚安',
+    label: '翻开周鲤与任夏的实玩',
+    caption: '周鲤 × 任夏　·　28 幕',
+    detail: '楼上住着给怪兽配音的姑娘。我去敲门投诉噪音，她戴着一只大虾钳。',
+    file: new URL('../docs/playthrough/monster.afterseven.json', import.meta.url),
+  },
+  {
     key: 'summer',
     cover: '/art/cover-summer.webp',
     title: '第二份，算夏天的',
