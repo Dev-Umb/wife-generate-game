@@ -12,6 +12,10 @@ const permissionRule = /许可|同意|征求|授权|准许/;
 const personalConsent = /本人|当事人|对方|真人|肖像|受访者|被摄|模特|其他人|他人|玩家|被画/;
 const testimony =
   /同意|授权|准许|不许|不准|获准|批准|拒绝|不行|答应|反悔|撤销|许可|允许|不让|点头|摇头|放行|否决|收回|改口/;
+/** A condition is useful to the planner but is not an operator's permit. */
+export const conditionalOffer =
+  /(?:只要|除非|如果|得先|等你|等她|看你|通过.{0,4}以后)[^。！？\n]{0,48}(?:就|再|才|便|可以|允许|准许|同意|给你|让你|给我|让我)/;
+const sentences = (text: string) => text.split(/[。！？\n]/).filter(Boolean);
 /** Only witnessed, previously accepted prose is evidence for what a third
  * party said. Preserve denials and dates as well as grants. The reviewer
  * decides scope and expiry; a match alone grants nothing. */
@@ -21,12 +25,20 @@ export function witnesses(s: Save) {
   for (let i = s.turns.length - 1; i >= 0 && result.length < 4; i--) {
     const t = s.turns[i];
     const { action, line } = t.scene;
-    if (!testimony.test(action + ' ' + line) || isMuted(s, t.id)) continue;
+    if (
+      (!testimony.test(action + ' ' + line) && !conditionalOffer.test(action + ' ' + line)) ||
+      isMuted(s, t.id)
+    )
+      continue;
+    const conditions = sentences(action + '。' + line).filter((v) => conditionalOffer.test(v));
     result.unshift({
       日: t.day,
       时段: timeOf(t.period),
       当时的动作: action.slice(0, 230),
       主角原话: line.slice(0, 120),
+      ...(conditions.length
+        ? { 尚需满足的条件不能视为已经批准: conditions.map((x) => x.slice(0, 120)) }
+        : {}),
     });
   }
   return result.length ? result : undefined;
@@ -180,8 +192,10 @@ export async function limitsIssue(
       !s.turns.length ||
       passages.some((x) => (seed.player && x.includes(seed.player)) || x.includes('你')))
   ) {
+    const subject = s ? passages : [draft[0]];
     const check = await model.ask<{
       act: string;
+      passage: string;
       consent: 'not_involved' | 'requested' | 'granted' | 'missing';
     }>(
       {
@@ -196,18 +210,23 @@ export async function limitsIssue(
           此前原话: evidence,
           仅供查第三人许可的过往原文: prior,
           玩家现在的委托: c?.text,
-          待查正文: s ? draft : [draft[0]],
+          待查正文: numbered(subject),
           注意: '认出真人仅靠身体一部分、轮廓或称呼也算。看动词的实际含义，起笔就是开始，不等完成。',
         },
         fields: {
           act: '仅当已经动手时摘录具体动作的原文，不能总结，否则留空',
+          passage: { one: ids(subject) },
           consent: { one: ['not_involved', 'requested', 'granted', 'missing'] },
         },
       },
       signal
     );
-    if (check.consent === 'missing' && check.act.length >= 2 && draft.some((x) => x.includes(check.act))) {
-      return '「' + check.act + '」尚未获得许可。遵守「' + condition + '」，先征询后等待答复。';
+    const act =
+      check.act.length >= 2 && subject.some((x) => x.includes(check.act))
+        ? check.act
+        : subject[Number(check.passage) - 1];
+    if (check.consent === 'missing' && act) {
+      return '「' + act + '」尚未获得许可。遵守「' + condition + '」，先征询后等待答复。';
     }
   }
   const result = await model.ask<Decision>(
@@ -293,7 +312,9 @@ export async function limitsIssue(
       [
         ...(prior || []).flatMap((t) => [t.当时的动作, t.主角原话]),
         ...passages.slice(0, Number(permit.action)),
-      ].some((t) => t.includes(quote));
+      ]
+        .flatMap(sentences)
+        .some((t) => t.includes(quote.replace(/[。！？]$/, '')) && !conditionalOffer.test(t));
     if (used && (permit.status === 'missing' || (permit.status === 'allowed' && !supported)))
       return '「' + used + '」尚未获准。遵守「' + facility + '」，让角色先取得明确许可或另做选择。';
   }

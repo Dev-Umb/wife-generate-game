@@ -169,6 +169,9 @@ function replaysEvent(s: Save, a: string) {
 }
 
 function playerAgency(s: Save, c: Command, a: string) {
+  // Narration sometimes uses a proper name in place of a second person,
+  // even after reading the instruction to leave the player in control.
+  if (s.seed.player.length >= 2 && s.seed.player !== s.book.name) a = a.replaceAll(s.seed.player, '你');
   const offered = [
     c.text,
     ...s.turns
@@ -188,11 +191,11 @@ function playerAgency(s: Save, c: Command, a: string) {
   )
     return '你给玩家安排了没有做出的决定或亲密行为，请删除';
   if (
-    /(?:^|[。！？\n，])你(?:又|突然|径直|随手|一把|赶紧|先|轻轻)?(?:将|把|伸手|拿起|按下|接过|跳上|放下|拉开|递出|抓起|走到|推开|抬手|点头|摇头|端起|举起|打开|低下头|从.+掏出)/.test(
+    /(?:^|[。！？\n，])你(?:又|突然|径直|随手|一把|赶紧|先|轻轻)?(?:将|把|伸手|拿起|按下|接过|跳上|放下|拉开|递出|抓起|走到|推开|抬手|点头|摇头|端起|举起|打开|低下头|从.+掏出|凑近|转身离开)/.test(
       a
     ) &&
     !['use', 'move', 'meet'].includes(c.kind) &&
-    !/(?:我|^)(?:先|也|随手|来|要|会|轻轻|帮你)?(?:将|把|伸|拿|按|接|跳|放|拉|递|抓|走|推|抬|点|摇|端|举|打|低|从)/.test(
+    !/(?:我|^)(?:先|也|随手|来|要|会|轻轻|帮你)?(?:将|把|伸|拿|按|接|跳|放|拉|递|抓|走|推|抬|点|摇|端|举|打|低|从|靠近|凑|离开|转身)/.test(
       c.text
     )
   )
@@ -267,6 +270,12 @@ function repeatedDemand(tail: Turn[], line: string, player: string) {
 /** Guardrail over visible prose AND the state delta. No literal plot beats here. */
 export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = false): string {
   const prose = scene.action + ' ' + scene.line;
+  if (
+    /(?:心愿|愿望|目标|任务)(?:已达成|已完成|未竟|进度|完成度)|本章(?:目标|结局|终幕|到此结束)|未竟结局/.test(
+      prose
+    )
+  )
+    return '不要在故事里宣读系统判定。只写人当场说的话或实际看到的事。';
   if (
     !scene.title ||
     !scene.change ||

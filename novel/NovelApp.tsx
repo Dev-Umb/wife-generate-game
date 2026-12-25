@@ -48,7 +48,29 @@ interface ShelfProps {
   edit: (s: Save) => void;
   restore: Amend;
 }
-const linkedSample = () => new URLSearchParams(window.location.search).get('read') === 'week';
+// Fixed local archives only. The query string cannot supply a file or URL.
+const readings = [
+  {
+    key: 'week',
+    title: '明年秋天，最后一炉',
+    chapter: '半个脆皮',
+    label: '翻开实玩存档',
+    caption: '闻秋 × 迟棠　·　29 幕',
+    detail: '她替一座城寄了五年慢信，一次也没写过自己的地址。',
+    file: new URL('../docs/playthrough/cloud.afterseven.json', import.meta.url),
+  },
+  {
+    key: 'again',
+    title: '明年秋天，最后一炉',
+    chapter: '灯装在哪一边',
+    label: '翻开另一次栖云实玩',
+    caption: '同一设定，另一次相遇　·　41 幕',
+    detail: '这一次，我没催她落笔。街角那间招租的旧洗衣店还亮着灯。',
+    file: new URL('../docs/playthrough/autumn.afterseven.json', import.meta.url),
+  },
+];
+const readingByLink = () =>
+  readings.find((r) => r.key === new URLSearchParams(window.location.search).get('read'));
 function Shelf({ library, open, duplicate, remove, adapt, close, edit, restore }: ShelfProps) {
   const [legacy, load] = useState<GameState[]>();
   const [removing, ask] = useState<Save>();
@@ -56,19 +78,19 @@ function Shelf({ library, open, duplicate, remove, adapt, close, edit, restore }
   const [playback, show] = useState<Save>();
   const file = useRef<HTMLInputElement>(null);
   const { run } = useGame();
-  const sample = () =>
+  const sample = (entry: (typeof readings)[number], restart = false) =>
     run('翻开实玩存档…', async (signal) => {
       const { restoreArchive } = await import('../services/archive.ts');
-      const response = await fetch(new URL('../docs/playthrough/cloud.afterseven.json', import.meta.url), {
-        signal,
-      });
+      const response = await fetch(entry.file, { signal });
       if (!response.ok) throw new Error('暂时打不开实玩存档。');
       const s = restoreArchive(await response.text());
       signal.throwIfAborted();
-      show(s);
+      if (restart) edit(s);
+      else show(s);
     });
   useEffect(() => {
-    if (!linkedSample()) return;
+    const entry = readingByLink();
+    if (!entry) return;
     // Only the bundled example can open by link. Do not import a URL or
     // automatically create a save. A refresh after branching should not
     // keep opening the sample.
@@ -78,7 +100,7 @@ function Shelf({ library, open, duplicate, remove, adapt, close, edit, restore }
       const url = new URL(window.location.href);
       url.searchParams.delete('read');
       window.history.replaceState(window.history.state, '', url);
-      void sample();
+      void sample(entry);
     });
     return () => {
       active = false;
@@ -197,15 +219,34 @@ function Shelf({ library, open, duplicate, remove, adapt, close, edit, restore }
               </div>
             </article>
           ))}
-          <button className="volume sample" onClick={sample} aria-label="翻开实玩存档">
-            <BookOpen />
-            <div>
-              <small>实玩存档　·　七日</small>
-              <h3>明年秋天，最后一炉</h3>
-              <small>离线逐幕阅读。喜欢哪一幕，就从那里另存续写。</small>
-            </div>
-            <ChevronRight />
-          </button>
+          <section className="examples" aria-label="七日实玩">
+            <h3>七日实玩</h3>
+            <p className="hint">点开即可逐幕阅读。可以从任意一幕分支，也可以只带走设定和画作。</p>
+            {readings.map((entry) => (
+              <article className="sample-row" key={entry.key}>
+                <button className="volume sample" onClick={() => sample(entry)} aria-label={entry.label}>
+                  <BookOpen />
+                  <span>
+                    <small>{entry.caption}</small>
+                    <strong>
+                      {entry.title}
+                      <span>{entry.chapter}</span>
+                    </strong>
+                    <small>{entry.detail}</small>
+                  </span>
+                  <ChevronRight />
+                </button>
+                <button
+                  className="bare"
+                  onClick={() => sample(entry, true)}
+                  aria-label={'沿用「' + entry.chapter + '」的设定重开'}
+                >
+                  <Feather />
+                  沿用设定重开
+                </button>
+              </article>
+            ))}
+          </section>
         </>
       )}
       {backingUp && (
@@ -335,7 +376,7 @@ export function NovelApp() {
   const [s, openBook] = useState<Save>();
   const [legacy, adapt] = useState<GameState>();
   const [draft, edit] = useState<Save>();
-  const [shelf, list] = useState(linkedSample);
+  const [shelf, list] = useState(() => !!readingByLink());
   const [busy, status] = useState('');
   const lock = useRef<AbortController | null>(null);
   const [error, say] = useState<string>();

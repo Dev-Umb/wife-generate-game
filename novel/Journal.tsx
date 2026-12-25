@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { BookLock, Download, EyeOff, GitBranch, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react';
 import { forkAt } from '../services/novelStore.ts';
-import { episodeText, isMuted, norm, original, privateTurn } from '../story/memory.ts';
+import { episodeText, isMuted, norm, original, privateTurn, chapterSources } from '../story/memory.ts';
 import { lastTurn, newId, timeOf, type Episode, type Save } from '../story/types.ts';
 import { expressionNames } from '../services/illustration.ts';
 import { exportText, Field, pad, Panel, Tabs, useGame, type Amend } from './ui.tsx';
@@ -28,12 +28,12 @@ export function publicTranscript(s: Save, includeSolo = false) {
     body.push('【' + t.scene.title + '】', original(t), '');
     if (t.kind === 'resolve') {
       const ch = s.chapters.find((c) => c.week === Math.ceil(t.day / 7));
-      if (ch)
-        body.push(
-          '本章完 · ' + ch.title,
-          ...[...new Set([ch.outcome, ch.after])].filter((x) => x && !original(t).includes(x)),
-          ''
-        );
+      if (ch) {
+        body.push('本章完 · ' + ch.title);
+        const { source } = chapterSources(s, ch);
+        if (source) body.push('那时 · 第' + source.day + '日　' + source.scene.title, ch.after);
+        body.push('');
+      }
     }
   }
   return body.join('\n');

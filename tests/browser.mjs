@@ -12,6 +12,7 @@ const ctx = await browser.newContext({
   serviceWorkers: 'block',
   viewport: { width: 1440, height: 900 },
   reducedMotion: 'reduce',
+  hasTouch: true,
 });
 const origin = 'http://127.0.0.1:3000';
 const requested = [],
@@ -64,6 +65,10 @@ await ctx.route('**/*', async (route) => {
   }
   requested.push({ name, payload });
   let out = canned[name];
+  if (name === 'review') {
+    const d = JSON.parse(payload.messages[1].content);
+    out = { ...out, effect: d.候选稿[0].text };
+  }
   if (name === 'life') out = privateEntry(JSON.parse(payload.messages[1].content).第几日);
   if (name === 'scene') {
     if (mode === 'fail') return route.fulfill({ status: 503, headers, json: { error: 'offline' } });
@@ -144,9 +149,14 @@ try {
   await page.getByLabel('角色自己的愿望').fill('独自上台');
   await click('人物');
   await page.getByLabel('工作以外的生活').fill('下雨天喜欢和邻居比跳格子。');
+  await click('世界');
+  await page.getByLabel('其他地点').fill('老礼堂\n东侧门厅\n斜坡上的菜场');
   await click('生成设定');
   await click('进入第一天');
   await free().waitFor();
+  const [firstBook] = await db();
+  assert.ok(['老礼堂', '东侧门厅', '斜坡上的菜场'].every((place) => firstBook.places.includes(place)));
+  assert.ok(!firstBook.places.some((place) => place.includes('老礼堂 东侧门厅')));
   await click('故事菜单');
   await click('隐藏文字看画面');
   assert.equal(await free().isVisible(), false);
@@ -177,6 +187,29 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await screenshot('mreader');
   await fits();
+  // Use Chromium's actual touch hit testing rather than calling React.
+  const touches = await ctx.newCDPSession(page);
+  const gesture = (type, x) =>
+    touches.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y: 220 }] });
+  const stage = page.locator('.story-stage');
+  const offset = () => stage.evaluate((el) => el.style.getPropertyValue('--x'));
+  assert.equal(await offset(), '');
+  const atRest = requested.length;
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await gesture('touchStart', 192);
+  await gesture('touchMove', 229);
+  await gesture('touchMove', 266);
+  await page.locator('.story-stage[data-dragging]').waitFor();
+  assert.ok(Number(await offset()) > 0);
+  await gesture('touchEnd');
+  assert.equal(await offset(), '');
+  assert.equal(await dialog('林雾').count(), 0);
+  await page.touchscreen.tap(192, 220);
+  await dialog('林雾').waitFor();
+  await close();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await touches.detach();
+  assert.equal(requested.length, atRest);
   assert.equal((await db()).length, 1);
   const before = (await db())[0];
   assert.equal(before.revision, 3);
@@ -247,6 +280,14 @@ try {
   await free().fill('');
   await toggleHints();
   await click('探索');
+  const locations = page.locator('.location-list');
+  assert.ok((await locations.innerText()).includes('斜坡上的菜场'));
+  await locations.locator('summary').first().click();
+  assert.ok((await locations.locator('.visit p').first().innerText()).includes('周六去看戏'));
+  assert.ok(!(await locations.innerText()).includes(note));
+  await page.getByLabel('抵达时想说的话或动作').fill('举起手电筒照照门牌。');
+  await screenshot('places-mobile');
+  assert.ok(await locations.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
   await click('约定');
   await click('取消约定');
   await idle();
@@ -360,6 +401,22 @@ try {
   await page.keyboard.press('Escape');
   await dialog('我的书架').waitFor();
   assert.equal((await db()).length, 3);
+  await click('翻开另一次栖云实玩');
+  await idle();
+  await dialog('逐幕回看').waitFor();
+  assert.match(await dialog('逐幕回看').innerText(), /41/);
+  await click('返回书架');
+  await click('沿用「灯装在哪一边」的设定重开');
+  await idle();
+  await page.getByLabel('角色名字').waitFor();
+  assert.equal(await page.getByLabel('角色名字').inputValue(), '迟棠');
+  assert.ok(await page.getByLabel('沿用同名地点的背景画').isChecked());
+  assert.equal((await db()).length, 3);
+  await click('标题页');
+  await click('我的书架');
+  await page.locator('.examples').scrollIntoViewIfNeeded();
+  await screenshot('example-shelf');
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page
     .locator('.book-row')
     .filter({ hasText: 'DAY 08' })

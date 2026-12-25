@@ -1,11 +1,13 @@
-import { isMuted, grams } from './memory.ts';
+import { isMuted, grams, formerChapters } from './memory.ts';
 import { activePlan, restingTopics } from './attention.ts';
 import { settlement, changesSubject, stepsBack } from './continuity.ts';
 import { skipsTime } from './timeline.ts';
 import { dayOf, timeOf, weekOf, type Save, type Scene, type Command } from './types.ts';
-import { solo } from './commands.ts';
+import { solo, travelInProse } from './commands.ts';
 import { stage, departures } from './setting.ts';
 import type { Model } from './model.ts';
+import { finalWindow, stageRequest } from './payoff.ts';
+import { witnesses } from './constraints.ts';
 
 /**
  * A wish can change the course of several scenes before it is fulfilled.
@@ -17,7 +19,8 @@ export function turningPoints(s: Save) {
     if (weekOf(t.day) !== weekOf(s.day) || isMuted(s, t.id)) return [];
     const { pivot, goalProof, action, line } = t.scene;
     const quote = goalProof || pivot?.quote;
-    if (!quote || (!action.includes(quote) && !line.includes(quote))) return [];
+    if (!quote || (!action.includes(quote) && !line.includes(quote)) || (!goalProof && onlyAtmosphere(quote)))
+      return [];
     return [{ day: t.day, id: t.id, kind: goalProof ? t.scene.goalStatus : pivot?.kind, quote }];
   });
 }
@@ -26,7 +29,9 @@ export function turningPoints(s: Save) {
  * a particular plot event. Deliberate digressions and quiet time win. */
 export function initiative(s: Save, c: Command) {
   if (solo(s, c) || changesSubject(c) || skipsTime(c.text) || settlement(s)) return false;
+  if (finalWindow(s, c) || stageRequest(s, c)) return false;
   if (['act', 'continue', 'resolve'].includes(c.kind) || stepsBack(c)) return true;
+  if (arrivalBeat(s, c)) return false;
   const last = turningPoints(s).at(-1);
   const stagnant = s.day - (last?.day ?? s.day - dayOf(s.day) + 1) >= 2;
   if (c.kind === 'advance') return !c.text || stagnant || dayOf(s.day) >= 6;
@@ -34,6 +39,12 @@ export function initiative(s: Save, c: Command) {
     return false;
   const goal = grams(s.goal + ' ' + (s.criterion?.necessary || ''));
   return [...grams(c.text)].some((x) => goal.has(x) && !/自己|一个|一只|这周|亲自|希望|终于|完成/.test(x));
+}
+
+/** Give a player-authored arrival its own scene, even late in the week.
+ * She has a plan from last night, but the first line needn't advance it. */
+export function arrivalBeat(s: Save, c: Command) {
+  return c.kind === 'advance' && !!c.text && !s.remote && !!travelInProse(s, c);
 }
 
 export function slices(scene: Scene) {
@@ -48,17 +59,39 @@ export function slices(scene: Scene) {
 }
 
 type Movement = NonNullable<Scene['pivot']>['kind'] | 'aside';
+
+/** Forecasts and reactions can be good dialogue. They cannot on their
+ * own certify that an opportunity changed. Recheck imported saves too. */
+export function onlyAtmosphere(quote: string) {
+  if (
+    /决定|放弃|不再|拒绝|退出|取消|没能|没赶上|改主意|不去了|我承认|我害怕|其实我|我舍不得|答应你|分手|我愿意|成交|就这么定/.test(
+      quote
+    )
+  )
+    return false;
+  return (
+    /假如|万一|如果|要是|若是|(?:你|他|她|它)若|倘若|要不然|等它|(?:还在|正在|一直|我在|我会|再)等|等你|[？?]$/.test(
+      quote
+    ) ||
+    /^(?:[^，。！？]{1,8}，)?(?:我也没辙|我知道了|我明白了|我也是|我也是这么想的|我也不知道|你看着办)[。！…]*$/.test(
+      quote
+    )
+  );
+}
 export const noMovement =
   '没有回应角色自己的愿望。让她自己采取一个有后果的举动，或说清她现在决定不做的理由和代价。日常道具、气氛、许诺和下一步打算都不能代替决定。';
 export function applyReading(s: Save, c: Command, p: Scene, movement?: Movement, source?: string) {
   delete p.pivot;
   if (settlement(s) || solo(s, c) || changesSubject(c) || !movement) return '';
   const proof = slices(p).find((x) => x.id === source && x.text.length >= 3);
-  if (movement !== 'aside' && proof) {
+  if (movement !== 'aside' && proof && !onlyAtmosphere(proof.text)) {
     p.pivot = { kind: movement, quote: proof.text };
     if (!p.goalStatus || p.goalStatus === 'open') p.goalStatus = 'advanced';
   } else if (p.goalStatus === 'advanced') p.goalStatus = 'open';
-  if (initiative(s, c) && !p.goalProof && !p.pivot) return noMovement;
+  // A last exchange can resolve the relationship while the wish is still
+  // unmet. The reader's unfinished / stall checks still apply. Do not
+  // require progress on the wish just to let the player close a chapter.
+  if (c.kind !== 'resolve' && initiative(s, c) && !p.goalProof && !p.pivot) return noMovement;
   return '';
 }
 
@@ -73,10 +106,15 @@ export async function reconsider(model: Model, s: Save, c: Command, p: Scene, si
       maxTokens: 175,
       temperature: 0.14,
       instruction:
-        '只看角色自己已经做出的行为或承认的取舍。即使没有完成愿望，一次拒绝、失败、妥协、终于透露的真心也能改变现状。原地犹豫、换道具、气氛和打算不算。不要编造后果。禁止把玩家的行动算成她自己的。source 选对应的一句，没有选0。',
+        '读者要知道她的心愿离实现更近还是更远了。只检查角色自己已作出的选择和已经改变的条件。遇阻、拒绝、妥协、坦白或失败也可算，但必须在正文中改变了她面对的局面。玩笑、反问、假设、口头威胁、犹豫、手势、换道具、许诺和打算不算。不要脑补后果。禁止把玩家的行动算成她自己的。source 选最能证明局面改变的一句，没有选0。',
       data: {
         角色: s.book.name,
         愿望: s.goal,
+        地点与时段: [s.remote ? '远程传讯' : s.location, timeOf(s.period)],
+        做这件事的条件: s.seed.rules || s.book.law,
+        此前的答复: witnesses(s)?.slice(-2),
+        现在与此前相比:
+          '结合现场、时段和明确的条件来看。争取机会并得到答复、明确退出导致错过、从失败中另作选择都能改变处境。仅向目的地移动或含糊地说算了不算。',
         内心矛盾: s.day <= 7 ? s.book.conflict : undefined,
         本幕: candidates,
       },
@@ -107,9 +145,10 @@ export function agencyContext(s: Save, c: Command) {
     人际关系: s.book.relation,
     世界与界限: [s.book.world, s.seed.world, s.book.law, s.seed.rules, s.seed.limits],
     故事基调: s.seed.tone || undefined,
-    开篇背景以此后互动为准: !closed && s.day <= 7 ? s.seed.premise || s.book.premise : undefined,
+    开篇背景以此后互动为准: !closed && s.day <= 2 ? s.book.premise || s.seed.premise : undefined,
     发生在: [timeOf(s.period), s.remote ? '双方分开，只能发消息。角色看不到玩家所在的地方。' : s.location],
     她自己想要: s.goal,
+    上一周的结局: c.kind === 'continue' ? formerChapters(s).at(-1)?.当周最后一幕以此为准 : undefined,
     工作之外: s.book.interests || undefined,
     今日打算尚未发生:
       c.kind !== 'continue' && last?.day !== s.day && !closed

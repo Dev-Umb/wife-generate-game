@@ -95,7 +95,7 @@ function SeedEditor({ seed, setSeed }: { seed: Seed; setSeed: (s: Seed) => void 
           {field('rules', '不可打破的世界规则', '技术的边界、魔法的代价或现实条件', 2)}
           <div className="columns">
             {field('start', '开场地点', '从哪里见面？', 0, undefined, 36)}
-            {field('places', '其他地点', '用顿号分隔')}
+            {field('places', '其他地点', '每行一处，也可用顿号分隔', 2)}
           </div>
           <label className="field">
             <span>开场时段</span>
@@ -182,6 +182,7 @@ export function Setup({ home, open, legacy, draft }: Props) {
   const [portrait, show] = useState(legacy ? legacy.waifuImage || '' : (draft?.portrait ?? artist));
   const [faces, pose] = useState<Expressions>(draft?.faces || {});
   const [ground, setGround] = useState(legacy ? legacy.initialSceneImage || '' : (draft?.background ?? ''));
+  const [placeArt, keepPlaceArt] = useState(!!draft);
   const [studio, draw] = useState(false);
   const [generated, take] = useState<Book>();
   const submit = () =>
@@ -228,6 +229,11 @@ export function Setup({ home, open, legacy, draft }: Props) {
         ? { ...fromLegacy(legacy, ready), seed: actual, portrait, background: ground }
         : newSave(actual, ready, portrait, ground);
       state.faces = faces;
+      if (draft && placeArt)
+        for (const p of state.places) {
+          const key = 'place:' + p;
+          if (draft.frames[key]) state.frames[key] = draft.frames[key];
+        }
       await open(
         await play(state, command('begin'), createModel(text), progress, signal, { suggestions }),
         signal
@@ -238,7 +244,7 @@ export function Setup({ home, open, legacy, draft }: Props) {
     else home();
   };
   const update = (s: Seed) => {
-    if (portrait === artist && (s.name !== sample.name || s.appearance !== sample.appearance)) show('');
+    if (portrait === artist && (s.name !== seed.name || s.appearance !== seed.appearance)) show('');
     edit(s);
   };
   return (
@@ -283,6 +289,12 @@ export function Setup({ home, open, legacy, draft }: Props) {
             </p>
           </div>
           <div className="editor-content" key={book ? 'book' : 'seed'}>
+            {!book && draft && Object.keys(draft.frames).some((k) => k.startsWith('place:')) && (
+              <label className="option-line">
+                <input type="checkbox" checked={placeArt} onChange={(e) => keepPlaceArt(e.target.checked)} />
+                沿用同名地点的背景画
+              </label>
+            )}
             {book ? (
               <BookEditor book={book} setBook={preview} />
             ) : (
@@ -304,6 +316,7 @@ export function Setup({ home, open, legacy, draft }: Props) {
                     show(seed.name || seed.world ? '' : artist);
                     pose({});
                     setGround('');
+                    keepPlaceArt(false);
                   }}
                 >
                   {seed.name || seed.world ? (

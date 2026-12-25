@@ -1,5 +1,18 @@
 import { grams, norm, isMuted } from './memory.ts';
-import { weekOf, type Save } from './types.ts';
+import { weekOf, type Save, type Command } from './types.ts';
+
+/** Keep an established way of addressing someone without turning it into
+ * a prefix on every single reply. Never rewrite recorded quotations. */
+export function varyAddress(s: Save, c: Command, line: string) {
+  const name = s.seed.player.trim();
+  const addressed = (v: string) => v.startsWith(name) && /^[，,、]\s*\S/.test(v.slice(name.length));
+  if (!name || !addressed(line) || /叫我|喊我|叫我的|全名|称呼我|我的名字|原话|原样|逐字|怎么叫/.test(c.text))
+    return line;
+  const prior = s.turns.filter((t) => t.scene.line && !isMuted(s, t.id)).slice(-2);
+  if (!prior.length || !prior.some((t) => addressed(t.scene.line))) return line;
+  const rest = line.slice(name.length + 1).trim();
+  return norm(rest).length >= 2 ? rest : line;
+}
 
 /** A recurring incidental prop can take over both the narrator's imagery
  * and the character's offstage life. Count distinct appearances in actual
@@ -58,7 +71,7 @@ export function restingTopics(s: Save, input = '') {
     const hits = scenes.filter((t) => t.includes(w)).length;
     const repeats = diaries.filter((t) => t.includes(w)).length;
     const usedLately = scenes.slice(-4).filter((t) => t.includes(w)).length;
-    if (usedLately && (hits >= 4 || usedLately >= 3 || (hits >= 2 && repeats >= 2))) cooled.push(w);
+    if (usedLately && (hits >= 3 || (hits >= 2 && repeats >= 2))) cooled.push(w);
   }
   // Allow direct callbacks even under an abbreviated noun.
   return cooled

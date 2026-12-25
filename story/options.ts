@@ -4,6 +4,8 @@ import { solo } from './commands.ts';
 import { receipts } from './timeline.ts';
 import { excludedTopic } from './constraints.ts';
 import { settlement } from './continuity.ts';
+import { clockIssue } from './calendar.ts';
+import { fixtureIssue } from './setting.ts';
 import type { Save, Command, Scene } from './types.ts';
 
 /** Suggestions are never facts. A bad one should not discard a valid scene,
@@ -128,6 +130,17 @@ export async function playerOptions(model: Model, s: Save, c: Command, p: Scene,
       [...o.matchAll(/把.{0,6}([\p{Script=Han}])了吧/gu)].some((m) => s.goal.includes(m[1])));
   const allowed = (o: string) =>
     playable(s, c, o) &&
+    !clockIssue(s.period, o) &&
+    !fixtureIssue(s, c, o) &&
+    !(
+      /(?:后来|已经|当时|最后|早就|刚才).{0,7}(?:沉了|死了|消失了|毁了|不见了|走了|丢了|摔坏了)/.test(o) &&
+      !/[?？]/.test(o)
+    ) &&
+    !(
+      /从未|没说|没讲|没听|还没|不敢讲|没开口|没接|讲出来|再说吧|不讲/.test(p.action + p.line) &&
+      /再(?:说|讲|来|演|念|唱)一/.test(o)
+    ) &&
+    !(/(?:飘远|漂远|飞远|驶离|沉入|已经离开)/.test(p.action) && /沉底|伸手|摸到|拽住|拉住/.test(o)) &&
     !unseen(o) &&
     !restarts(o) &&
     !(
@@ -156,7 +169,7 @@ export async function playerOptions(model: Model, s: Save, c: Command, p: Scene,
   const mode = privateScene
     ? '我在独处。只写我眼下能独自做的事情，不联系别人。'
     : s.remote
-      ? '我收到对方的消息。两项都直接写我发出的消息正文，用“你”称呼对方，不能有第三人称、转述、当面动作、括号或旁白。'
+      ? '我收到对方的消息。两项都直接写我发出的消息正文，用“你”称呼对方，不能有第三人称、转述、当面动作、括号或旁白。回应对方话里的一个细节，再给一句允许她做决定的话。'
       : '第一条必须纯对白，直接写一句玩家当面说的话，15字内。第二条写一个我主动做的动作或不同方向的对白，20字内。不能凭空拿出现场没有的道具。不要加序号或解释。';
   try {
     const replacement = await model.ask<{ options: string[] }>(

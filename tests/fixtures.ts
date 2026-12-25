@@ -96,6 +96,8 @@ export const canned: Record<string, object> = {
   permission: { act: '', consent: 'not_involved' },
   limits: { world: 'ok', conflict: '0', applies: 'unrelated', rule: '0', excerpt: '0', event: '', fix: '' },
   review: approved,
+  object: { source: '0', item: '', use: '', result: 'unknown' },
+  invitation: { subject: '', response: 'accept' },
   decision,
   turning_point: { source: '0', movement: 'aside', change: '' },
   reflect: journal,

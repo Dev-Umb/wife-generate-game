@@ -5,7 +5,7 @@ import { isMuted } from './memory.ts';
 import { activePlan, containsTopic, restingTopics } from './attention.ts';
 import { skipsTime, elapsedDirection, lifeEvents, currentInterests } from './timeline.ts';
 import type { Model } from './model.ts';
-import { initiative, agencyContext } from './arc.ts';
+import { initiative, agencyContext, arrivalBeat } from './arc.ts';
 
 interface Beat {
   choice: string;
@@ -56,6 +56,7 @@ export function aftermath(s: Save, c: Command) {
   };
 }
 export function needsCut(s: Save, c: Command, recent: Turn[]) {
+  if (arrivalBeat(s, c)) return false;
   if (initiative(s, c)) return true;
   if (['resolve', 'continue', 'divert', 'act'].includes(c.kind)) return true;
   if (c.kind === 'talk') return pacing(s, c, recent).转换;
@@ -82,6 +83,7 @@ export function freeDay(s: Save, c: Command) {
     此地: s.remote ? '分开，角色只能发送消息' : s.location,
     时段: timeOf(s.period),
     惦记的事: currentInterests(s),
+    物件去向: facts.物件去向,
     已经改变的处境: lifeEvents(s)
       .filter((e) => e.day > decided.day)
       .slice(-3),

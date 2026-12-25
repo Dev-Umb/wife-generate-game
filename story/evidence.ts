@@ -5,6 +5,8 @@ import { nameIn } from './testimony.ts';
 import { timeOf, type Command, type Save, type Scene, type Turn } from './types.ts';
 import type { Model } from './model.ts';
 import { slices, applyReading } from './arc.ts';
+import { conditionalOffer } from './constraints.ts';
+import { departures } from './setting.ts';
 
 /** Distinguish what was shown from what was merely depicted. Never scan
  * an unshared solo note for the subject of the drawing. */
@@ -302,6 +304,7 @@ export function unofferedObject(s: Save, c: Command, scene: Scene) {
   return '';
 }
 interface Check {
+  effect?: string;
   movement?: 'step' | 'setback' | 'choice' | 'aside';
   source?: string;
   verdict: 'pass' | 'contradiction' | 'stall' | 'unfinished' | 'agency' | 'implausible' | 'premature';
@@ -376,6 +379,7 @@ export async function readBack(
   const paid = receipts(s).map((q) => String(q[2]));
   const done = settlement(s);
   const events = lifeEvents(s);
+  const gone = departures(c.text);
   const check = await model.ask<Check>(
     {
       name: 'review',
@@ -396,6 +400,11 @@ export async function readBack(
         玩家: [s.seed.player, s.seed.playerRole],
         配角: s.book.cast,
         目标: s.goal,
+        各自独立: /不能代|不可代|不得代|本人亲|亲自|自己[操作写投]|亲手/.test(rules.join(''))
+          ? '目标属于' +
+            s.book.name +
+            '本人。每个人都能完成自己的那一份。只有明说代办，或前文证明是同一件他人的东西，才能把角色亲手处理自己的事判成替别人代办。'
+          : undefined,
         是否收尾: c.kind === 'resolve',
         此前落定: done ? [done.scene.action, done.scene.line] : null,
         此后状态按原文核对: events.length ? events : undefined,
@@ -408,9 +417,17 @@ export async function readBack(
         最近片段: recent,
         不能重做的事: paid,
         此刻: c.text,
+        离开现场的是: gone.length
+          ? [
+              gone,
+              '只有离开的事物不在了。未一同离场的角色、手中物品和原来的地点都可以继续出现。错过机会仍然留在原地不算矛盾。',
+            ]
+          : undefined,
         候选稿: candidate,
       },
       fields: {
+        effect:
+          '直接摘录一处改变愿望进展的原文。今天的选择有何实际后果？想象、反问、威胁、摆弄道具或等待的姿势均不算进展，留空。',
         movement: { one: ['aside', 'step', 'setback', 'choice'] },
         source: { one: ['0', ...candidate.map((x) => x.id)] },
         verdict: {
@@ -432,7 +449,9 @@ export async function readBack(
     );
     return quote.length >= 3 && texts.some((t) => norm(t).includes(quote));
   };
-  const missed = applyReading(s, c, scene, check.movement, check.source);
+  const source = candidate.find((x) => x.id === check.source);
+  const grounded = check.effect === undefined || (source && contains([source.text], check.effect));
+  const missed = applyReading(s, c, scene, grounded ? check.movement : 'aside', check.source);
   if (check.verdict === 'pass' || !contains([scene.action, scene.line], check.draft)) return missed;
   if (check.verdict === 'premature') {
     if (done || !['achieved', 'released', 'deferred'].includes(scene.goalStatus || '')) return missed;
@@ -467,10 +486,48 @@ export async function readBack(
     )
   )
     return missed;
+  // Having missed a departure does not put every other object aboard it.
+  // Require a second, object-specific reading before throwing away a new
+  // consequence in favour of a replay of the missed opportunity.
+  if (
+    check.verdict === 'contradiction' &&
+    gone.length &&
+    gone.some((w) => check.past.includes(w)) &&
+    !gone.some((w) => check.draft.includes(w))
+  ) {
+    const decision = await model.ask<{ subject: string; result: 'absent' | 'same' | 'other' | 'unclear' }>(
+      {
+        name: 'departed_object',
+        temperature: 0.04,
+        maxTokens: 100,
+        instruction:
+          '只检查已离开现场的物体。选 same 表示后文直接接触了已离开的同一物体（包括代词、改名），选 other 表示后文操作的是另一物件。不能假定别的东西也被带走。没操作、只处理后果选 absent。无法判断选 unclear。',
+        data: { 离开的事物: gone, 前文: check.past, 后文: check.draft },
+        fields: {
+          subject: '后文实际操作的物体原词，没有留空',
+          result: { one: ['absent', 'same', 'other', 'unclear'] },
+        },
+      },
+      signal
+    );
+    if (
+      decision.result === 'absent' ||
+      (decision.result === 'other' && decision.subject.length >= 2 && check.draft.includes(decision.subject))
+    )
+      return missed;
+  }
   if (
     check.verdict === 'agency' &&
     !/你|玩家/.test(check.draft) &&
     (!s.seed.player || !check.draft.includes(s.seed.player))
+  )
+    return missed;
+  if (
+    check.verdict === 'contradiction' &&
+    conditionalOffer.test(check.past) &&
+    /已(?:经|经明确)?(?:获准|同意|允许|批准|授权|答应|获批|获得许可)|无需再问|不应再次请求/.test(
+      check.correction
+    )
   )
     return missed;
   if (

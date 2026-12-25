@@ -310,6 +310,24 @@ a.bare:hover {
 .moving .hero:has(button:hover) {
   filter: drop-shadow(0 0 21px #ffe3b249) brightness(1.04);
 }
+@media (prefers-reduced-motion: no-preference) {
+  .moving .hero > button {
+    touch-action: pan-y pinch-zoom;
+  }
+  .moving[data-dragging] .hero,
+  .moving[data-dragging] .land {
+    transition-duration: 90ms;
+  }
+  .moving .cameo::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(112deg, transparent 36%, #fff4d61c 50%, transparent 64%);
+    transform: translateX(calc(var(--x) * 86%));
+    transition: transform 0.25s ease-out;
+  }
+}
 .jacket .shade {
   background:
     linear-gradient(to right, #081f41bb, #1430593d 40%, transparent 64%),

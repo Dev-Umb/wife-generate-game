@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { turningPoints } from '../story/arc.ts';
+import { lastVisits, original } from '../story/memory.ts';
 import {
   ArrowUpRight,
   ChevronRight,
@@ -44,6 +45,7 @@ export function World({ s, tab, close, send, amend, sketch }: Props) {
   const [remark, write] = useState('');
   const { run } = useGame();
   const locked = isClosed(s);
+  const visits = React.useMemo(() => lastVisits(s), [s]);
   const b = s.book;
   const last = lastTurn(s);
   const decided = settlement(s);
@@ -67,34 +69,71 @@ export function World({ s, tab, close, send, amend, sketch }: Props) {
       )
     );
   const go = (destination: string, meet = false) =>
-    send({ ...command(meet ? 'meet' : 'move', remark.trim()), destination });
+    send({ ...command(meet ? 'meet' : 'move', remark.trim()), destination, alone: s.remote && !meet });
   return (
     <Panel title="世界手册" caption={'DAY ' + s.day + '　/　' + timeOf(s.period)} extra="wide" close={close}>
       <Tabs values={tabs} selected={page} choose={pick} label="世界手册" />
       {locked && <p className="hint">本章已收束。进入下一章后可继续行动。</p>}
       {page === 'map' && (
         <>
+          {!locked && (
+            <Field
+              label="抵达时想说的话或动作 · 可留白"
+              value={remark}
+              set={write}
+              rows={2}
+              max={600}
+              placeholder={
+                s.remote
+                  ? '选会合时对方才会听到。独自去别处时，这些话只写进你的手记。'
+                  : '选好地点就会出发，可以先在这里写下抵达时的第一件事。'
+              }
+            />
+          )}
           <div className="location-list">
-            {s.places.map((p, i) => (
-              <div key={p}>
-                <button className="place" onClick={() => go(p)} disabled={p === s.location || locked}>
-                  {p === s.location ? <MapPin /> : <Milestone />}
-                  <span>
-                    <small>
-                      {p === s.location ? '此刻在这里' : i >= b.places.length ? '旅途中发现' : '目的地'}
-                    </small>
-                    {p}
-                  </span>
-                  {p !== s.location && <ChevronRight />}
-                </button>
-                {s.remote && (
-                  <button className="bare" disabled={locked} onClick={() => go(p, true)}>
-                    <Users />
-                    在此会合
+            {s.places.map((p, i) => {
+              const visit = visits.get(p);
+              const picture = s.frames['place:' + p];
+              return (
+                <div key={p} className={p === s.location ? 'here' : ''}>
+                  <button className="place" onClick={() => go(p)} disabled={p === s.location || locked}>
+                    {picture ? (
+                      <img src={picture} alt="" loading="lazy" />
+                    ) : p === s.location ? (
+                      <MapPin />
+                    ) : (
+                      <Milestone />
+                    )}
+                    <span>
+                      <small>
+                        {p === s.location ? '此刻在这里' : i >= b.places.length ? '旅途中发现' : '目的地'}
+                      </small>
+                      {p}
+                    </span>
+                    {p !== s.location && !locked && <ChevronRight />}
                   </button>
-                )}
-              </div>
-            ))}
+                  {s.remote && (
+                    <button
+                      className="bare"
+                      aria-label={'在' + p + '会合'}
+                      disabled={locked}
+                      onClick={() => go(p, true)}
+                    >
+                      <Users />
+                      在此会合
+                    </button>
+                  )}
+                  {visit && (
+                    <details className="visit">
+                      <summary>
+                        {visit.id === last.id ? '此刻' : '上次一起'} · 第 {visit.day} 天　{visit.scene.title}
+                      </summary>
+                      <p>{original(visit)}</p>
+                    </details>
+                  )}
+                </div>
+              );
+            })}
           </div>
           <Field label="想去地图外的地方" placeholder="写一个新的地名" value={place} set={target} max={36} />
           <p className="hint">

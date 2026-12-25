@@ -1,5 +1,6 @@
 import { declarativeText, grams, isMuted, norm, statements } from './memory.ts';
 import type { Command, Save, Thread } from './types.ts';
+import type { Model } from './model.ts';
 
 const cancellation = /取消|撤销|撤回|作废|收回|不去|别再|不再|改成|改到|改期|算了|不想|不用|不要了|不约|改天/;
 const media =
@@ -98,6 +99,71 @@ export function recordAgreement(s: Save, c: Command, agreement: string, cancelle
     !s.threads.some((t) => t.id === c.id || (t.text === agreement && t.state === 'open'))
   )
     s.threads.push({ id: c.id, text: agreement, state: 'open', source: c.id, day: s.day });
+}
+/** An explicit question about future use is not itself a new permission.
+ * Resolve a pronoun only if there is one identifiable piece of work.
+ * The conversation may name a recording once, then refer to its contents. */
+export function useQuestion(s: Save, c: Command) {
+  if (
+    c.kind !== 'talk' ||
+    !/怎么用|如何(?:使用|处理)|拿来做|用在|用途|用来干|还能(?:不?能)?(?:播|放|卖|发)|能否(?:播|卖|公开)|可以(?:公开|播出|出售).{0,5}[吗？?]/.test(
+      c.text
+    )
+  )
+    return;
+  const open = s.threads.filter((t) => t.state === 'open' && t.kind && !isMuted(s, t.source));
+  if (!open.length) return;
+  const named = names(c.text);
+  const cues = [...grams(c.text)].filter(
+    (w) =>
+      !/交给|给你|那段|这段|刚刚|刚才|允许|怎么|记得|刚交|我的|可以|你还|给的|出来|接下|下来|以后|什么/.test(
+        w
+      )
+  );
+  const related = open.filter((t) => {
+    const titles = names(t.text);
+    if (named.length) return named.some((x) => t.text.includes(x));
+    if (titles.some((x) => c.text.includes(x))) return true;
+    if (cues.some((w) => t.text.includes(w))) return true;
+    return (
+      !!titles.length &&
+      s.turns.some(
+        (q) =>
+          !isMuted(s, q.id) && titles.some((x) => q.text.includes(x)) && cues.some((w) => q.text.includes(w))
+      )
+    );
+  });
+  if (related.length === 1) return related[0];
+}
+
+export async function useReplyIssue(
+  model: Model,
+  question: string,
+  scope: Thread,
+  line: string,
+  signal?: AbortSignal
+) {
+  const answer = await model.ask<{ words: string; reply: 'explained' | 'evaded' | 'violated' }>(
+    {
+      name: 'usage',
+      temperature: 0.05,
+      maxTokens: 100,
+      instruction:
+        '玩家问了作品以后怎么用。只读她的回答，摘出明确说明用途、受众或不使用的原话。说明了且在许可范围内选 explained。只说作品名称、收好了、改讲别的作品，没说用途或界限选 evaded。超出允许范围选 violated。玩家许可不等于要求她使用。',
+      data: { 最新约定: scope.text, 玩家问: question, 她答: line },
+      fields: {
+        words: '只摘录她明确说怎么用或不用的原话，否则空。',
+        reply: { one: ['explained', 'evaded', 'violated'] },
+      },
+    },
+    signal
+  );
+  if (answer.reply === 'explained' && answer.words.length >= 2 && norm(line).includes(norm(answer.words)))
+    return '';
+  return (
+    '正面回答这件作品的用途。除了名称也要明确说给谁听、看或不再使用。按这句约定回答，不要用别的作品岔开：' +
+    scope.text
+  );
 }
 export function violation(s: Save, prose: string) {
   for (const t of s.threads) {

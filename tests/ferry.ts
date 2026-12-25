@@ -7,6 +7,7 @@ import { before, ferry } from './ferry-session.ts';
 import { limitsIssue } from '../story/constraints.ts';
 import { quotations, norm } from '../story/memory.ts';
 import { reactionIssue } from '../story/reading.ts';
+import { outOfFrame } from '../story/setting.ts';
 
 const base = createModel(localDefaults);
 const model: typeof base = {
@@ -63,6 +64,7 @@ if (run('choices')) {
 if (run('travel')) {
   const stand = await replay(21);
   assert.equal(stand.location, '堤上的关东煮摊');
+  assert.equal(outOfFrame(stand, lastTurn(stand).scene.action), false);
   assert.equal((await replay(26)).location, '修伞铺');
 }
 if (run('step')) {
@@ -82,6 +84,19 @@ if (run('rules')) {
   const ask = (sentence: string) =>
     limitsIssue(model, source.seed, source.book, [sentence], undefined, source, command('act'));
   assert.ok(await ask(use), 'premature use of controlled equipment');
+  const conditional = before(20);
+  assert.ok(
+    await limitsIssue(
+      model,
+      conditional.seed,
+      conditional.book,
+      [use],
+      undefined,
+      conditional,
+      command('act')
+    ),
+    'a conditional proposal is still awaiting a decision'
+  );
   assert.equal(await ask('林雾叩响广播室的门，等唐姨来开。'), '');
   assert.equal(await ask('林雾推开广播室的门，放下稿子，问唐姨能不能借用半分钟。'), '');
   assert.equal(await ask('林雾在广播室外拦下当班的唐姨，询问今晚是否可以进去读稿。'), '');

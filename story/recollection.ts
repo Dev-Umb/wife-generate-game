@@ -168,6 +168,21 @@ async function inCharacter(
   return { line, sources: [...new Set(cited.map((r) => r.t))] };
 }
 
+// Exclude the action and rhetorical lead-in when the quoted question is
+// self-contained. Use the original full turn for ranking and date filters.
+export function focusedQuestion(text: string) {
+  const quote = text.match(/[“「『"]([^”」』"\n]*[?？])[”」』"]\s*$/u)?.[1] ?? text;
+  if ((quote.match(/[?？]/g) || []).length !== 1) return quote;
+  const core = quote.match(/[，,]\s*((?:还记得|记不记得|有没有印象|还记不记得|还想得起).{4,}[?？])$/)?.[1];
+  if (
+    core &&
+    /(?:为什么|为啥|谁|什么|哪个|怎么|多少|几号|哪里|哪儿)/.test(core) &&
+    !/那件|那次|那时候|叫啥|那个叫什么|它的|叫什么来着|那叫什么|那家|这家|这件事/.test(core)
+  )
+    return core;
+  return quote;
+}
+
 /** A locator is sometimes left at zero in spite of a verbatim extract.
  * An independent reader sees only the witness and question, without
  * the draft answer. A guess about a nearby event cannot supply a source. */
@@ -180,20 +195,25 @@ async function resolvesAmbiguity(
   question: number,
   signal?: AbortSignal
 ) {
+  const speaker = narrator(c.text);
+  const witness =
+    speaker === '我'
+      ? { 玩家原话: declarativeText(t.text) }
+      : speaker === '你'
+        ? { 角色原话: t.scene.line }
+        : { 玩家原话: declarativeText(t.text), 现场: t.scene.action, 角色原话: t.scene.line };
   const result = await model.ask<{ evidence: string; relation: 'answers' | 'unrelated' | 'unclear' }>(
     {
       name: 'verify_memory',
       temperature: 0.04,
       maxTokens: 136,
       instruction:
-        '只核对一件事。原始片段里是否有能回答指定问题的直接证据？逐字摘录该问题的答案，不能从问题本身补出信息。只提到了同一人、同一天或同一地点，问的东西和做的事对不上，选 unrelated。没有明确答案就选 unclear 并留空。明确回答才选 answers。玩家原话中我指玩家，本人发言中我指角色。',
+        '核对指定问题和一段旧对话。问的是原来为何提议某件事，找原来话中那样做的用意、想达到的结果或防备的情况。条件句也能明确表达用意，无须真的实行。问的是已发生的结果则不能仅凭打算或假设。逐字摘录能回答的部分，禁止从问题补出原文没有的事。能对上选 answers。只同名、同日或同地点选 unrelated。没有明确依据选 unclear 并留空。',
       data: {
-        问话: c.text,
-        核对第几问: question,
-        角色: s.book.name,
-        玩家: s.seed.player,
-        当日: t.day,
-        原始片段: { 玩家原话: declarativeText(t.text), 现场: t.scene.action, 本人发言: t.scene.line },
+        提问的玩家: s.seed.player,
+        听话的角色: s.book.name,
+        原始片段: witness,
+        玩家现在问: focusedQuestion(c.text).split(/(?<=[?？])/u)[question - 1] ?? focusedQuestion(c.text),
       },
       fields: {
         evidence: '从原始片段摘出的答案，2至32字，无依据留空',
@@ -204,7 +224,7 @@ async function resolvesAmbiguity(
   );
   const exact = norm(result.evidence);
   if (result.relation !== 'answers' || exact.length < 2) return false;
-  const parts = [declarativeText(t.text), t.scene.action, t.scene.line];
+  const parts = Object.values(witness).filter((x): x is string => !!x);
   return parts.some(
     (p) =>
       norm(p).includes(exact) &&
@@ -242,7 +262,7 @@ export async function recallEvent(model: Model, s: Save, c: Command, signal?: Ab
               地点: t.remote ? '传讯' : t.location,
               ...parts(t, speaker),
             })),
-            现在问: c.text,
+            现在问: focusedQuestion(c.text),
             需要答复: two ? '有两个问题，答案都要说出来，尽量引用同一段原话' : '直接回答，只说有据可查的部分',
             人称:
               speaker === '我'
@@ -251,7 +271,7 @@ export async function recallEvent(model: Model, s: Save, c: Command, signal?: Ab
             改正: fix || undefined,
           },
           fields: {
-            quote: '逐字摘录当时回答第一问的关键短语，2到18字。',
+            quote: '逐字摘录当时回答第一问的关键短语，2到18字。问是谁要摘出身份，不能只抄问题里的描述。',
             first: { one: ids },
             extra: '只有两问才摘录第二个答案，2到18字，否则空',
             second: { one: two ? ids : ['0'] },
@@ -284,14 +304,17 @@ export async function recallEvent(model: Model, s: Save, c: Command, signal?: Ab
         return;
       const first = evidence(a.first, a.quote),
         second = two ? evidence(a.second, a.extra) : undefined;
-      if (a.first === '0' && (!first || !(await resolvesAmbiguity(model, s, c, first, a.quote, 1, signal))))
-        return;
       if (
-        two &&
-        a.second === '0' &&
-        (!second || !(await resolvesAmbiguity(model, s, c, second, a.extra, 2, signal)))
-      )
-        return;
+        (a.first === '0' && (!first || !(await resolvesAmbiguity(model, s, c, first, a.quote, 1, signal)))) ||
+        (two &&
+          a.second === '0' &&
+          (!second || !(await resolvesAmbiguity(model, s, c, second, a.extra, 2, signal))))
+      ) {
+        if (!two) return;
+        fix =
+          '有一问摘的只是问题背景。找有答案的那句，尤其注意相邻两句的问答。每段摘录必须对应它的原文编号。没有证据就空着。';
+        continue;
+      }
       if (
         !first ||
         (two && !second) ||

@@ -1,5 +1,6 @@
 import { windows } from './calendar.ts';
 import { isMuted } from './memory.ts';
+import { objectHistory } from './objects.ts';
 import type { Save, Command, Scene } from './types.ts';
 
 /** Test concrete interactions only. Mentioning, watching or remembering
@@ -83,6 +84,100 @@ export function restoredAfterDeparture(text: string, noun: string) {
   });
 }
 
+// Infer immovable fixtures from the author's own locative phrases. A
+// bath, kiln, etc. inside a house is not available on a walk. Quoting the
+// author is also useful for less common objects in invented settings.
+const indoors = /公寓|住宅|小屋|套间|房间|阁楼|卧房|卧室|浴室|家里|客厅|厨房|楼内|室内|屋里|家$/;
+const exterior = /屋顶|房顶|天台|楼顶|阳台|门外|门口|街口|大门前|楼外|窗外|露台/;
+export function fixtures(s: Save, c: Command) {
+  if (s.remote) return [];
+  const facts = [s.seed.world, s.book.world, s.seed.rules, s.seed.premise, s.book.premise, s.goal].join('。');
+  const locations = [
+    '自家',
+    '自己家',
+    '家里',
+    '家中',
+    '家里的',
+    '她家',
+    '他家',
+    ...s.places.filter((p) => p.length >= 2),
+  ];
+  const fixed = new Map<string, string>();
+  for (const home of locations) {
+    if (!facts.includes(home) || s.location === home) continue;
+    const here = s.location.includes(home) && !exterior.test(s.location);
+    if (here || (home.includes('家') && indoors.test(s.location) && !exterior.test(s.location))) continue;
+    for (const suffix of facts.split(home).slice(1)) {
+      const noun = suffix.match(
+        /^(?:里|内|中)?的?(?:那(?:台|座|个|架|扇|口)|一(?:台|座|个|架|扇|口))?([\p{Script=Han}]{2,7}?)(?:里面|旁边|里|内|旁|边缘|底下|下方|上方|门口|顶部|深处)/u
+      )?.[1];
+      if (!noun || /自己|或者|还是|公寓|城市|希望|如果|手臂|口袋|面前|身边|朋友|另一/.test(noun)) continue;
+      if (s.location.includes(noun) || s.items.some((x) => x.label.includes(noun))) continue;
+      if (
+        !/房|阁|门|柜|床|墙|柜|梯|台|屋|亭|塔|池|井|钟|碑|缸|炉|桥|船坞|仓库|管道|水箱|车间|窗|机器|机房|仪器|水槽|大树|石像|琴|风车/.test(
+          noun
+        )
+      )
+        continue;
+      const placed = [
+        ...s.turns
+          .filter((t) => !t.remote && t.location === s.location && !isMuted(s, t.id))
+          .slice(-6)
+          .flatMap((t) => [t.text, t.scene.action]),
+        c.text,
+      ].some(
+        (text) =>
+          text
+            .split(/[。？！；!?]/)
+            .some(
+              (clause) =>
+                clause.includes(noun) &&
+                !unreal.test(clause) &&
+                /搬上|搬来|运来|送来|搬进|安装|装上|抬上|抬来|拖到|早就有|另有|也有/.test(clause)
+            ) && !/[?？]/.test(text)
+      );
+      if (!placed) fixed.set(noun, home);
+    }
+  }
+  return [...fixed].map(([noun, home]) => ({ noun, home }));
+}
+
+export function fixtureIssue(s: Save, c: Command, action: string) {
+  if (!action || s.remote) return '';
+  for (const { noun, home } of fixtures(s, c)) {
+    if (!action.includes(noun)) continue;
+    for (const sentence of action.split(/[。！？；\n]/)) {
+      if (
+        !sentence.includes(noun) ||
+        /回忆|昨天|当初|想起|想象|想念|听说|提起|看不见|照片|画面中|屏幕|手机里|图上|[画写]了|画着|描绘|仿佛|好像|如果|要是|打算|计划|[“「]/.test(
+          sentence
+        )
+      )
+        continue;
+      if (
+        touching(sentence, noun, true) ||
+        /^(?:里面?|中|旁边?|上面?|边缘)(?:的)?(?:空|还|就|只剩|只留|有|没|放|躺|摆|剩|留下|依旧|传来|坐)/.test(
+          sentence.split(noun)[1] || ''
+        ) ||
+        /拧|搬|扔|解开|伸手|走到|接过|碰到|取出|打开|推开|转头看|回头|排水|水流|探出|捧起|钻出|转身|舀|晾在|丢进|边缘|靠近|面前|就在/.test(
+          sentence
+        )
+      ) {
+        return (
+          '「' +
+          noun +
+          '」在「' +
+          home +
+          '」，并不在「' +
+          s.location +
+          '」。留在眼前的地方，改用这里的人和事。'
+        );
+      }
+    }
+  }
+  return '';
+}
+
 /** Only include a recent actually visible shot. A workplace, a past
  * location and a proposed plan do not supply props for the current scene. */
 export function stage(s: Save, c: Command) {
@@ -93,6 +188,11 @@ export function stage(s: Save, c: Command) {
   const gone = departures(c.text);
   return {
     在这里完成: s.location,
+    物件去向: objectHistory(s),
+    异地设施不在眼前:
+      fixtures(s, c)
+        .map(({ noun, home }) => noun + '在' + home)
+        .join('，') || undefined,
     同地最后画面只供确认物件: last?.scene.action || undefined,
     已经离开此处: gone.length ? gone : undefined,
     限制: '在这个地方就地做决定。职业、私下经历和旧计划里的场所或器材不会跟着人走。不能把别的营业场所搬过来。已错过的机会可以造成失败。',
@@ -102,8 +202,23 @@ export function stage(s: Save, c: Command) {
 export function outOfFrame(s: Save, action: string) {
   if (s.remote) return false;
   const arrivals =
-    /走进|走入|走到|跑进|跑到|钻进|冲进|冲到|踏进|踏入|进入|回到|前往|抵达|来到|赶到|闯进|跨进|跨入/;
-  for (const place of s.book.places) {
+    /走进|走入|走到|跑进|跑到|钻进|冲进|冲到|踏进|踏入|进入|回到|前往|抵达|来到|赶到|闯进|跨进|跨入|拐进|骑到|驶入|驶进/;
+  if (
+    !unreal.test(action) &&
+    /(?:转身离开|冲出|跑出|离开了).{0,36}(?:直奔|冲进|跑进|拐进|走进|钻进|抵达|赶到).{1,24}(?:敲|拍|推门|开门|进门|走到|递交|买下|坐下|排队|刷卡|按铃)/.test(
+      action
+    )
+  )
+    return true;
+  if (
+    !unreal.test(action) &&
+    /(?:骑|开车|打车|搭车|乘车|坐车).{0,36}(?:绕到|拐进|走进|骑到|驶入|驶进|抵达).{0,14}(?:店|铺|街|公园|道场|影院|广场|车站|码头)/.test(
+      action
+    ) &&
+    !action.includes(s.location)
+  )
+    return true;
+  for (const place of s.places) {
     if (place === s.location || s.location.includes(place) || place.length < 2) continue;
     const name = place.length > 3 ? place.slice(-3) : place;
     if (s.location.includes(name)) continue;
@@ -138,6 +253,8 @@ export function outOfFrame(s: Save, action: string) {
 export function settingIssue(s: Save, c: Command, p: Scene) {
   const action = p.action.replace(/[「“][^」”]*[」”]/gu, '');
   if (!action) return '';
+  const wrongFixture = fixtureIssue(s, c, action);
+  if (wrongFixture) return wrongFixture;
   if (outOfFrame(s, action))
     return '角色在旁白里去了另一处。把镜头留在「' + s.location + '」，不要跳到其他地方或在那里发生的事。';
   if (

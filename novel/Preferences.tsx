@@ -239,7 +239,9 @@ export function PreferencesPanel({ close, apply }: { close: () => void; apply: (
             <input type="checkbox" checked={motion} onChange={(e) => setMotion(e.target.checked)} />
             逐字阅读与卡片动效
           </label>
-          <p className="hint">点击文字即可读完一幕。也可以按空格。系统开启减少动态效果时会自动关闭动画。</p>
+          <p className="hint">
+            点文字或按空格读完这一幕。轻点角色可互动，在手机上左右拖动立绘可改变视角。系统开启减少动态效果时会自动关闭动画。
+          </p>
           <label className="option-line">
             <input type="checkbox" checked={suggestions} onChange={(e) => setSuggestions(e.target.checked)} />
             自动生成回应选项

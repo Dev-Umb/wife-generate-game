@@ -30,7 +30,7 @@ import { play } from '../story/engine.ts';
 import { settlement } from '../story/continuity.ts';
 import { playerInput } from '../story/commands.ts';
 import { playerOptions } from '../story/options.ts';
-import { privateTurn } from '../story/memory.ts';
+import { privateTurn, chapterSources } from '../story/memory.ts';
 import { createModel } from '../story/model.ts';
 import { Stage } from './Stage.tsx';
 import { Field, pad, Panel, SettingsButton, useGame, type Amend } from './ui.tsx';
@@ -152,6 +152,7 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
     ending = isClosed(s),
     final = today === 7;
   const chapter = s.chapters.at(-1);
+  const coda = ending && chapter ? chapterSources(s, chapter) : undefined;
   const decided = settlement(s);
   const title = week === 1 ? s.book.title : s.chapters[week - 2]?.nextTitle;
   const foreground = s.frames[turn.id];
@@ -350,10 +351,16 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
               {decided.scene.goalProof}
             </blockquote>
           )}
-          {chapter.after && ![scene.action, scene.line].some((p) => p.includes(chapter.after)) && (
-            <blockquote>{chapter.after}</blockquote>
+          {coda?.source && (
+            <blockquote>
+              <small>
+                那时 · 第 {pad(coda.source.day)} 日　{coda.source.scene.title}
+              </small>
+              <br />
+              {coda.source.scene.line.includes(chapter.after) ? '「' + chapter.after + '」' : chapter.after}
+            </blockquote>
           )}
-          <p className="echo">{chapter.echo && '留下的记忆　' + chapter.echo}</p>
+          {coda?.echo && <p className="echo">留下的记忆　{coda.echo}</p>}
           <label className="next-place">
             新章起点
             <select value={startPlace || s.location} onChange={(e) => chooseStart(e.target.value)}>

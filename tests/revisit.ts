@@ -12,7 +12,15 @@ import { boundaries } from '../story/commitments.ts';
 import { settlement } from '../story/continuity.ts';
 import { episodeText } from '../story/memory.ts';
 
-const model = createModel(localDefaults);
+const base = createModel(localDefaults);
+const model: typeof base = {
+  label: base.label,
+  async ask(t, signal) {
+    const res = await base.ask(t, signal);
+    if (process.env.STORY_TRACE) console.log(t.name, JSON.stringify(res));
+    return res;
+  },
+};
 const s = restoreArchive(readFileSync(new URL('./data/market-day7.json', import.meta.url), 'utf8'));
 const b = s.book;
 const original = archiveText(s);

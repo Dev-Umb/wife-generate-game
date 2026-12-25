@@ -1,0 +1,140 @@
+import { grams, hiddenSources, norm, statements } from './memory.ts';
+import type { Model } from './model.ts';
+import type { Save, Command, Scene } from './types.ts';
+
+// A candidate index, not an inventory mutation. Losing sight of something
+// does not prove it was destroyed. The decision still needs two excerpts.
+const transfer =
+  /(?:丢|扔|卖|毁|撕|烧|删|拆|摔)(?:掉|光|碎|毁|尽)|(?:寄|交|送|退|卖|还)(?:出|还|给|回)|(?:吃|喝|用|耗)(?:光|完|尽)|(?:扔|丢|抛|投入|投进|塞进|放进|倒进).{0,18}(?:垃圾|废纸|下水道|回收箱)|归还|退回|遗失|销毁|用尽|丢失|转赠|烧成灰|被.{0,6}(?:偷走|带走|收走|卷走|没收)/;
+const unreal =
+  /要是|如果|万一|假如|尚未|没有|还没|别再|别.{0,4}(?:交|送|还|吃|扔|喝|撕|丢|寄|删|卖)|不(?:能|该|要|会|许|准|可|想|肯|舍得|打算)|没能|没[交送还吃扔喝撕丢寄删卖]|想要|打算|等到|舍不得|差点|我会|要不|准备|会不会|明天|下次|记得|建议|之前/;
+const recovery =
+  /捡回|找回|取回|拿回|赎回|归还|退回|送回|还给|还来|交还|失而复得|捞出|捡起|退还|补发|重买|新买|重新(?:拿|买|找|取|做|印)|从.{0,10}(?:拾起|捡出|翻出)/;
+const incidental =
+  /(?:眼前|那个|手中|手里|口袋|身上|柜台|身旁|刚才|然后|再也|随手|抬手|动作|轻轻|重新|一边|一下|这个|垃圾|桌上|那张|这张|伸手|东西|那只|那枚|转身|走到|我的|你的|一张|放下|回头|对面|拿起|角落)/g;
+
+function events(s: Save) {
+  const hidden = hiddenSources(s);
+  return s.turns
+    .filter((t) => !hidden.has(t.id))
+    .flatMap((t) =>
+      [
+        [s.seed.player || '玩家', t.text],
+        ['现场', t.scene.action],
+        [s.book.name, t.scene.line],
+      ].flatMap(([who, text]) =>
+        statements(text).flatMap((sentence) => {
+          const ix = sentence.search(transfer);
+          if (ix < 0 || unreal.test(sentence.slice(0, ix + 2))) return [];
+          // The noun often lives in the previous clause, e.g. “她将信折好，
+          // 寄给编辑。” Keep adjacent words, never splice a new quote.
+          const part = sentence.slice(Math.max(0, ix - 80), ix + 60);
+          return [{ id: t.id, day: t.day, who, part }];
+        })
+      )
+    )
+    .slice(-8);
+}
+
+export function objectHistory(s: Save) {
+  const entries = events(s);
+  if (!entries.length) return;
+  return {
+    原话: entries.slice(-3).map((q) => [q.day, q.who, q.part]),
+    用法: '只供核实去向。已送出、丢弃、用完或销毁的同一件东西不能再凭空拿来用。除非正文确有取回或替代，另选其他行动。',
+  };
+}
+
+/** Only consult the reader if the new draft mentions a possible match.
+ * Distinguish a memory, new object, return or different owner from use of
+ * the lost one. Look through all intervening recoveries, including the
+ * player's present action. No cached state to leak into another branch. */
+export async function objectIssue(model: Model, s: Save, c: Command, p: Scene, signal?: AbortSignal) {
+  const draft = [p.action, p.line].filter(Boolean);
+  const tokens = (v: string) =>
+    grams(
+      v
+        .replace(transfer, ' ')
+        .replace(incidental, ' ')
+        .replaceAll(s.book.name, ' ')
+        .replaceAll(s.seed.player || '\0', ' ')
+    );
+  const here = tokens(draft.join(' '));
+  const matched = events(s)
+    .filter((q) => [...tokens(q.part)].some((w) => here.has(w)))
+    .slice(-3);
+  if (!matched.length) return '';
+  const hidden = hiddenSources(s);
+  const recent = s.turns
+    .slice(s.turns.findIndex((t) => t.id === matched[0].id))
+    .filter((t) => !hidden.has(t.id));
+  const later = recent
+    .flatMap((t) => [t.text, t.scene.action, t.scene.line].filter((v) => recovery.test(v)))
+    .slice(-5);
+  const proof = await model.ask<{
+    source: string;
+    item: string;
+    use: string;
+    result: 'same' | 'other' | 'memory' | 'returned' | 'unknown';
+  }>(
+    {
+      name: 'object',
+      temperature: 0.05,
+      maxTokens: 155,
+      instruction:
+        '先找到旧记录和本幕都提到的物品，摘出本幕对它做了什么，最后核实去向。旧记录里若已丢弃、交给别人、用完或销毁，本幕却在未取回、没有替代物时继续实际操作那一件，选 same。省略修饰词、物品换了用途、和另一个道具一起用，仍然是原物。不能假设取回或默认多出一件。旁白和角色对白中声称的实际使用都算。仅仅提起、回忆、遗憾或否认使用选 memory。有明确取回选 returned。原文明说新买、另有一件、不同物品或接收方使用才选 other。未处置、假设、指代不清选 unknown。',
+      data: {
+        角色: s.book.name,
+        玩家: s.seed.player,
+        之前的处置: matched.map((q, i) => ({
+          编号: String(i + 1),
+          日期: q.day,
+          说话人: q.who,
+          内容: q.part,
+          有待核实的相同用词: [...tokens(q.part)].filter((w) => here.has(w)),
+        })),
+        此后与取回相关的原文: later,
+        玩家刚刚做了什么: c.text,
+        本幕: draft,
+      },
+      fields: {
+        source: { one: ['0', ...matched.map((_, i) => String(i + 1))] },
+        item: '逐字摘录旧记录里受处置的物品名，优先选择两处都出现的名词',
+        use: '逐字摘出本幕中提及该物品的短句，包括动作和物品名。即使认为是另一件也要摘录。没有就留空',
+        result: { one: ['same', 'other', 'memory', 'returned', 'unknown'] },
+      },
+    },
+    signal
+  );
+  const past = matched[Number(proof.source) - 1];
+  if (
+    proof.result !== 'same' ||
+    !past ||
+    norm(proof.item).length < 2 ||
+    !past.part.includes(proof.item) ||
+    norm(proof.use).length < 3 ||
+    !draft.some((x) => x.includes(proof.use))
+  )
+    return '';
+  // A return is itself a transfer. Resolve a clear hand-back to this
+  // character chronologically before accusing them of using a lost object.
+  // A hypothetical, a different recipient or an earlier recovery won't do.
+  const index = recent.findIndex((t) => t.id === past.id);
+  const handsBack = (v: string) =>
+    statements(v).some((sentence) => {
+      const i = sentence.search(/还给|交还给?|归还给?|递还给?|送回给?/);
+      if (i < 0 || unreal.test(sentence.slice(0, i + 2)) || /[?？]/.test(sentence)) return false;
+      const recipient = sentence.slice(i).replace(/^(?:还给|交还给?|归还给?|递还给?|送回给?)了?/, '');
+      return (
+        (recipient.startsWith(s.book.name) || /^[她他](?:[，。！、,!.；\s]|$)/.test(recipient)) &&
+        [...tokens(proof.item)].some((w) => sentence.includes(w))
+      );
+    });
+  if (recent.slice(index).some((t) => handsBack(t.text) || handsBack(t.scene.action)) || handsBack(c.text))
+    return '';
+  return (
+    '这件东西已不在原主手里。此前的实际去向是「' +
+    past.part +
+    '」。不要倒带，也别凭空取回。现在用一个不用旧物的选择回应。'
+  );
+}

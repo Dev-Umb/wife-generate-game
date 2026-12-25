@@ -1,5 +1,5 @@
 import { list, FormatError, type Model, type Task } from './model.ts';
-import { dayTurns, grams, isMuted, norm, original } from './memory.ts';
+import { dayTurns, grams, isMuted, norm, original, formerChapters } from './memory.ts';
 import { settlement, similarity } from './continuity.ts';
 import { turningPoints } from './arc.ts';
 import {
@@ -13,6 +13,7 @@ import {
   repeatsResolution,
 } from './timeline.ts';
 import { boundaries } from './commitments.ts';
+import { objectHistory } from './objects.ts';
 import { excludedTopic, limitsIssue, prerequisite, witnesses } from './constraints.ts';
 import { proxyRequest } from './calendar.ts';
 import { restingTopics, containsTopic } from './attention.ts';
@@ -99,7 +100,7 @@ export async function createBook(model: Model, seed: Seed, signal?: AbortSignal)
   if (seed.rules.trim()) book.law = seed.rules.trim();
   if (seed.relation.trim()) book.relation = seed.relation.trim();
   if (seed.startTime && times.includes(seed.startTime)) book.startTime = seed.startTime;
-  book.places = mergePlaces([seed.start, ...seed.places.split(/[、，,\n]/)], book.places);
+  book.places = mergePlaces([seed.start, ...seed.places.split(/[、，,；;\n]/)], book.places);
   book.cast = book.cast.filter(
     (c) => !c.startsWith(book.name) && (!seed.player || !c.startsWith(seed.player))
   );
@@ -180,6 +181,7 @@ export function canon(s: Save) {
       '。不得混用身份、职业、物品和亲属。',
     后续已发生的变化优先于开场: changes(s),
     已经发生不可再次交付或收费: receipts(s),
+    物件去向: objectHistory(s),
     世界: [b.world, b.law, ...(s.turns.length < 2 ? [b.premise] : [])],
     角色: [b.name, b.identity, b.voice, b.past],
     生活里的牵挂: currentInterests(s) || undefined,
@@ -199,7 +201,7 @@ export function canon(s: Save) {
           '目标已落定。不得再做同一件事，写它带来的生活变化。',
         ]
       : undefined,
-    上章余波: s.chapters.slice(-2).map((c) => [c.outcome, c.after, c.echo]),
+    上章余波: formerChapters(s),
     仍有效的玩家约定或限制: agreements(s),
     第三人表态仅限当时明确同意的范围: witnesses(s),
     她曾说过的安排只作意向: herPlans(s),
@@ -580,10 +582,13 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
       fields: {
         title: '本章结局名，8字内',
         outcome: '从最后一幕原样摘录演出结果的完整原句',
-        after: '原样摘录本章一处已发生且有余味的对白或细节，不能改写',
+        after:
+          '从更早几天的原文中摘录一处与结尾遥相呼应的对白或细节，不选择已被推翻的计划、条件或传闻。不能改写，没有可留空',
         echo: '原样摘录能代表两人经历的一个物件、习惯或约定，15字内',
         nextGoal:
-          '从这周的经历引出一个她和其他人之间的新愿望，能通过亲身行动办到。不能替别人做决定，禁止沿用旧目标的手段、工作内容或器物，30字内',
+          '这一项只属于' +
+          s.book.name +
+          '本人。用第一人称写自己愿意尝试的新事情，能通过亲身行动办到。不能让玩家替她行动，不能给自己送谢礼，禁止沿用旧目标的手段、工作内容或器物，30字内',
         nextTitle: '下一章的篇名，8字内',
       },
     },
@@ -592,10 +597,54 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
   if (!finale.outcome || !finale.nextGoal) throw new FormatError('尾声不完整，请重试');
   const turns = s.turns.filter((t) => weekOf(t.day) === weekOf(s.day) && !isMuted(s, t.id));
   const final = turns.at(-1)!.scene;
+  if (wrongProtagonist(s, finale.nextGoal)) {
+    const revised = await generate<Pick<Chapter, 'nextTitle' | 'nextGoal'>>(
+      model,
+      {
+        name: 'new_goal',
+        instruction:
+          '你在写主角本人的新一章。结合人物经历、兴趣、世界规则，写一个她自己想做而且可以行动的新愿望，能带来新的生活体验。主角不能成为自己的交往对象，玩家可以不参与。已有的决定和约定依然有效，不重演旧事。',
+        data: {
+          主角本人: [s.book.name, s.book.identity, s.book.voice, currentInterests(s)],
+          玩家: s.seed.player,
+          世界: [s.seed.world, s.book.world, s.book.law, s.seed.rules, s.seed.limits],
+          已经结束的心愿: s.goal,
+          最后一幕: [final.action, final.line],
+          约定: agreements(s),
+        },
+        fields: { nextGoal: '第一人称，一句话写清自己想实际做到什么。30字内', nextTitle: '新篇名，八字以内' },
+        temperature: 0.65,
+        maxTokens: 170,
+      },
+      signal
+    );
+    if (!revised.nextGoal || wrongProtagonist(s, revised.nextGoal))
+      throw new FormatError('新章的愿望还分不清是谁的，请再试一次。');
+    finale.nextGoal = revised.nextGoal;
+    finale.nextTitle = revised.nextTitle || finale.nextTitle;
+  }
   const visible = turns.map((t) => [t.scene.action, t.scene.line].join('\n')).join('\n');
   if (finale.outcome.length < 8 || !(final.action + '\n' + final.line).includes(finale.outcome))
     finale.outcome = final.action || final.line;
   if (!visible.includes(finale.after) || finale.after === finale.outcome) finale.after = final.line;
   if (!visible.includes(finale.echo)) finale.echo = final.cues.find((k) => visible.includes(k)) || '';
   return { ...finale, week: weekOf(s.day) };
+}
+
+export function wrongProtagonist(s: Save, goal: string) {
+  const text = norm(goal),
+    role = norm(s.book.name),
+    player = norm(s.seed.player);
+  if (!text || text === norm(s.goal)) return true;
+  if (
+    player &&
+    player !== role &&
+    text.startsWith(player) &&
+    /^(?:决定|打算|想要|准备|希望|计划)/.test(text.slice(player.length))
+  )
+    return true;
+  if (!role || role.length < 2 || /给自己|送自己|写给.*自己/.test(text)) return false;
+  return ['送给', '答谢', '作为给', '还给', '归还给', '邀请', '向', '交给', '陪同'].some(
+    (v) => text.includes(v + role) && !text.includes(v + role + '自己')
+  );
 }

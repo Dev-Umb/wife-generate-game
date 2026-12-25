@@ -37,7 +37,7 @@ interface Finding {
 function mightBeDone(s: Save, p: Scene) {
   const passage = p.action + ' ' + p.line;
   if (
-    !/终于|已经|实现|办成|做到了|全程|从头到尾|完毕|完成|达成|成功|如愿|无误|没问题|恢复|收下|卖出|成交|买走|交付|[修做交看唱听画演写读跑送寄谈走跳上]完|[修办写做画谈签]好|搞定|通过了|同意了|放弃了/.test(
+    !/终于|已经|实现|办成|做到了|全程|从头到尾|完毕|完成|达成|成功|如愿|无误|没问题|恢复|收下|卖出|成交|买走|交付|[修做交看唱听画演写读跑送寄谈走跳上]完|[修办写做画谈签]好|搞定|通过了|同意了|放弃了|汇入|融入|汇合|追上|归队|回归|回到|并入/.test(
       passage
     )
   )
@@ -67,6 +67,63 @@ export function coversDuration(goal: string, sentence: string) {
       sentence
     )
   );
+}
+
+/** A destination is a result, not a direction. Only act as a veto when a
+ * goal explicitly names one. "Join on one's own" also needs evidence
+ * of the traveller's own action rather than simply being sent away. */
+export function reachesDestination(goal: string, text: string) {
+  const route = goal.match(
+    /(?:回到|抵达|归入|重返|归队到|回归|加入|追上|赶上|融入|汇入)(?:了)?([\p{Script=Han}]{2,15})(?=[，。！；、\s]|$)/u
+  );
+  if (!route) return true;
+  const target = route[1].slice(-2);
+  const freely = /自愿|自己(?:愿意|决定)|自己的意愿|凭自己|主动选择/.test(goal);
+  if (
+    freely &&
+    /没有|没能|未能|没赶上|未追上|(?:没|未)(?:有)?(?:跟|随|去|走|加入|融入|飞|回到)|差点|快要|正在犹豫/.test(
+      text
+    )
+  )
+    return false;
+  if (
+    freely &&
+    /强塞|强行|硬拽|硬拉|命令|强迫|被迫|逼迫|硬是|拖进|塞进|扔进|扔入|赶进|赶入|推入|推进|送进|被.{0,6}带走/.test(
+      text
+    )
+  )
+    return false;
+  if (
+    freely &&
+    /(?:随|跟着|跟随|混在)(?:着)?(?:[\p{Script=Han}]{0,3}群|大家|同伴|伙伴|队伍).{0,6}(?:走|远去|飞|去了|前进|向|同行|迁|返|前行|离开|启程|启航)/u.test(
+      text
+    )
+  )
+    return true;
+  if (
+    /赶上|抵达|到达|汇合|融入|汇入|并入|归队|入队|追上|回归|回到|加入|合流|走进|驶进|飞进|飞入|游进|跳进|降落在|靠岸|进站|踏上|登上|跟上|一起.{0,4}(?:走了|离开|出发|远去)|[混钻]进|没入/.test(
+      text
+    )
+  ) {
+    if (
+      !/没能|没(?:有)?(?:回到|追上|赶上|到达)|即将|还在路上|差一点|试图|准备(?:回|去)|想要|就要|快(?:要|到)/.test(
+        text
+      ) &&
+      (text.includes(target) ||
+        /归队|入队|跟上|汇合|汇入|同伴|伙伴|目的地|终点/.test(text) ||
+        (/群$/.test(target) && /融入.{0,9}群|回到.{0,6}群/.test(text)))
+    )
+      return true;
+  }
+  if (
+    /走向|驶向|[飘漂]向|游向|朝.{0,8}(?:去|飞|走|游)|向着|飞向|奔向|出发|去了|方向|消失在|走了|离开|飞走|回到|前往|赶往/.test(
+      text
+    )
+  )
+    return false;
+  // The destination may be in the picture even if the traveller is not.
+  // Merely seeing it is never evidence of rejoining someone voluntarily.
+  return !freely;
 }
 
 /** A single shared word can refer to a component or merely to the end
@@ -103,7 +160,10 @@ async function resultSentence(
   );
   if (check.kind !== 'complete' || check.missing || !check.observed || norm(check.observed).length < 3)
     return;
-  const matches = passages.filter((t) => t.原文.includes(check.observed) && coversDuration(s.goal, t.原文));
+  const matches = passages.filter(
+    (t) =>
+      t.原文.includes(check.observed) && coversDuration(s.goal, t.原文) && reachesDestination(s.goal, t.原文)
+  );
   return (matches.find((t) => t.编号 === basis) ?? matches[0])?.原文;
 }
 

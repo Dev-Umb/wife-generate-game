@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { initiative } from '../story/arc.ts';
+import { needsCut } from '../story/beats.ts';
 import { before, ferry } from './ferry-session.ts';
 import { command, lastTurn } from '../story/types.ts';
 import { missingAnswer, testimony, phraseLength } from '../story/testimony.ts';
@@ -89,6 +91,16 @@ test('only already-displayed text can be supplied to the player on inspection', 
   assert.equal(shownText({ ...before(24), remote: true }, c), undefined);
 });
 
+test('a player-led day at a new location can start with a personal response even when the wish has stalled', () => {
+  const s = before(21);
+  s.day = 5;
+  s.location = '堤上的关东煮摊';
+  const c = command('advance', ferry.turns[21].text);
+  assert.equal(initiative(s, c), false);
+  assert.equal(needsCut(s, c, s.turns.slice(-4)), false);
+  assert.equal(initiative(s, command('advance')), true);
+  assert.equal(initiative(s, command('act')), true);
+});
 test('plain speech movement is explicit, respects ambiguity, and works across a new day or parting', async () => {
   for (const [i, place] of [
     [21, '堤上的关东煮摊'],

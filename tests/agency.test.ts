@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { play, sceneTask } from '../story/engine.ts';
 import { limitsIssue, witnesses } from '../story/constraints.ts';
 import { createBook, reflect, canon } from '../story/director.ts';
-import { boundaries, rememberChange, violation } from '../story/commitments.ts';
+import { boundaries, rememberChange, violation, useQuestion, useReplyIssue } from '../story/commitments.ts';
 import { continuityIssue, settlement } from '../story/continuity.ts';
 import { playerInput } from '../story/commands.ts';
 import { receipts, expressedPeriod, repeatedDelivery } from '../story/timeline.ts';
@@ -32,6 +32,16 @@ test('historic seventh-day save can close with an unmet wish without forcing an 
         goalProof: '',
       });
     if (t.name === 'wish') return { requirement: '陌生人带走画', basis: '0', result: 'no_evidence' };
+    if (t.name === 'review')
+      return {
+        effect: '',
+        source: '0',
+        movement: 'aside',
+        verdict: 'pass',
+        past: '',
+        draft: '',
+        correction: '',
+      };
   });
   const end = await play(s, command('resolve', '明天能不能继续并排摆摊？'), m);
   assert.equal(end.day, 7);
@@ -118,6 +128,31 @@ test('facility permits are checked for the specific act, with both earlier grant
   assert.ok(!media.requests.some((t) => t.name === 'permit'));
 });
 
+test('a condition can be acted upon, but cannot be cited as final permission', async () => {
+  const s = fresh();
+  s.book.law = s.seed.rules = '必须经场务同意才能使用追光灯。';
+  const promise = '只要你先跟台上对好位置，今晚就让你用。';
+  append(s, command('act'), proposal({ action: '场务隔着帘子喊道。', line: promise }));
+  const trail = witnesses(s);
+  assert.equal(trail?.[0].主角原话, promise);
+  const use = ['未央按下了追光灯的开关。'];
+  const attempt = (quote: string) =>
+    limitsIssue(
+      fake((t) =>
+        t.name === 'permit' ? { action: '1', authorization: quote, status: 'allowed' } : undefined
+      ),
+      s.seed,
+      s.book,
+      use,
+      undefined,
+      s,
+      command('act')
+    );
+  assert.ok(await attempt('今晚就让你用'));
+  append(s, command('act'), proposal({ action: '小林确认过位置，明确同意了今晚使用追光灯。', line: '' }));
+  assert.equal(await attempt('明确同意了今晚使用追光灯。'), '');
+});
+
 test('only the requested private use is covered by the player’s invitation', async () => {
   const s = market();
   const answer = fake((t) =>
@@ -139,6 +174,40 @@ test('only the requested private use is covered by the player’s invitation', a
       : undefined
   );
   assert.equal(await limitsIssue(witness, s.seed, s.book, ['她整理了空白画纸。'], undefined, s), '');
+});
+
+test('a question about a work covers its present use, and only that work', async () => {
+  const s = fresh();
+  const say = (text: string) => {
+    const c = command('talk', text);
+    rememberChange(s, c);
+    append(s, c, proposal());
+  };
+  say('我在山林录的鸟声叫《飞羽》。');
+  say('《飞羽》可以播出。');
+  say('《飞羽》的公开授权我撤回，只能私下听。');
+  say('你可以公开播放《高原》。');
+  const q = command('talk', '我刚才交给你的那段鸟声叫什么，接下来怎么用？');
+  const scope = useQuestion(s, q);
+  assert.equal(scope?.kind, 'private');
+  assert.equal(useQuestion(s, command('talk', '《高原》用来干什么？'))?.kind, 'share');
+  assert.equal(useQuestion(s, command('talk', '《愿望》该怎么用？')), undefined);
+  assert.equal(useQuestion(s, command('talk', '门口的新售票机怎么用？')), undefined);
+  assert.equal(useQuestion(s, command('talk', '那段鸟声叫什么？')), undefined);
+  const { task, asking } = sceneTask(s, q);
+  assert.ok(asking && JSON.stringify(task.data).includes(scope!.text));
+  const line = '《飞羽》留给我自己听，不再上节目。';
+  const explain = fake(() => ({ words: '不再上节目', reply: 'explained' }));
+  assert.equal(await useReplyIssue(explain, q.text, scope!, line), '');
+  assert.ok(await useReplyIssue(explain, q.text, scope!, '《飞羽》我收好了。'));
+  assert.ok(
+    await useReplyIssue(
+      fake(() => ({ words: '上节目', reply: 'violated' })),
+      q.text,
+      scope!,
+      '《飞羽》明天上节目。'
+    )
+  );
 });
 
 test('private sale refusals survive a question and an unrelated invitation', () => {

@@ -220,7 +220,28 @@ export function testimony(s: Save, c: Command): Testimony {
           return [{ relation: word, kinOwner }];
         })
       : [];
-  return { quotes, exact, ...(relatives.length === 1 ? relatives[0] : {}) };
+  // "My aunt named my uncle's boat": don't make both speakers the
+  // namer, and don't take the nearest relative to the verb as its subject.
+  const agents =
+    relatives.length > 1 && asksName.test(query)
+      ? relatives.filter((r) => {
+          const root = r.relation[0] === r.relation[1] ? r.relation[0] + '{1,2}' : r.relation;
+          return new RegExp(
+            '[我你](?:的|家|亲|家那位|的小)?' +
+              root +
+              '(?:当时|曾经|亲自|特地)?(?:给|为|替|帮)[^，。！？；]{1,22}?(?:取|起|画|写|命名)'
+          ).test(text);
+        })
+      : relatives;
+  if (agents.length === 1 && relatives.length > 1 && exact.length) {
+    const target = text.match(
+      /(?:给|为|替|帮)([我你](?:家|的)?(?:爸|妈|哥|姐|弟|妹|外公|外婆|爷爷|奶奶)[^，。！？；]{1,14}?)(?:取|起)(?:了|过|了个|了一个)?名/
+    )?.[1];
+    if (target && !/自己|[“「]|曾经|曾|才|又|帮/.test(target)) {
+      exact.push(speaker === '玩家' ? target.replace(/^[我你]/, (p) => (p === '我' ? '你' : '我')) : target);
+    }
+  }
+  return { quotes, exact, ...(agents.length === 1 ? agents[0] : {}) };
 }
 
 export function missingAnswer(e: Testimony, line: string) {
@@ -239,6 +260,26 @@ export function missingAnswer(e: Testimony, line: string) {
     !/(?:你|我)(?:弟|妹|姐|哥|爸|妈)|爷爷|奶奶|外婆|外公/.test(e.quotes[0].text)
   )
     return '证据中没有亲属，不要添加任何家人。';
+  // A model may repeat the quoted name verbatim but present the witness's
+  // parents as its own. Quoting a complete line still preserves its wording.
+  const witness = e.quotes[0];
+  if (
+    !missing.length &&
+    witness.speaker === '玩家' &&
+    (e.relation || (e.exact.length && nameIn(witness.text) === e.exact[0]))
+  ) {
+    for (const kin of family) {
+      const stem = kin[0] === kin[1] ? kin[0] : kin;
+      const mine = new RegExp('我(?:的|家|亲|家那位|的小)?' + stem);
+      const yours = new RegExp('你(?:的|家|亲|家那位|的小)?' + stem);
+      if (
+        mine.test(witness.text) !== yours.test(witness.text) &&
+        (mine.test(witness.text) ? mine : yours).test(line)
+      ) {
+        return '把关系说反了。玩家原话中的亲属要换成你的视角，例如玩家说我家，回答要说你家。';
+      }
+    }
+  }
   if (missing.length)
     return '没有正面回答有确凿原话的问题。对白必须答出「' + missing.join('、') + '」，不许改名、改数或推脱。';
   return '';
@@ -292,7 +333,9 @@ export async function recallLine(
             修正: correction,
           },
           fields: {
-            line: '角色直接回答玩家的话，务必保留指定的完整引文，不改字句和标点。引文以外最多二十个字',
+            line: w.relation
+              ? '以角色身份直接说出是谁做的，亲属归属以提示为准。只保留必要的原词，不能照搬玩家的人称。'
+              : '角色直接回答玩家的话，保留指定的引文，按说话者身份转换引文以外的人称。引文以外最多二十个字',
             title: '这一幕的短标题，8字内',
             mood: { one: ['calm', 'glad', 'pensive', 'surprised', 'firm', 'shy'] },
           },

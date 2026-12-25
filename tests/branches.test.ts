@@ -7,6 +7,53 @@ import { fake, fresh, uniqueScene } from './fixtures.ts';
 import { ferry } from './ferry-session.ts';
 import { play } from '../story/engine.ts';
 import { setAgreement } from '../story/commitments.ts';
+import { chapterSources, formerChapters, privateTurn } from '../story/memory.ts';
+import { publicTranscript } from '../novel/Journal.tsx';
+import { wrongProtagonist, conclude } from '../story/director.ts';
+import { chapter } from './fixtures.ts';
+
+test('the next wish is the character’s, not a task for the player or a gift to the actor herself', async () => {
+  const s = structuredClone(ferry);
+  s.chapters = [];
+  const other = '去旧书摊淘一本图鉴，作为送给林雾的谢礼。';
+  assert.ok(wrongProtagonist(s, other));
+  assert.ok(wrongProtagonist(s, '阿雨打算养一只小猫。'));
+  assert.ok(!wrongProtagonist(s, '林雾想给一年后的自己写一封信。'));
+  const newGoal = '想教隔壁的奶奶用画笔给她家的猫留一幅像。';
+  const m = fake((t) =>
+    t.name === 'chapter'
+      ? { ...chapter, nextGoal: other }
+      : t.name === 'new_goal'
+        ? { nextGoal: newGoal, nextTitle: '隔壁' }
+        : undefined
+  );
+  assert.equal((await conclude(m, s)).nextGoal, newGoal);
+});
+
+test('a callback at the end has a scene and day, and cannot copy a private or suppressed line into next week', () => {
+  const s = structuredClone(ferry);
+  const ch = s.chapters[0],
+    first = s.turns.find((t) => t.scene.line.length >= 8)!,
+    final = lastTurn(s);
+  ch.after = first.scene.line;
+  assert.equal(chapterSources(s, ch).source?.id, first.id);
+  assert.ok(publicTranscript(s).includes('那时 · 第' + first.day + '日　' + first.scene.title));
+  assert.deepEqual(formerChapters(s)[0].当周最后一幕以此为准, [
+    final.day,
+    final.text,
+    final.scene.action,
+    final.scene.line,
+  ]);
+  const hidden = s.turns.find(privateTurn)!;
+  hidden.scene.action = '不可见的邮票';
+  ch.echo = ch.after = ch.outcome = hidden.scene.action;
+  assert.equal(chapterSources(s, ch).source, undefined);
+  assert.equal(chapterSources(s, ch).echo, '');
+  assert.doesNotMatch(JSON.stringify(formerChapters(s)) + publicTranscript(s), /不可见的邮票/);
+  ch.after = first.scene.line;
+  s.episodes.find((ep) => ep.source.includes(first.id))!.suppressed = true;
+  assert.equal(chapterSources(s, ch).source, undefined);
+});
 
 test('every scene of the full exported week can be reopened without future scenes, chapters, items, diaries or locations', () => {
   const backup = archiveText(ferry);

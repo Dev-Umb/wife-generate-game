@@ -1,4 +1,13 @@
-import { timeOf, weekOf, type Episode, type Save, type Thread, type Turn, type Progress } from './types.ts';
+import {
+  timeOf,
+  weekOf,
+  type Chapter,
+  type Episode,
+  type Save,
+  type Thread,
+  type Turn,
+  type Progress,
+} from './types.ts';
 import { list, type Model } from './model.ts';
 import { soloPrefix } from './commands.ts';
 
@@ -174,12 +183,58 @@ export function recollectionDay(s: Save, query: string) {
   return undefined;
 }
 
-function hiddenSources(s: Save) {
+export function hiddenSources(s: Save) {
   const banned = new Set(
     s.episodes.filter((e) => e.owner === 'player' || e.suppressed || e.supersededBy).flatMap((e) => e.source)
   );
   for (const t of s.turns) if (privateTurn(t)) banned.add(t.id);
   return banned;
+}
+/** A message sent from a place is not a visit together. Use the very
+ * same visibility rules on the map and when recalling an earlier visit. */
+export function lastVisits(s: Save) {
+  const hidden = hiddenSources(s);
+  const visits = new Map<string, Turn>();
+  for (const t of s.turns) if (!t.remote && !hidden.has(t.id)) visits.set(t.location, t);
+  return visits;
+}
+/** An earlier quote at the end of a chapter is a flashback. Keep the
+ * time, speaker and source distinct from what was ultimately decided.
+ * Resolve from admissible scenes each time, including for older backups. */
+export function chapterSources(s: Save, chapter: Chapter) {
+  const hidden = hiddenSources(s);
+  const visible = s.turns.filter((t) => weekOf(t.day) === chapter.week && !hidden.has(t.id));
+  const final = visible.find((t) => t.kind === 'resolve');
+  const says = (t: Turn, text: string) =>
+    !!text && (t.scene.action.includes(text) || t.scene.line.includes(text));
+  const source =
+    chapter.after && !(final && says(final, chapter.after))
+      ? visible.find((t) => says(t, chapter.after))
+      : undefined;
+  return { final, source, echo: visible.some((t) => says(t, chapter.echo)) ? chapter.echo : '' };
+}
+export function formerChapters(s: Save) {
+  return s.chapters.slice(-2).flatMap((ch) => {
+    const { final, source, echo } = chapterSources(s, ch);
+    if (!final) return [];
+    return [
+      {
+        早前回忆并非最新决定: source ? [source.day, source.scene.title, ch.after] : undefined,
+        当周最后一幕以此为准: [final.day, final.text, final.scene.action, final.scene.line],
+        留下的印象: echo || undefined,
+      },
+    ];
+  });
+}
+export function onReturn(s: Save): Recalled | undefined {
+  const prior = s.turns.at(-1);
+  if (s.remote || !prior || (!prior.remote && prior.location === s.location)) return;
+  const last = lastVisits(s).get(s.location);
+  if (!last) return;
+  const text = original(last);
+  if (text.length > 1050) return;
+  const { id, cues, day } = rememberTurn(last);
+  return { id, cues, day, title: last.scene.title, owner: 'shared', original: text };
 }
 export function recall(
   s: Save,

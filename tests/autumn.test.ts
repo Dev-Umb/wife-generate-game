@@ -87,6 +87,8 @@ test('the chosen clause switches speaker without changing the archived original 
     assert.equal(!!result, expected);
     assert.equal(mixed.requests[1].name, 'verify_memory');
     assert.ok(!JSON.stringify(mixed.requests[1].data).includes('怕你迷路'));
+    assert.match(JSON.stringify(mixed.requests[1].data), /为什么说要留这盏灯/);
+    assert.doesNotMatch(JSON.stringify(mixed.requests[1].data), /挑的这个颜色|扶稳梯子/);
   }
 });
 test('two player promises or identities can be recovered from different clauses in a single source', async () => {

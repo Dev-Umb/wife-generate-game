@@ -321,7 +321,8 @@
   padding-top: 15px;
   padding-bottom: 18px;
 }
-.panel .option-line {
+.panel .option-line,
+.editor .option-line {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -496,12 +497,50 @@
   border-radius: 4px;
   background: #d7dddf;
 }
-.volume.sample {
+.examples {
+  margin-top: 25px;
+  border-top: 1px solid var(--line);
+  padding-top: 19px;
+}
+.examples > h3 {
+  font-family: var(--mincho);
+  margin: 0;
+}
+.examples > .hint {
+  margin: 8px 0 16px;
+}
+.sample-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   margin-top: 16px;
-  padding: 18px;
+  padding: 4px 14px;
   border: 1px solid #97653833;
   border-radius: 10px;
   background: #e7c29324;
+}
+.sample-row > .bare {
+  font-size: 13px;
+  margin-left: auto;
+  padding: 6px 7px;
+}
+.volume.sample {
+  flex: 1 1 380px;
+  gap: 14px;
+  padding: 12px 0;
+}
+.sample strong {
+  display: block;
+  font: 600 16px/1.5 var(--mincho);
+  margin: 4px 0;
+}
+.sample strong span {
+  display: block;
+  color: #92532c;
+  font-size: 14px;
+}
+.sample > svg:last-child {
+  flex-shrink: 0;
 }
 .volume.sample > svg:first-child {
   background: #123252;
@@ -657,7 +696,8 @@
 }
 .location-list {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
   gap: 11px;
   margin-bottom: 20px;
 }
@@ -675,8 +715,45 @@
   flex-wrap: wrap;
   gap: 0;
 }
+.location-list > .here {
+  background: #e8efeb;
+  border-color: #8dafa0;
+}
+.location-list .here .place,
+.location-list .place:disabled {
+  opacity: 1;
+}
+.location-list .place span,
+.visit {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.place img {
+  width: 54px;
+  height: 50px;
+  border-radius: 5px;
+  object-fit: cover;
+  flex: none;
+}
+.visit {
+  flex: 0 0 100%;
+  border-top: 1px solid var(--line);
+  color: #52665f;
+}
+.visit summary {
+  font-size: 12px;
+  line-height: 1.7;
+  cursor: pointer;
+  padding: 9px 0;
+}
+.visit p {
+  white-space: pre-line;
+  font-size: 13px;
+  line-height: 1.8;
+  margin: 0 0 12px;
+}
 .location-list .place {
-  flex: 1;
+  flex: 1 1 165px;
   padding: 13px 0;
   justify-content: flex-start;
   text-align: left;
@@ -694,6 +771,7 @@
 }
 .location-list .bare {
   font-size: 12px;
+  margin-left: auto;
 }
 .place:hover,
 .location-list .bare:hover {

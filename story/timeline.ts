@@ -180,7 +180,25 @@ export function changes(s: Save) {
     })
     .slice(-8);
 }
+// The player can actually wait out an opportunity. An invitation, a
+// prediction, a quoted bet or a plan to wait leaves the opportunity open.
+export function passedWindow(text: string) {
+  const prose = text.replace(/[“「『‘"]([^”」』’"\n]*)[”」』’"]/gu, ' ');
+  return prose
+    .split(/[。；\n]/)
+    .some(
+      (x) =>
+        !/[?？]|如果|假如|要是|准备|打算|等不到|想等|还没|不等|万一|别等|明天|以后再/.test(x) &&
+        (/(?:一直|终于|坐着|就)?(?:等到|看到|目送|待到|坐到|直到).{0,10}(?:最后|末班|尾班).{0,18}(?:越过|经过|过去|路过|离开|消失|远去|驶离|飞走|走完|跑完|关上|结束|走远|离场|落幕|熄灭|耗尽|散去|走了|出发|开走|下台)/.test(
+          x
+        ) ||
+          /(?:最后一[次班轮趟]|末班).{0,12}(?:已经|终于|早就).{0,5}(?:错过|走了|开走|结束|散了|离开|过去|消失|驶离|飞走)/.test(
+            x
+          ))
+    );
+}
 export function skipsTime(text: string) {
+  if (passedWindow(text)) return true;
   return (text.match(/[^。!?！？\n]+[。!?！？]?/g) || []).some(
     (sentence) =>
       !/[?？]$|如果|假如|要是|还没|还未|不想|不等|不用等|别等|想不想|要不要|能不能|什么时候|不许|不要快进|先别|等不到/.test(
@@ -192,9 +210,11 @@ export function skipsTime(text: string) {
   );
 }
 export const elapsedDirection = (text: string) =>
-  skipsTime(text)
-    ? '时间已跨到玩家所说的结束点。必须从结束后的第一秒写起，开头用具体文字点明活动已结束，再呈现她自己的结果。灯光变化不能说明结束。不可停留在等待、就座、开场。'
-    : undefined;
+  passedWindow(text)
+    ? '最后一次机会已过。演出当时发生的结果和接下来人物的反应。无从确认时要承认没看清或已经错过。不要退回“如果”、等待、开始前的状态。'
+    : skipsTime(text)
+      ? '时间已跨到玩家所说的结束点。必须从结束后的第一秒写起，开头用具体文字点明活动已结束，再呈现她自己的结果。灯光变化不能说明结束。不可停留在等待、就座、开场。'
+      : undefined;
 
 export function timeIssue(text: string, action: string, line: string) {
   if (!skipsTime(text)) return '';
