@@ -49,6 +49,7 @@ export function proposal(override: Partial<Proposal> = {}): Proposal {
 export const journal = {
   main: '1',
   echo: '0',
+  consequence: '0',
   summary: '当天的几场演出',
   cues: ['谢幕', '侧门', '花束'],
   personal: '我在散场后独自修好幕后那只破花瓶。',

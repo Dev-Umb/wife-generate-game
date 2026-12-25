@@ -1,6 +1,6 @@
 import { grams, isMuted, isPlan, norm, type Recalled } from './memory.ts';
 import { settlement } from './continuity.ts';
-import { receipts } from './timeline.ts';
+import { receipts, lifeEvents } from './timeline.ts';
 import { nameIn } from './testimony.ts';
 import { timeOf, type Command, type Save, type Scene, type Turn } from './types.ts';
 import type { Model } from './model.ts';
@@ -309,6 +309,47 @@ interface Check {
   draft: string;
   correction: string;
 }
+
+// The critic sometimes treats "used the same skill twice" as "performed
+// the same act twice". Resolve disagreements about the object in isolation,
+// without the profile, hobby or old verdict priming the second reader.
+async function sameEvent(model: Model, s: Save, past: string, draft: string, signal?: AbortSignal) {
+  const objects = (text: string) =>
+    grams(
+      [s.seed.player, s.book.name, s.location]
+        .filter(Boolean)
+        .reduce((raw, name) => raw.replaceAll(name, ' '), text)
+        .replace(
+          /(?:刚刚|又一次|再次|终于|曾经|刚才|轻轻|伸手|转身|拿起|放下|递给|取出|走向|走到|修好|修复|完成|重新|打开|拿出|拿着|关上|做完|已经|这次|继续|那件|一件|慢慢|一点|一个|那只|这只|手中|手里|桌上|你的|我的|自己|面前|眼前|身前|放在|抬头|低头|放回|的时候)/gu,
+          ' '
+        )
+    );
+  const anchors = objects(past);
+  if ([...objects(draft)].some((w) => anchors.has(w))) return true;
+  const pair = await model.ask<{ previous: string; current: string; same: 'same' | 'different' | 'unclear' }>(
+    {
+      name: 'same_event',
+      temperature: 0.04,
+      maxTokens: 105,
+      instruction:
+        '核对两句话是否在重演同一件已经完成的事，或反复解释同一个问题。先逐字摘录前后动作的对象或被解释的主题，再比较。仅人物、地点、语气、技能或动作相同，但对象不同，应选 different。处理后果或有新进展也选 different。同一件事换个说法、代称或别名仍选 same。不确定选 unclear。',
+      data: { 前文: past, 后文: draft },
+      fields: {
+        previous: '从前文摘录原词，无则空',
+        current: '从后文摘录原词，无则空',
+        same: { one: ['same', 'different', 'unclear'] },
+      },
+    },
+    signal
+  );
+  return !(
+    pair.same === 'different' &&
+    pair.previous.length >= 2 &&
+    pair.current.length >= 2 &&
+    past.includes(pair.previous) &&
+    draft.includes(pair.current)
+  );
+}
 /** A separate short, low-temperature reading catches semantic paraphrases.
  * Reject only specific issues with the player-visible draft. */
 export async function readBack(
@@ -334,6 +375,7 @@ export async function readBack(
   const candidate = slices(scene);
   const paid = receipts(s).map((q) => String(q[2]));
   const done = settlement(s);
+  const events = lifeEvents(s);
   const check = await model.ask<Check>(
     {
       name: 'review',
@@ -356,6 +398,7 @@ export async function readBack(
         目标: s.goal,
         是否收尾: c.kind === 'resolve',
         此前落定: done ? [done.scene.action, done.scene.line] : null,
+        此后状态按原文核对: events.length ? events : undefined,
         本轮声称: scene.goalStatus,
         达成条件: s.criterion?.goal === s.goal ? s.criterion : undefined,
         玩家约束: s.threads.filter((t) => t.state === 'open' && !isMuted(s, t.source)).map((t) => t.text),
@@ -370,11 +413,11 @@ export async function readBack(
       fields: {
         movement: { one: ['aside', 'step', 'setback', 'choice'] },
         source: { one: ['0', ...candidate.map((x) => x.id)] },
-        past: '仅当确实重复或矛盾时，原样复制一小句被违反的原话、规则或重复的旧事，其他留空',
-        draft: '只在确有问题时原样摘录问题短语，其他留空',
         verdict: {
           one: ['pass', 'contradiction', 'stall', 'unfinished', 'agency', 'implausible', 'premature'],
         },
+        past: '若选择 contradiction 或 stall，必须从前情或玩家本轮原话逐字复制被违反的事实、规则或重复的旧事，至少三个字。其他留空。',
+        draft: '只要没有选 pass，就必须逐字摘录候选稿的问题部分，至少三个字。通过留空。',
         correction: '通过留空，否则20字内写具体事实和需要怎样改，不能要求重述资料',
       },
     },
@@ -398,7 +441,12 @@ export async function readBack(
     scene.goalProof = '';
     return '';
   }
-  if (check.verdict === 'stall' && !contains([...recent.flat(), ...paid], check.past)) return missed;
+  if (
+    check.verdict === 'stall' &&
+    (!contains([...recent.flat(), ...paid], check.past) ||
+      !(await sameEvent(model, s, check.past, check.draft, signal)))
+  )
+    return missed;
   if (
     check.verdict === 'contradiction' &&
     !contains(
@@ -413,6 +461,7 @@ export async function readBack(
         ...(done ? [done.scene.action, done.scene.line] : []),
         ...s.threads.filter((t) => t.state === 'open' && !isMuted(s, t.source)).map((t) => t.text),
         ...recent.flat(),
+        ...events.flatMap((e) => [e.action, e.line, e.player]),
       ],
       check.past
     )
@@ -424,6 +473,10 @@ export async function readBack(
     (!s.seed.player || !check.draft.includes(s.seed.player))
   )
     return missed;
-  if (check.verdict === 'unfinished' && c.kind !== 'resolve') return missed;
+  if (
+    check.verdict === 'unfinished' &&
+    (c.kind !== 'resolve' || (done && scene.line && !/[?？]$/.test(scene.line)))
+  )
+    return missed;
   return check.correction || '请确保这幕有具体的结果，尊重玩家原话、决定和界限';
 }

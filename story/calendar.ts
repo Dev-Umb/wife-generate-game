@@ -17,7 +17,7 @@ const periods: [RegExp, number[]][] = [
   [/薄暮|黄昏|傍晚|落日|日落|夕阳|天黑前/, [3, 4]],
   [/入夜|夜|晚上|晚间|晚班|天黑/, [4, 5]],
 ];
-function windows(seed: Seed, book: Book) {
+export function windows(seed: Seed, book: Book) {
   const all: Window[] = [];
   for (const source of new Set([seed.world, seed.rules, book.law].flatMap((x) => x.split(/[。！？\n；]/)))) {
     const clause = source.match(

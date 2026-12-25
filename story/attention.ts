@@ -1,5 +1,5 @@
 import { grams, norm, isMuted } from './memory.ts';
-import type { Save } from './types.ts';
+import { weekOf, type Save } from './types.ts';
 
 /** A recurring incidental prop can take over both the narrator's imagery
  * and the character's offstage life. Count distinct appearances in actual
@@ -8,9 +8,12 @@ export function restingTopics(s: Save, input = '') {
   if (/还记得|记不记得|想起来|上次|刚才|你说过|那天|接着说|继续讲|再来一|再讲/.test(input)) return [];
   const recent = s.turns.filter((t) => !isMuted(s, t.id)).slice(-8);
   if (recent.length < 3) return [];
+  const closed = s.turns.some(
+    (t) => weekOf(t.day) === weekOf(s.day) && t.scene.goalProof && !isMuted(s, t.id)
+  );
   const ongoing = [
     input,
-    s.goal,
+    closed ? '' : s.goal,
     s.book.name,
     s.book.identity,
     s.book.world,

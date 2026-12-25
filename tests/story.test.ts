@@ -143,6 +143,9 @@ test('the public indexer cannot see diaries, and a copied private day is rewritt
   );
   const resumed = await play(s, command('advance'), stuck);
   assert.equal(stuck.requests.filter((t) => t.name === 'life').length, 3);
+  const standalone = stuck.requests.filter((t) => t.name === 'life').at(-1)!;
+  assert.deepEqual(Object.keys(standalone.fields), ['personal', 'index', 'keys']);
+  assert.ok(!JSON.stringify(standalone.data).includes(entry));
   assert.equal(resumed.day, 3);
   assert.ok(resumed.episodes.some((e) => e.id === 'day:2'));
   assert.ok(!resumed.episodes.some((e) => e.id === 'self:2'));

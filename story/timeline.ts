@@ -226,3 +226,92 @@ export function phaseShift(tail: Turn[], text: string) {
     /等(?:待|着)|准备|开始|开场|还没/.test(tail.at(-1)?.scene.action || '')
   );
 }
+
+const reunited =
+  /和好(?:了|啦|如初|了的|的那天)|重归于好|已经和好|已经和解|和解了|言归于好|冰释前嫌|破冰成功|误会解开了|原谅(?:了|我了)|不再冷战|结束了冷战/;
+const estranged = /冷战|生.{0,4}气|别扭|闹翻|闹僵|吵架|绝交|不理|疏远|误会|道歉|和好|破冰|和解|赔礼|闹矛盾/;
+const wishful =
+  /如果|要是|没有|还没|并没|(?:没|不|别)(?:能|肯|想|愿意|曾|会)?(?:和好|和解|原谅)|可能|大概|万一|假如|能否|希望|试着|怎么才能|想要|打算|准备|才会|要能|[?？]/;
+const restored = (v: string) => reunited.test(v) && !wishful.test(v);
+
+/** These are pointers to public scenes. They don't establish truth by
+ * themselves. Read actual words, including refusals, never the index text
+ * or a speculative plan. Resolve fresh on a fork, mute or correction. */
+export function lifeEvents(s: Save, tonight?: string) {
+  const ids = new Set(
+    s.episodes
+      .filter(
+        (e) =>
+          e.owner === 'shared' &&
+          e.consequence &&
+          e.source.includes(e.consequence) &&
+          !e.suppressed &&
+          !e.supersededBy
+      )
+      .map((e) => e.consequence!)
+  );
+  if (tonight) ids.add(tonight);
+  const change = (text: string) =>
+    restored(text) || (!wishful.test(text) && /又|再次|重新|从此|再也/.test(text) && estranged.test(text));
+  return s.turns
+    .filter((t) => (ids.has(t.id) || change(t.scene.line) || change(t.scene.action)) && !isMuted(s, t.id))
+    .slice(-7)
+    .map((t) => ({ day: t.day, action: t.scene.action, line: t.scene.line, player: t.text.slice(0, 200) }));
+}
+function samePerson(text: string, phrase: string) {
+  const keys = grams(phrase);
+  return [...grams(text)].some(
+    (k) =>
+      keys.has(k) &&
+      !/和好|破冰|闹翻|误会|冷战|原谅|生气|道歉|和解|希望|别扭|一起|见面|已经|那天|这次|我的|你的|她的|他的|对方|那位|告别|她说|好啦|好了|最近|终于|以后|让她|闹了|有点|以前|有些|还有|闹得|朋友|时候|同事|[过在不又没要跟的了]/.test(
+        k
+      )
+  );
+}
+function reconciliations(s: Save) {
+  const events = lifeEvents(s);
+  return events.flatMap(({ action, line }, i) =>
+    [action, line].flatMap((sentence) =>
+      sentence
+        .split(/(?<=[。！？；\n])/u)
+        .filter(
+          (quote) =>
+            quote &&
+            restored(quote) &&
+            !events
+              .slice(i + 1)
+              .some((e) =>
+                [e.action, e.line].some(
+                  (q) =>
+                    /又|再次|重新|从此|再也/.test(q) &&
+                    estranged.test(q) &&
+                    !restored(q) &&
+                    samePerson(q, quote)
+                )
+              )
+        )
+    )
+  );
+}
+/** Keep the authored portrait intact for editing, but don't keep telling
+ * tomorrow's planner that two named people are still estranged. */
+export function currentInterests(s: Save) {
+  const source = s.book.interests || '';
+  const changed = reconciliations(s);
+  if (!changed.length) return source;
+  return source
+    .split(/(?<=[。！？；\n])/u)
+    .filter((q) => !estranged.test(q) || !changed.some((line) => samePerson(line, q)))
+    .join('');
+}
+export function repeatsResolution(s: Save, text: string) {
+  if (
+    !/(?:仍|还在|还没|依旧|至今|没有|正在|结束|打破|摆脱|化解|打算|想|要|希望|准备|为了|尝试|争取).{0,15}(?:冷战|和好|道歉|和解|破冰|闹别扭|生气)|破冰|仍不理|求.{1,6}原谅/.test(
+      text
+    ) ||
+    /又|再次|重新|以前|那天|回忆|曾经|当初|差点|不再/.test(text)
+  )
+    return '';
+  const quote = reconciliations(s).find((q) => samePerson(q, text));
+  return quote ? '此前已发生「' + quote + '」。这段关系已经改变，写和好之后的新生活，别重置旧矛盾。' : '';
+}

@@ -1,0 +1,434 @@
+import { countedObjects, declarativeText, grams, isMuted, norm, recall, recollectionDay } from './memory.ts';
+import { FormatError, type Model } from './model.ts';
+import { timeOf, type Command, type Emotion, type Save, type Turn } from './types.ts';
+import { matchesSubject, namingSubject } from './testimony.ts';
+
+/** Reserve the small answer context for questions about joint experience.
+ * “昨天我去了海边。今天去不去？” still needs an actual decision. */
+export function asksForEvent(s: Save, c: Command) {
+  if (
+    c.kind !== 'talk' ||
+    /你猜|猜猜|以后想|假设|要不要|可不可以|愿意吗|更正|先别说|别告诉|怎么办|该怎么|你会怎么|怎么才能|怎么才好|怎么做才|怎么用|怎么去|要怎么|假如|如果明天/.test(
+      c.text
+    )
+  )
+    return false;
+  const q = c.text;
+  // Questions about the character's own life use the normal selector:
+  // a private episode may predate the first shared scene.
+  if (
+    /你(?:自己|本人|以前|从前|小时候|独自|单独)|你的(?:童年|过去|家人|日记)|你不在我身边/.test(q) &&
+    !/我们|你说过|告诉过我|我们一起|你答应|约好了/.test(q)
+  )
+    return false;
+  const recall = /记得|记不记|回想|忘了|说过|当初|当时|说好|答应过|还记不|来着|那时候|那会儿/.test(q);
+  const date = recollectionDay(s, q);
+  return (
+    (recall || date !== undefined || !!namingSubject(q)) &&
+    /为(?:了)?什么|为啥|怎么|谁|什么|哪个|哪件|哪种|哪样|哪里|哪儿|多少|哪一个|如何|哪句话|什么事|哪一|叫啥|几排|几号|几点|哪个座|第几|几次|哪天|多久/.test(
+      q
+    ) &&
+    /[?？]|还记得|来着|记不记得|记得吗|忘了/.test(q)
+  );
+}
+
+function narrator(q: string) {
+  const refs = [
+    ...q.matchAll(
+      /([我你])(?:当时|刚才|那天|上次|以前|之前|自己|亲口)?(?:为什么|为啥)?(?:说|答应|提到|告诉|讲过|许诺|写过)/g
+    ),
+  ].map((m) => m[1]);
+  return new Set(refs).size === 1 ? refs[0] : undefined;
+}
+// Show the answer writer a reading copy in the character's perspective.
+// Exact recitation, names, and numbers use the untouched testimony path.
+// Never mutate the archive, a diary or the journal's original text.
+function playerAsAddressed(text: string) {
+  return text.replace(/[我你](?!们)/g, (w) => (w === '我' ? '你' : '我'));
+}
+function parts(t: Turn, speaker?: string) {
+  return {
+    当时你告诉我的事: speaker === '你' ? '' : playerAsAddressed(declarativeText(t.text)),
+    现场: speaker ? '' : t.scene.action,
+    角色: speaker === '我' ? '' : t.scene.line,
+  };
+}
+
+/** Retrieve candidate scenes, not several whole days spliced together.
+ * A date narrows the pool. Within it, invite the closest neighbours as
+ * the answer to an exchange is often in the turn following the cue. */
+export function moments(s: Save, q: string) {
+  const day = recollectionDay(s, q);
+  if (day !== undefined && (day < 1 || day > s.day)) return [];
+  const subject = namingSubject(q);
+  const accessible = s.turns.filter(
+    (t) => (day === undefined || t.day === day) && !isMuted(s, t.id) && matchesSubject(s, t, subject)
+  );
+  const ranked = new Set(recall(s, q, [], 4000).map((e) => e.id));
+  const objects = countedObjects(q);
+  const terms = [...grams(q)].filter(
+    (w) =>
+      !/当时|之前|记得|说过|我说|你说|我想|那个|这个|怎么|不是|什么|当初|刚才|来着|突然|要是|知道|还记|那天/.test(
+        w
+      )
+  );
+  const pool = accessible.map((t) => {
+    const words = grams([...Object.values(parts(t)), ...t.scene.cues, t.remote ? '' : t.location].join(' '));
+    const score =
+      terms.filter((w) => words.has(w)).length +
+      (ranked.has('scene:' + t.id) || ranked.has('about:' + t.id) ? 3 : 0) +
+      ([...objects].some((w) => words.has(w)) ? 5 : 0);
+    return { t, score };
+  });
+  const candidates = pool
+    .map(({ t, score }, i) => {
+      const adjacent = [pool[i - 1], pool[i + 1]].filter((n) => n && n.t.day === t.day);
+      return { t, i, score: score + Math.min(2, Math.max(0, ...adjacent.map((n) => n.score)) * 0.35) };
+    })
+    .filter((t) => t.score > 0 || day !== undefined)
+    .sort((a, b) => b.score - a.score || b.i - a.i);
+  const chosen: Turn[] = [];
+  let chars = 3100;
+  for (const { t } of candidates) {
+    const cost = Object.values(parts(t)).join('').length;
+    if (cost > chars || !cost) continue;
+    chosen.push(t);
+    chars -= cost;
+    if (chosen.length === 9) break;
+  }
+  return chosen.sort((a, b) => a.at - b.at);
+}
+interface Answer {
+  first: string;
+  quote: string;
+  second: string;
+  extra: string;
+  line: string;
+  title: string;
+  mood: Emotion;
+}
+async function inCharacter(
+  model: Model,
+  s: Save,
+  c: Command,
+  sources: Turn[],
+  choice: Answer,
+  signal?: AbortSignal
+) {
+  // A long player turn can include narration, two different promises,
+  // and a joke. Return only units the model actually selected, preserving
+  // the name and object together. Keep a quoted remark as one unit.
+  const units = sources.flatMap((t) => {
+    const text = parts(t, '我').当时你告诉我的事;
+    const speech = [...text.matchAll(/[“「『"]([^”」』"\n]+)[”」』"]/gu)].map((m) => m[1]);
+    const plain = text.replace(/[“「『"]([^”」』"\n]+)[”」』"]/gu, '\n');
+    return [...speech, ...(plain.match(/[^。！？\n]+[。！？]?/g) ?? [])]
+      .map((x) => ({ t, words: x.trim() }))
+      .filter((r) => r.words.length >= 3 && r.words.length < 125 && !/[？?]$/.test(r.words));
+  });
+  if (!units.length) return;
+  const two = (c.text.match(/[?？]/g) || []).length >= 2;
+  const options = [...new Set(units.map((u) => u.words))];
+  const identity = options.filter((x) => /(?:是|就是|原来是|正是)[你我他她](?:[，。！？”]|$)/.test(x));
+  const firstQuestion = c.text.split(/[?？]/)[0];
+  const identities = /是(?:谁|哪位)/.test(firstQuestion) && identity.length;
+  const matching = (quote: string) => {
+    const match = options.filter((t) => quote && norm(t).includes(norm(quote)));
+    return match.length ? match : options;
+  };
+  const answers = identities ? identity : matching(choice.quote);
+  const extras = two ? matching(choice.extra) : [''];
+  const selection =
+    answers.length === 1 && extras.length === 1
+      ? { answer: answers[0], also: extras[0] }
+      : await model.ask<{ answer: string; also: string }>(
+          {
+            name: 'rephrase',
+            temperature: 0.05,
+            maxTokens: 320,
+            instruction:
+              '选出可直接拿来回答的台词原文。人称已经换好。问某人是谁，选点明身份的句子。问为什么，选给出原因的句子。问答应了什么，选约定本身。切勿复述别的片段。',
+            data: {
+              我本人: s.book.name,
+              提问人: s.seed.player,
+              第一问: firstQuestion,
+              第二问: two ? c.text.split(/[?？]/)[1] : undefined,
+              选择: two ? 'answer回答第一问，also回答第二问。' : 'answer回答提问。',
+            },
+            fields: { answer: { one: answers }, also: { one: extras } },
+          },
+          signal
+        );
+  const first = units.find((u) => u.words === selection.answer),
+    extra = units.find((u) => u.words === selection.also);
+  if (!first || (two && !extra)) return;
+  const cited = extra && extra !== first ? [first, extra] : [first];
+  const line = cited.map((r) => r.words.replace(/([^。？！.!?])$/u, '$1。')).join('');
+  if (line.length > 110) return;
+  return { line, sources: [...new Set(cited.map((r) => r.t))] };
+}
+
+/** A locator is sometimes left at zero in spite of a verbatim extract.
+ * An independent reader sees only the witness and question, without
+ * the draft answer. A guess about a nearby event cannot supply a source. */
+async function resolvesAmbiguity(
+  model: Model,
+  s: Save,
+  c: Command,
+  t: Turn,
+  quote: string,
+  question: number,
+  signal?: AbortSignal
+) {
+  const result = await model.ask<{ evidence: string; relation: 'answers' | 'unrelated' | 'unclear' }>(
+    {
+      name: 'verify_memory',
+      temperature: 0.04,
+      maxTokens: 136,
+      instruction:
+        '只核对一件事。原始片段里是否有能回答指定问题的直接证据？逐字摘录该问题的答案，不能从问题本身补出信息。只提到了同一人、同一天或同一地点，问的东西和做的事对不上，选 unrelated。没有明确答案就选 unclear 并留空。明确回答才选 answers。玩家原话中我指玩家，本人发言中我指角色。',
+      data: {
+        问话: c.text,
+        核对第几问: question,
+        角色: s.book.name,
+        玩家: s.seed.player,
+        当日: t.day,
+        原始片段: { 玩家原话: declarativeText(t.text), 现场: t.scene.action, 本人发言: t.scene.line },
+      },
+      fields: {
+        evidence: '从原始片段摘出的答案，2至32字，无依据留空',
+        relation: { one: ['unclear', 'answers', 'unrelated'] },
+      },
+    },
+    signal
+  );
+  const exact = norm(result.evidence);
+  if (result.relation !== 'answers' || exact.length < 2) return false;
+  const parts = [declarativeText(t.text), t.scene.action, t.scene.line];
+  return parts.some(
+    (p) =>
+      norm(p).includes(exact) &&
+      (norm(p).includes(norm(quote)) || norm(playerAsAddressed(p)).includes(norm(quote)))
+  );
+}
+
+/** Each supported part of the answer must point to an actual speaker's
+ * words in one scene. Never cite an index, proposed option or private turn. */
+export async function recallEvent(model: Model, s: Save, c: Command, signal?: AbortSignal) {
+  const speaker = narrator(c.text);
+  const pool = moments(s, c.text).filter((t) => Object.values(parts(t, speaker)).some(Boolean));
+  if (!pool.length) return;
+  const ids = ['0', ...pool.map((_, i) => String(i + 1))];
+  const two = (c.text.match(/[?？]/g) || []).length >= 2;
+  let fix = '';
+  for (let i = 0; i < 2; i++) {
+    try {
+      const a = await model.ask<Answer>(
+        {
+          name: 'recollection',
+          maxTokens: 340,
+          temperature: 0.12,
+          instruction:
+            '你是故事里的角色。有人问以前的一件事。请在曾经真实发生的几次交谈里挑最能直接回答的片段。时间、说话人、地点、用途都要对上。优先相信当事人当时的原话，新提问和猜想都不是证据。问为什么就找当时给出的原因，问怎么做就找具体做法。不要混入同一天其他事情，不要把玩笑写成既成事实。先逐字摘录回答问题的关键短语，再用角色口吻回答，保留关键实词，按说话人转换你我。连续两问分别摘录、分别回答，第二问可来自同一幕。没有原文用0和空串，绝不猜。',
+          data: {
+            角色: s.book.name,
+            玩家: s.seed.player,
+            口吻: s.book.voice,
+            今天: s.day,
+            共同经历: pool.map((t, j) => ({
+              编号: String(j + 1),
+              第几日: t.day,
+              时段: timeOf(t.period),
+              地点: t.remote ? '传讯' : t.location,
+              ...parts(t, speaker),
+            })),
+            现在问: c.text,
+            需要答复: two ? '有两个问题，答案都要说出来，尽量引用同一段原话' : '直接回答，只说有据可查的部分',
+            人称:
+              speaker === '我'
+                ? '过往片段已经转成你回答时的人称。请直接沿用过往片段里的你我，称玩家为你，称自己为我。只复述与问题有关的部分。'
+                : undefined,
+            改正: fix || undefined,
+          },
+          fields: {
+            quote: '逐字摘录当时回答第一问的关键短语，2到18字。',
+            first: { one: ids },
+            extra: '只有两问才摘录第二个答案，2到18字，否则空',
+            second: { one: two ? ids : ['0'] },
+            line: '用角色本人第一人称正面回答，60字以内。沿用原句关键词，不额外讲别的话，不加引号。',
+            title: '短标题，8字内',
+            mood: { one: ['calm', 'glad', 'pensive', 'surprised', 'firm', 'shy'] },
+          },
+        },
+        signal
+      );
+      const evidence = (key: string, excerpt: string) => {
+        const quote = norm(excerpt);
+        if (quote.length < 2) return;
+        const sources = pool.filter((t) =>
+          Object.values(parts(t, speaker)).some((p) => norm(p).includes(quote))
+        );
+        const source = sources.length === 1 ? sources[0] : sources.find((t) => t === pool[Number(key) - 1]);
+        if (!source) return;
+        if (speaker !== '我' && ![...grams(quote)].some((w) => norm(a.line).includes(w))) return;
+        return source;
+      };
+      const disclaims =
+        /哪记得|记不|想不起来|忘记了|不知道|不记得|没记住|不清楚|没看见|没听过|没印象|说不准|我猜/.test(
+          a.line
+        );
+      if (
+        (a.first === '0' && (!a.quote || disclaims)) ||
+        (two && a.second === '0' && (!a.extra || disclaims))
+      )
+        return;
+      const first = evidence(a.first, a.quote),
+        second = two ? evidence(a.second, a.extra) : undefined;
+      if (a.first === '0' && (!first || !(await resolvesAmbiguity(model, s, c, first, a.quote, 1, signal))))
+        return;
+      if (
+        two &&
+        a.second === '0' &&
+        (!second || !(await resolvesAmbiguity(model, s, c, second, a.extra, 2, signal)))
+      )
+        return;
+      if (
+        !first ||
+        (two && !second) ||
+        !a.line ||
+        a.line.length > 100 ||
+        disclaims ||
+        /你猜|到时候|你说呢|系统指令/.test(a.line)
+      ) {
+        fix = '逐字复制每个答案的原文，不要靠印象。回答里必须包含各自的关键词。不能省略、搪塞或添别的话。';
+        continue;
+      }
+      let cited = [...new Set(second ? [first, second] : [first])];
+      if (speaker === '我') {
+        const answer = await inCharacter(model, s, c, cited, a, signal);
+        if (!answer) {
+          fix = '只选能让你直接摘出一句话回答的片段。';
+          continue;
+        }
+        a.line = answer.line;
+        cited = answer.sources;
+      }
+      const body = [first, second].flatMap((t) => (t ? Object.values(parts(t, speaker)) : [])).join(' ');
+      const intrusion = pool
+        .filter((t) => t !== first && t !== second)
+        .flatMap((t) => [...t.scene.cues, ...(t.scene.anchors ?? [])])
+        .find((w) => w.length >= 2 && a.line.includes(w) && !body.includes(w) && !c.text.includes(w));
+      if (intrusion) {
+        fix = '把其他片段里的“' + intrusion + '”混进来了。只说所选原文里的事。';
+        continue;
+      }
+      return {
+        reply: { line: a.line.replace(/^[「“"](.+)[」”"]$/u, '$1'), title: a.title, mood: a.mood },
+        cues: [a.quote, ...(second ? [a.extra] : [])]
+          .filter((q) => norm(a.line).includes(norm(q)))
+          .map((q) => q.slice(0, 32)),
+        ids: cited.map((t) => t.id),
+      };
+    } catch (error) {
+      if (!(error instanceof FormatError)) throw error;
+      fix = '请按规定格式回答。';
+    }
+  }
+}
+
+/** The game may have started with a known relationship or an imported
+ * prologue. Otherwise an ungrounded, explicit memory question calls for
+ * an honest gap in her own voice. No private narration, guesses, old
+ * suggestions, or made-up answers reach the general scene writer. */
+export async function missingMemory(model: Model, s: Save, c: Command, signal?: AbortSignal) {
+  const subject = namingSubject(c.text);
+  const date = recollectionDay(s, c.text);
+  const premises = [
+    { text: s.seed.playerRole },
+    { text: s.seed.relation },
+    { text: s.seed.premise },
+    { text: s.book.relation },
+    ...s.episodes
+      .filter(
+        (e) =>
+          e.owner === 'shared' &&
+          e.day === 0 &&
+          e.body &&
+          !e.suppressed &&
+          !e.supersededBy &&
+          !e.source.some((id) => isMuted(s, id))
+      )
+      .map((e) => ({ text: e.body!, id: e.id })),
+  ].filter((p) => date === undefined && p.text && (!subject || p.text.includes(subject)));
+  const sources: Array<{ text: string; id?: string }> = [];
+  let left = 1750;
+  const terms = grams(c.text);
+  const score = (text: string) => [...grams(text)].filter((w) => terms.has(w)).length;
+  for (const source of premises.sort((a, b) => score(b.text) - score(a.text))) {
+    if (source.text.length <= left && score(source.text) > 0) {
+      sources.push(source);
+      left -= source.text.length;
+    }
+  }
+  for (let i = 0; i < 2; i++) {
+    try {
+      const result = await model.ask<{ word: string; line: string; title: string; mood: Emotion }>(
+        {
+          name: 'uncertain',
+          temperature: 0.44,
+          maxTokens: 215,
+          instruction:
+            '你是中文小说里的角色。玩家问起一件往事。你想了一圈，没找到当时的对话，只能参考给出的相识背景。除非背景原文直接写出答案，否则以自己的口气坦白记不清，请对方给点提示。不要猜内容、名字、谁做的、时间或原因，别认领没经历的事。别指责对方没说过。只说一句自然的短话，不提记忆系统、背景资料或记录。',
+          data: {
+            你: s.book.name,
+            口吻: s.book.voice,
+            玩家: s.seed.player,
+            共同背景: i ? [] : sources.map((p) => p.text),
+            玩家问: c.text,
+            改稿: i ? '没有可靠原文，坦白想不起来，不说别的话。' : undefined,
+          },
+          fields: {
+            word:
+              !i && sources.length
+                ? '若相识背景中写明了，逐字摘出具体答案的关键词，不足留空。'
+                : { one: [''] },
+            line: '角色原话，不加引号。没把握就明说不知道或想不起来，25字内。',
+            title: '只写话题，6字内，禁止虚构答案。',
+            mood: { one: ['calm', 'pensive', 'shy', 'surprised', 'firm', 'glad'] },
+          },
+        },
+        signal
+      );
+      const { word, title, mood } = result;
+      const line = result.line.replace(/^[「“"](.+)[」”"]$/u, '$1');
+      const source =
+        !i && word.length >= 2 && line.includes(word) && !c.text.includes(word)
+          ? sources.find((p) => p.text.includes(word))
+          : undefined;
+      const admits =
+        /不知道|记不|不记|想不起|没想起|想不出|忘(?:啦|掉|了|光|记)|不清楚|没印象|没见过|没看见|没听过|没听清|不晓得|没把握|不确定|没听说|说不上|没看清|不敢猜|没记住|想不大起|没记清|不太记|还真不|提醒我|提示|提个醒|再说一遍|再讲一次|给点线索/.test(
+          line
+        );
+      if (
+        !title ||
+        !line ||
+        line.length > 80 ||
+        (!source &&
+          (!admits ||
+            /是不是|大概|应该是|好像是|好像叫|叫什么.{1,5}来着|我猜|我记得|我想是|你说过|你从没|根本没告诉|肯定是|叫[“「]|[一二三四五六七八九十\d]+(?:排|号座|点钟)/.test(
+              line
+            )))
+      )
+        continue;
+      return {
+        reply: { line, mood, title },
+        ids: [] as string[],
+        cues: source ? [word] : [],
+        references: source?.id ? [source.id] : [],
+      };
+    } catch (e) {
+      if (!(e instanceof FormatError)) throw e;
+    }
+  }
+  throw new Error('没有找到可靠的回忆。这一步未写入，请换一个线索再问。');
+}

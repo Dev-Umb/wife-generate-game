@@ -217,6 +217,17 @@ try {
   await click('返回');
   assert.deepEqual((await db())[0], afterNote);
   mode = 'ok';
+  const toggleHints = async () => {
+    await click('故事菜单');
+    await click('设置');
+    await click('阅读');
+    await page.getByLabel('自动生成回应选项').click();
+    await click('保存');
+    await dialog('设置').waitFor({ state: 'hidden' });
+    await close();
+  };
+  await toggleHints();
+  const beforeHint = requested.filter((x) => x.name === 'options').length;
   await click('发送');
   await page.getByText('试试', { exact: true }).waitFor();
   await screenshot('reader-post');
@@ -224,6 +235,17 @@ try {
   assert.equal(committed.revision, afterNote.revision + 1);
   assert.equal(committed.threads[0].text, '周六去看戏');
   assert.equal(committed.items.length, 1);
+  assert.deepEqual(committed.turns.at(-1).scene.options, []);
+  assert.equal(requested.filter((x) => x.name === 'options').length, beforeHint);
+  await free().fill('这一句我还没写完');
+  await click('故事菜单');
+  await click('给我一点灵感');
+  await page.locator('.suggest button').first().waitFor();
+  assert.equal(await free().inputValue(), '这一句我还没写完');
+  assert.equal(requested.filter((x) => x.name === 'options').length, beforeHint + 1);
+  assert.deepEqual((await db())[0], committed);
+  await free().fill('');
+  await toggleHints();
   await click('探索');
   await click('约定');
   await click('取消约定');
@@ -353,7 +375,7 @@ try {
   assert.equal(requested.length, prior);
   assert.deepEqual(errors, []);
   console.log(
-    'Passed browser flow: new book, mobile reader, private note, double submit, abort, 503, reload, conflicting tabs, recall, week one, day eight, fork, delete, backup and restore.'
+    'Passed browser flow: new book, mobile reader, private note, double submit, abort, 503, optional hints, draft retention, reload, conflicting tabs, recall, week one, day eight, fork, delete, backup and restore.'
   );
 } catch (e) {
   console.error((await page.locator('body').innerText()).slice(-800));

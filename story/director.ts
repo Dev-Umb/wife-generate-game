@@ -2,7 +2,16 @@ import { list, FormatError, type Model, type Task } from './model.ts';
 import { dayTurns, grams, isMuted, norm, original } from './memory.ts';
 import { settlement, similarity } from './continuity.ts';
 import { turningPoints } from './arc.ts';
-import { agreements, changes, herPlans, mergePlaces, receipts } from './timeline.ts';
+import {
+  agreements,
+  changes,
+  herPlans,
+  mergePlaces,
+  receipts,
+  lifeEvents,
+  currentInterests,
+  repeatsResolution,
+} from './timeline.ts';
 import { boundaries } from './commitments.ts';
 import { excludedTopic, limitsIssue, prerequisite, witnesses } from './constraints.ts';
 import { proxyRequest } from './calendar.ts';
@@ -173,7 +182,8 @@ export function canon(s: Save) {
     已经发生不可再次交付或收费: receipts(s),
     世界: [b.world, b.law, ...(s.turns.length < 2 ? [b.premise] : [])],
     角色: [b.name, b.identity, b.voice, b.past],
-    生活里的牵挂: b.interests || undefined,
+    生活里的牵挂: currentInterests(s) || undefined,
+    这些变化优先于开场设定: lifeEvents(s),
     玩家: [p.player, p.playerRole],
     初始关系: b.relation,
     配角: b.cast,
@@ -230,7 +240,7 @@ export function history(s: Save) {
     ]);
 }
 
-type IndexEntry = Pick<Reflection, 'summary' | 'cues' | 'evidence' | 'stance'>;
+type IndexEntry = Pick<Reflection, 'summary' | 'cues' | 'evidence' | 'stance' | 'consequence'>;
 type PrivateDay = Omit<Reflection, keyof IndexEntry>;
 
 // The shared indexer cannot see the diary, backstage tensions or tomorrow's
@@ -254,11 +264,13 @@ async function indexDay(model: Model, s: Save, signal?: AbortSignal): Promise<In
         玩家: s.seed.player,
         第几日: s.day,
         片段: momentList(),
-        选择方法: 'main 选最值得记住的一幕编号，echo 选另一幕相关但不同的经历，没有则选 0。',
+        选择方法:
+          'main 选最值得记住的一幕编号，echo 选另一幕相关但不同的经历。consequence 独立选出明确改变以后处境或人际关系的一幕，例如和解、失约、告别、实际成功或失败。仅有打算、猜想、气氛不算。没有就选 0。',
       },
       fields: {
         main: { one: ids },
         echo: { one: ['0', ...ids] },
+        consequence: { one: ['0', ...ids] },
         summary:
           '用一句具体短语概括选中片段中谁做了什么和直接结果。35字内。只概括原话，不猜意图和后续，不把打算写成已完成。',
         cues: list('共同记忆搜索词，可含人物、物件、承诺、话题、别称', 3, 6),
@@ -294,7 +306,13 @@ async function indexDay(model: Model, s: Save, signal?: AbortSignal): Promise<In
       : fallback;
   const source =
     index.evidence && index.evidence.length >= 3 && today.some((t) => t.text.includes(index.evidence!));
-  return { summary, cues: index.cues, ...(source ? { evidence: index.evidence, stance: index.stance } : {}) };
+  const consequence = moments[ids.indexOf(index.consequence || '0')]?.id;
+  return {
+    summary,
+    cues: index.cues,
+    ...(source ? { evidence: index.evidence, stance: index.stance } : {}),
+    ...(consequence ? { consequence } : {}),
+  };
 }
 
 /**
@@ -392,7 +410,8 @@ export async function reflect(model: Model, s: Save, signal?: AbortSignal): Prom
       s.book.voice,
       ...(daysOff ? [] : [s.book.identity, s.book.past]),
     ],
-    工作以外的生活: s.book.interests,
+    工作以外的生活: currentInterests(s),
+    已经改变的处境以原文为准: lifeEvents(s, index.consequence),
     目标已有结果: daysOff
       ? '原来最费心的事情已经告一段落。把多出来的时间花在平常顾不到的一段关系或兴趣上，主动改变和别人相处的方式。不要换一种材料做原来的事。'
       : undefined,
@@ -415,54 +434,78 @@ export async function reflect(model: Model, s: Save, signal?: AbortSignal): Prom
   };
   let issue = '';
   for (let attempt = 0; attempt < 3; attempt++) {
-    const entry = await generate<PrivateDay>(
-      model,
-      {
-        name: 'life',
-        instruction:
-          director +
-          `
+    // On the last try, separate the diary entirely from work, prior prose
+    // and tomorrow's plan. Repeating their vocabulary can turn private life
+    // into a second copy of the day shift. Never reuse a rejected plan.
+    const entry: PrivateDay =
+      attempt === 2
+        ? {
+            ...(await generate<Pick<PrivateDay, 'personal' | 'index' | 'keys'>>(
+              model,
+              {
+                name: 'life',
+                instruction:
+                  '你是故事里的人，刚过完自己的一天。写一篇只有自己读的微型日记。只写独处时的一次小选择，写从前的你会怎么做，今天你偏偏怎么做了。小到不值得拿去告诉朋友也行。选一个跟物件、整理、购物和工作无关的角度。不要把聊天的对象写进来，不涉及工作进展或他人许可。不复述要求，服从世界规则及禁区。',
+                data: {
+                  你的名字: s.book.name,
+                  种族: s.seed.race,
+                  生活里的兴趣: currentInterests(s),
+                  基调: s.seed.tone,
+                  世界: [s.seed.world || s.book.world, s.book.law, s.seed.rules, s.seed.limits],
+                  界限: now.明确不可公开,
+                  第几日: s.day,
+                  改稿要求: issue,
+                },
+                fields: {
+                  personal:
+                    '第一人称日记，30至60字。写没人看见时一个与往常不同的小举动。不要提职业、物品和修理。',
+                  index: '今天的小事，12字内',
+                  keys: list('原文中的独特线索', 2, 4),
+                },
+                temperature: 0.88,
+                maxTokens: 250,
+              },
+              signal
+            )),
+            intent: goal || s.book.interests || '',
+            friction: '',
+            pressure: '',
+          }
+        : await generate<PrivateDay>(
+            model,
+            {
+              name: 'life',
+              instruction:
+                director +
+                `
 先写明天的计划。围绕明天的目标，提出一件只有她能选择并主动做到的事，直接回应阻力。记得她做过的尝试，失败后要改主意或换办法，不再重做准备。没有目标才转向生活里的其他愿望。已有的承诺必须尊重。即使玩家不来，她也有自己的行程。不移动玩家、不假定会见面，计划尚未发生。遵守禁区，不能把排除的题材当成阻力。
 最后另写今天的个人日记，计划与日记讲两件事。独处时玩家不在场。她的人生还关心什么？用她的口吻写一件今天已经发生的私事，具体到让人一看就知道是她。避开职业、主线和主角两人相处的场景。可以写她挣扎后做了的小决定、独特的癖好、与某位旧识的变化，选一个角度。不要每次都写吃喝、买东西、清理东西和观景。日记不能替主线作结、获得许可、实现或放弃愿望。别照搬工作时的语气口癖，不要中英文混杂。`,
-        data: {
-          ...profile,
-          只供写日记的往事若有后续只写新变化: !attempt && thread ? [thread.day, thread.body] : undefined,
-          // For a second failed diary don't feed back occupational imagery
-          // or snippets of the same scene. Keep the world and all boundaries.
-          ...(attempt === 2
-            ? {
-                你自己: [s.book.name, s.seed.race, s.seed.persona],
-                与玩家相处时已经做到的事: undefined,
-                相处上的小变化: undefined,
-                工作以外的生活: undefined,
-              }
-            : {}),
-          改稿要求: issue || undefined,
-          切入点:
-            attempt === 0
-              ? undefined
-              : attempt === 1
-                ? '找一个她一直在回避但今天真的做到了的小事，与衣食和工作无关。'
-                : '这次写她从前的某种兴趣，今天有没有获得进步或挫败？',
-        },
-        fields: {
-          intent: daysOff
-            ? '不做工作或相似事情。她明天想主动改变一段怎样的关系，或者跨过什么个人难关？写出能做到的具体行为，30字内'
-            : '明天她基于最新进展、为实现愿望决定亲自做的新行动，30字内',
-          friction: '会碰到的现实限制或有代价的选择，30字内',
-          pressure: '来自配角或环境的一点新机会，30字内。不要重启已经结束的事',
-          nextTime: { one: times },
-          personal:
-            '第一人称，只用50至75字写一件与工作和主线无关的小事。像偷偷写给自己看的，留一处有点丢脸或可爱的细节。不讲道理。',
-          index: '用具体人名、动作和结果为日记起短标题，不解释含义，15字内',
-          keys: list('她的私事索引词，含细节与关联词', 3, 5),
-        },
-        temperature: 0.78 + attempt * 0.1,
-        maxTokens: 600,
-      },
-      signal
-    );
-    if (!entry.personal || !entry.intent || !entry.index) issue = '日记和明天的行动必须完整。';
+              data: {
+                ...profile,
+                只供写日记的往事若有后续只写新变化:
+                  !attempt && thread ? [thread.day, thread.body] : undefined,
+                改稿要求: issue || undefined,
+                切入点: attempt ? '找一个她一直在回避但今天真的做到了的小事，与衣食和工作无关。' : undefined,
+              },
+              fields: {
+                intent: daysOff
+                  ? '不做工作或相似事情。她明天想主动改变一段怎样的关系，或者跨过什么个人难关？写出能做到的具体行为，30字内'
+                  : '明天她基于最新进展、为实现愿望决定亲自做的新行动，30字内',
+                friction: '会碰到的现实限制或有代价的选择，30字内',
+                pressure: '来自配角或环境的一点新机会，30字内。不要重启已经结束的事',
+                nextTime: { one: times },
+                personal:
+                  '第一人称，只用50至75字写一件与工作和主线无关的小事。像偷偷写给自己看的，留一处有点丢脸或可爱的细节。不讲道理。',
+                index: '用具体人名、动作和结果为日记起短标题，不解释含义，15字内',
+                keys: list('她的私事索引词，含细节与关联词', 3, 5),
+              },
+              temperature: 0.78 + attempt * 0.1,
+              maxTokens: 600,
+            },
+            signal
+          );
+    if (!entry.personal || (!entry.intent && attempt < 2) || !entry.index)
+      issue = '日记和明天的行动必须完整。';
     else if (copiedDiary(entry.personal, entry.index, own))
       issue = '重复了以前的日记。这次换一个地点和对象，让她体验不同的生活。';
     else if (
@@ -480,6 +523,7 @@ export async function reflect(model: Model, s: Save, signal?: AbortSignal): Prom
       // They still must respect explicit exclusions and delegation rules.
       const future = [entry.intent, entry.friction, entry.pressure].join('。');
       issue =
+        repeatsResolution(s, [entry.intent, entry.friction, entry.pressure, entry.personal].join('。')) ||
         excludedTopic(s.seed.limits, future) ||
         proxyRequest(s.seed, s.book, future) ||
         (await limitsIssue(model, s.seed, s.book, [entry.personal], signal, s));
@@ -526,10 +570,10 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
         ...canon(s),
         这一周: history(s),
         最后一天: dayTurns(s).map(original).slice(-10),
-        下一章的方向: s.book.interests
+        下一章的方向: currentInterests(s)
           ? [
               '她曾经在意的这两件事中，哪一件最受本周经历影响？不要把原来的做法套在新事物上。除非玩家有明确约定，考虑一次不同性质的人际变化。',
-              s.book.interests,
+              currentInterests(s),
             ]
           : undefined,
       },

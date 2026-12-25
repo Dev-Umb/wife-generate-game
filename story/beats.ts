@@ -3,7 +3,7 @@ import { changesSubject, pacing, settlement, stepsBack } from './continuity.ts';
 import { canon, generate } from './director.ts';
 import { isMuted } from './memory.ts';
 import { activePlan, containsTopic, restingTopics } from './attention.ts';
-import { skipsTime, elapsedDirection } from './timeline.ts';
+import { skipsTime, elapsedDirection, lifeEvents, currentInterests } from './timeline.ts';
 import type { Model } from './model.ts';
 import { initiative, agencyContext } from './arc.ts';
 
@@ -62,6 +62,40 @@ export function needsCut(s: Save, c: Command, recent: Turn[]) {
   return c.kind === 'advance';
 }
 
+/** On a free day the director should start from the life she has now.
+ * A profession and an unresolved wish are different things. Explicit
+ * player input may always lead the conversation back to a former goal. */
+export function freeDay(s: Save, c: Command) {
+  if (c.text || !['act', 'advance', 'quiet', 'divert'].includes(c.kind)) return;
+  const decided = settlement(s);
+  if (!decided) return;
+  const facts = canon(s);
+  const later = s.turns.slice(s.turns.indexOf(decided) + 1).filter((t) => !isMuted(s, t.id));
+  const resting = restingTopics(s);
+  return {
+    角色: [s.book.name, s.book.voice, s.seed.race],
+    故事基调: s.seed.tone,
+    玩家: s.seed.player,
+    约定和界限: [facts.仍有效的玩家约定或限制, facts.明确不可公开, facts.已结束的约定],
+    第三人表态: facts.第三人表态仅限当时明确同意的范围,
+    世界: [s.seed.world || s.book.world, s.seed.rules, s.book.law, s.seed.limits],
+    此地: s.remote ? '分开，角色只能发送消息' : s.location,
+    时段: timeOf(s.period),
+    惦记的事: currentInterests(s),
+    已经改变的处境: lifeEvents(s)
+      .filter((e) => e.day > decided.day)
+      .slice(-3),
+    可以联系的配角: s.book.cast,
+    眼下想做的事: decided.day < s.day && c.kind !== 'divert' ? activePlan(s, resting) : undefined,
+    本人最近说过: later
+      .filter((t) => t.scene.line && !containsTopic(resting, t.scene.line))
+      .slice(-2)
+      .map((t) => [t.day, t.scene.line]),
+    刚刚的互动: c.kind === 'quiet' ? later.at(-1)?.scene.action : undefined,
+    要求: '她本周的目标已经有了结果。现在只看她自己的生活，演出一件当下出于个人兴趣或人情才会做的事。原先的矛盾或已经办完的事不能再来一次。让决定有可见的代价或收获。别只拿放物件、收拾、做饭或继续工作。不要代替玩家行动。',
+  };
+}
+
 /** Boundary planning is intentionally separate from the novelist. A plan is
  * private, has two possible realizations and never counts as a past event. */
 export function planBeat(model: Model, s: Save, c: Command, signal?: AbortSignal) {
@@ -99,46 +133,48 @@ export function planBeat(model: Model, s: Save, c: Command, signal?: AbortSignal
       instruction:
         '你是角色的行动规划者。根据世界法则、现在的条件和她自己的目标，思考她独自会选择做什么。尊重玩家的选择和界限。不要要求玩家参与或代替玩家。只提出她有能力亲手做的事情，符合职业常识，别把玩家谈过的私事当成解法。' +
         constraint,
-      data: skipsTime(c.text)
-        ? aftermath(s, c)
-        : changesSubject(c) && c.kind !== 'resolve'
-          ? interlude(s, c)
-          : record
-            ? {
-                ...agencyContext(s, c),
-                可用的同伴: s.book.cast,
-                有效约定: record.仍有效的玩家约定或限制,
-                第三人表态: record.第三人表态仅限当时明确同意的范围,
-                界限: record.明确不可公开,
-                不能重演: record.已经发生不可再次交付或收费,
-                最近一次决定: record.后续已发生的变化优先于开场.slice(-2),
-                最新输入: c.text,
-                核心: '她的决定要直接改变实现愿望的可能或代价。根据今天的情况调整此前的打算，先接住玩家说的话。不为制造转折无故毁掉珍视的东西或迁怒别人。不要接着做手头琐事。若是当面，只能在此刻此地演出。',
-              }
-            : {
-                ...canon(s),
-                ...(done
-                  ? {
-                      开场时的大框架会随剧情改变: undefined,
-                      本章目标: undefined,
-                      后续已发生的变化优先于开场: undefined,
-                      随身物品: undefined,
-                    }
-                  : {}),
-                本章第几天: dayOf(s.day),
-                双方分开: s.remote,
-                场所: s.remote ? '分开，不知道对方的位置' : s.location,
-                时段: timeOf(s.period),
-                已经发生且不得复演: recent.map((t) => [
-                  t.day,
-                  t.scene.title,
-                  t.text,
-                  t.scene.change,
-                  t.scene.line,
-                ]),
-                她的私下打算: done && !today ? undefined : activePlan(s, resting),
-                当前输入: c.text,
-              },
+      data:
+        freeDay(s, c) ??
+        (skipsTime(c.text)
+          ? aftermath(s, c)
+          : changesSubject(c) && c.kind !== 'resolve'
+            ? interlude(s, c)
+            : record
+              ? {
+                  ...agencyContext(s, c),
+                  可用的同伴: s.book.cast,
+                  有效约定: record.仍有效的玩家约定或限制,
+                  第三人表态: record.第三人表态仅限当时明确同意的范围,
+                  界限: record.明确不可公开,
+                  不能重演: record.已经发生不可再次交付或收费,
+                  最近一次决定: record.后续已发生的变化优先于开场.slice(-2),
+                  最新输入: c.text,
+                  核心: '她的决定要直接改变实现愿望的可能或代价。根据今天的情况调整此前的打算，先接住玩家说的话。不为制造转折无故毁掉珍视的东西或迁怒别人。不要接着做手头琐事。若是当面，只能在此刻此地演出。',
+                }
+              : {
+                  ...canon(s),
+                  ...(done
+                    ? {
+                        开场时的大框架会随剧情改变: undefined,
+                        本章目标: undefined,
+                        后续已发生的变化优先于开场: undefined,
+                        随身物品: undefined,
+                      }
+                    : {}),
+                  本章第几天: dayOf(s.day),
+                  双方分开: s.remote,
+                  场所: s.remote ? '分开，不知道对方的位置' : s.location,
+                  时段: timeOf(s.period),
+                  已经发生且不得复演: recent.map((t) => [
+                    t.day,
+                    t.scene.title,
+                    t.text,
+                    t.scene.change,
+                    t.scene.line,
+                  ]),
+                  她的私下打算: done && !today ? undefined : activePlan(s, resting),
+                  当前输入: c.text,
+                }),
       fields: {
         choice:
           '必须是主角亲手做的事。第三人称，从主角姓名起笔。回应玩家并保留她的立场，无需玩家答应，不超过35字',

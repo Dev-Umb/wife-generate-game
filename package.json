@@ -15,6 +15,7 @@
     "test:revisit": "node --import tsx tests/revisit.ts",
     "test:ferry": "node --import tsx tests/ferry.ts",
     "test:cloud": "node --import tsx tests/cloud.ts",
+    "test:autumn": "node --import tsx tests/autumn.ts",
     "test:outcomes": "node --import tsx tests/outcomes.ts",
     "test:browser": "npm run build && node --import tsx tests/browser.mjs && node tests/classic.mjs",
     "build": "vite build",

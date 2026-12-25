@@ -3,6 +3,7 @@ import { weekOf } from './types.ts';
 import { phaseShift, timeIssue } from './timeline.ts';
 import { solo } from './commands.ts';
 import { clockIssue } from './calendar.ts';
+import { settingIssue } from './setting.ts';
 import type { Scene, Save, Command, Turn } from './types.ts';
 
 export function similarity(a: string, b: string, n = 2) {
@@ -283,6 +284,8 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
   if (elapsed) return elapsed;
   const drift = clockIssue(s.period, scene.action);
   if (drift) return drift;
+  const setting = settingIssue(s, c, scene);
+  if (setting) return setting;
   if (/明晚早场|明早晚场|今晚早场|清晨的夕阳|午夜的太阳刚刚升起/.test(prose))
     return '场次与时间前后矛盾。依据原来的约定更正时段。';
   if (

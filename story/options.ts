@@ -3,6 +3,7 @@ import { isMuted, norm, grams } from './memory.ts';
 import { solo } from './commands.ts';
 import { receipts } from './timeline.ts';
 import { excludedTopic } from './constraints.ts';
+import { settlement } from './continuity.ts';
 import type { Save, Command, Scene } from './types.ts';
 
 /** Suggestions are never facts. A bad one should not discard a valid scene,
@@ -40,6 +41,12 @@ export function playable(s: Save, c: Command, option: string) {
     )
   )
     return false;
+  if (
+    s.remote &&
+    !solo(s, c) &&
+    /^(?:你|我)?(?:告诉她|回复她|转身|回头|走到|起身|弯腰|低头|伸手|悄悄拿|跑向|蹲下|拍了拍)/.test(o)
+  )
+    return false;
   if (s.remote && !solo(s, c) && o.includes(s.book.name) && !o.startsWith(s.book.name + '，')) return false;
   if (solo(s, c) && (o.includes(s.book.name) || /发消息|传讯|问她|回复她|打电话/.test(o))) return false;
   if (
@@ -50,6 +57,48 @@ export function playable(s: Save, c: Command, option: string) {
   return true;
 }
 
+/** The player's occupation is not evidence that their work equipment is
+ * in this room. Body movement is free. Handling a named object needs an
+ * anchor at the current location. This only filters auto-suggestions. */
+function propCheck(s: Save, c: Command, p: Scene) {
+  const atWork = !s.remote && [...grams(s.location, 3)].some((x) => s.seed.playerRole.includes(x));
+  const here = s.turns
+    .slice(-3)
+    .filter((t) => t.location === s.location && !t.remote && !isMuted(s, t.id))
+    .map((t) => t.scene.action);
+  const context = [s.location, c.text, p.action, ...here, ...s.items.map((i) => i.label)].join(' ');
+  const visible = grams(context);
+  const physical =
+    /^(?:我|去|检查|摸出|取出|端起|擦|轻轻|顺手|转身|回身|俯身|走到|弯腰|起身|蹲下|从|看向|拿起|放下|拿出|低头|抬手|抬头|把|将|拉开|推开|取下|递给|递过|继续|先去|伸手|收起|帮她)/;
+  const handles =
+    /(?:摸出|取出|递过|端起|放下|捧起|翻出|检查|递给|塞进|揉|调低|调高|拧|关上|擦|扫|掏出|捡起|操起|拉开|抓起|拿起|举起|拿出|拎起|去.{0,6}前|把|将)(?:手中的|她|你|他|了|那|一[根块盘件个把只本张杯罐支枚])?([\p{Script=Han}]{2,15})/gu;
+  return {
+    atWork,
+    unseen(o: string) {
+      if (!physical.test(o)) return false;
+      for (const match of o.matchAll(handles)) {
+        const prop = match[1];
+        if (
+          /^(?:双手|手臂|拳头|手心|头发|下巴|眼睛|肩膀|头顶|眼角|嘴角|掌心|耳朵|话题|这事|机会|问题|时间|说完|名字|声音|心情|笑容)/.test(
+            prop
+          )
+        )
+          continue;
+        if (
+          ![...grams(prop)].some(
+            (w) =>
+              visible.has(w) &&
+              !/^(?:手中|手里|面前|旁边|给你|起来|一边|放回|那只|那个|手上|刚才|这个|上面|底下|身边|地上|一下)$/.test(
+                w
+              )
+          )
+        )
+          return true;
+      }
+      return false;
+    },
+  };
+}
 export async function playerOptions(model: Model, s: Save, c: Command, p: Scene, signal?: AbortSignal) {
   if (c.kind === 'resolve') return;
   const self = s.seed.player && s.seed.player !== '我' ? s.seed.player : '玩家';
@@ -59,22 +108,31 @@ export async function playerOptions(model: Model, s: Save, c: Command, p: Scene,
     ),
     (x) => x[1]
   );
-  const remembering = /还记得|谁取|谁起|叫什么|记不记得|还记不记|原话/.test(c.text);
+  const remembering = /还记得|谁取|谁起|叫什么|记不记得|还记不记|原话|来着|你记得|那时|你当时/.test(c.text);
+  const unknown =
+    remembering && /记不|想不起|想不出|不知道|没记|不记得|给.*提示|提醒我|忘了|没看见|不清楚/.test(p.line);
   const byOther = /你(?:当时|上次|后来|刚刚|亲手|自己)?(?:写|画|念|做|讲|编|取名|起名|说过)/.test(c.text);
   // Do not invent a prop to give the player an action. Keep suggestions
   // grounded, while free text can always introduce something new.
-  const visible = grams(
-    [s.seed.playerRole, c.text, p.action, p.line, ...s.items.map((i) => i.label)].join(' ')
-  );
-  function implausible(o: string) {
-    const item = o.match(
-      /(?:摸出|取出|递过|递给|掏出|捡起|操起|拉开|抓起|拿起|举起|捧起|拿出|拎起)(?:手中的|她|你|他|了|那|一[根块盘件个把只本张杯罐支枚])?([\p{Script=Han}]{2,10})/u
-    )?.[1];
-    return item && !/双手|手臂|拳头|手心/.test(item) && ![...grams(item)].some((w) => visible.has(w));
-  }
+  const { atWork, unseen } = propCheck(s, c, p);
+  const done =
+    settlement(s)?.scene ??
+    (['achieved', 'deferred', 'released'].includes(p.goalStatus || '') ? p : undefined);
+  const goal = grams(s.goal + ' ' + (done?.goalProof || ''));
+  const restarts = (o: string) =>
+    !!done &&
+    /先|还没|怎么不|快点|赶紧|别忘了|该|不如去|再去|抓紧|去.{1,8}吧/.test(o) &&
+    ([...grams(o)].some(
+      (w) => goal.has(w) && !/^(?:你的|自己|明年|今天|想要|时候|再来|一起|别人|那个|我们)$/.test(w)
+    ) ||
+      [...o.matchAll(/把.{0,6}([\p{Script=Han}])了吧/gu)].some((m) => s.goal.includes(m[1])));
   const allowed = (o: string) =>
     playable(s, c, o) &&
-    !implausible(o) &&
+    !unseen(o) &&
+    !restarts(o) &&
+    !(
+      unknown && /(?:叫|名(?:字)?是|我画了|画的是|我写了|写的是|他是|她是|它是|我最|答对|没错|你猜对)/.test(o)
+    ) &&
     norm(o) !== norm(c.text) &&
     norm(o) !== norm(p.line) &&
     !family.some(
@@ -83,7 +141,12 @@ export async function playerOptions(model: Model, s: Save, c: Command, p: Scene,
         (/你(?:的|家)?/.test(o.slice(Math.max(0, o.indexOf(word) - 2), o.indexOf(word))) ||
           (/[?？]/.test(o) && !o.includes('我' + word)))
     ) &&
-    !(remembering && /给我讲讲|告诉我.{0,6}(?:故事|由来)|谁取的|谁起的|还在.{0,5}吗/.test(o)) &&
+    !(
+      remembering &&
+      /给我讲讲|告诉我.{0,6}(?:故事|由来)|谁取的|谁起的|还在.{0,5}吗|记不住|没记住|忘光了|答错|又忘了|你忘了|猜错|你猜的/.test(
+        o
+      )
+    ) &&
     !(byOther && /我.{0,6}(?:当时|那时|写的|写了|我写|我画|画的|做的|说的|取的|起的)/.test(o)) &&
     !s.turns.slice(-3).some((t) => !isMuted(s, t.id) && norm(o) === norm(t.text));
   const valid = p.options.filter(allowed);
@@ -108,10 +171,10 @@ export async function playerOptions(model: Model, s: Save, c: Command, p: Scene,
           self +
           '下一步的两种可选回应。每条只有一句简短对白或一个动作，不写冒号和引号，不把两者拼在一起。始终用第一人称“我”代表' +
           self +
-          '。第一条接住对方最后一句话，第二条出于我自己的职业、好奇心或喜好，带去另一个方向。禁止反过来询问自己家人、物品的情况，或向自己打招呼。不要代替对方做她的工作，不能凭空增加物品、情报或债务。' +
+          '。第一条接住对方最后一句话，第二条出于好奇，带去另一个方向。不要把职业当成当前所在的场合。禁止反过来询问自己家人、物品的情况，或向自己打招呼。不要代替对方做她的工作，不能凭空增加物品、情报或债务。' +
           mode,
         data: {
-          我本人: [s.seed.player || '玩家', s.seed.playerRole],
+          我本人: [s.seed.player || '玩家', atWork ? s.seed.playerRole : undefined],
           另一个人: privateScene ? undefined : [s.book.name, s.book.identity],
           地点: s.remote && !privateScene ? undefined : s.location,
           需遵守: [s.book.law, s.seed.rules, s.seed.limits],
@@ -121,14 +184,17 @@ export async function playerOptions(model: Model, s: Save, c: Command, p: Scene,
             ? p.line.replace(/我|你/g, (x) => (x === '我' ? s.book.name : self))
             : undefined,
           属于我自己的亲人: family.length ? family : undefined,
-          说话人归属: byOther
-            ? '我问的是对方的创作或经历。第一句说听后的感受，我不是作者。'
-            : remembering
-              ? '我已经知道答案，第一句回应对方有没有答对。第二句换个话题。'
-              : undefined,
+          说话人归属: unknown
+            ? '对方暂时想不起来。可以提供方向或换个话题。不能替玩家发明具体答案、名字或往事。'
+            : byOther
+              ? '我问的是对方的创作或经历。第一句说听后的感受，我不是作者。'
+              : remembering
+                ? '对方已回答。别评价答对答错，回应这段回忆对我的意义或问一个新的问题。'
+                : undefined,
           可用物件仅限: '当前这幕中写明在场的东西。禁止虚构新活动、安排、约定或工具。没有道具就说话。',
           已经办完: privateScene ? undefined : receipts(s).slice(-3),
-          现在轮到我: self + '（' + s.seed.playerRole + '）。' + mode,
+          不要提议重做: privateScene ? undefined : done?.goalProof || undefined,
+          现在轮到我: self + '。' + mode,
         },
         fields: {
           options: list('我的两种主动回应，走向不同。每条8至22字，直接写第一人称，不写我的名字。', 2, 2),

@@ -267,6 +267,8 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
               )}
               {entries.map((e) => {
                 const off = e.suppressed || (e.owner !== 'player' && e.source.some((id) => isMuted(s, id)));
+                const turning =
+                  e.consequence && !off ? s.turns.find((t) => t.id === e.consequence) : undefined;
                 return (
                   <div className={'entry' + (off ? ' muted' : '')} key={e.id}>
                     <button
@@ -286,6 +288,7 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
                     </button>
                     {e.id === active && (
                       <div className="original">
+                        {turning && <small>影响后来的一幕　{turning.scene.title}</small>}
                         <p>{episodeText(s, e)}</p>
                         {e.impression && !isMuted(s, e.impression.source) && (
                           <>

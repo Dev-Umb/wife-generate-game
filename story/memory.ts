@@ -13,6 +13,17 @@ const stop = new Set(
     ' '
   )
 );
+/** "点盏灯" and "装一盏灯" share a concrete object even when the
+ * verbs and the scene's index phrase are different. Specific classifiers
+ * also link long compounds like 一枚胸针 without matching every “一个”. */
+export function countedObjects(text: string) {
+  const terms = text.matchAll(
+    /(?:[盏枚柄朵幢匹辆颗]|(?<=[一两二三四五六七八九十几那这每\d])[把张件只双支座盒串副碗块本段顶封条瓶杯片首幅架根场])[\p{Script=Han}]/gu
+  );
+  return new Set(
+    [...terms].map((m) => m[0]).filter((x) => !/[了是在那这的着给到你他她我人去下最大小时事样]$/.test(x))
+  );
+}
 export function grams(input: string, size = 2) {
   const out = new Set<string>();
   for (const w of input
@@ -170,7 +181,13 @@ function hiddenSources(s: Save) {
   for (const t of s.turns) if (privateTurn(t)) banned.add(t.id);
   return banned;
 }
-export function recall(s: Save, query: string, recent: Turn[], budget = 3000): Recalled[] {
+export function recall(
+  s: Save,
+  query: string,
+  recent: Turn[],
+  budget = 3000,
+  accept?: (ep: Episode, text: string) => boolean
+): Recalled[] {
   const banned = hiddenSources(s);
   const seen = new Set(recent.map((t) => t.id));
   const pool = s.episodes.filter(
@@ -183,6 +200,7 @@ export function recall(s: Save, query: string, recent: Turn[], budget = 3000): R
   if (!pool.length) return [];
   const terms = grams(query);
   const focus = norm(query);
+  const objects = countedObjects(query);
   const backdrop = grams([...s.places, s.seed.player, s.book.name].join(' '));
   const specific = (term: string) =>
     !backdrop.has(term) &&
@@ -240,6 +258,10 @@ export function recall(s: Save, query: string, recent: Turn[], budget = 3000): R
       score += 2;
     for (const word of tags) if (specific(word) && focus.includes(word)) score += 5;
     for (const [word, w] of weights) score += index.has(word) ? 2 * w : doc.has(word) ? w : 0;
+    if (ep.source.length === 1)
+      for (const token of objects) {
+        if (doc.has(token) && specific(token)) score += 3 * (weights.get(token) ?? 0);
+      }
     if (ep.owner === 'about' && score >= 2) score += 3;
     // On her own initiative she can associate an older detail with today's
     // plans. A place name on its own cannot cause a whole day to replay.
@@ -285,7 +307,9 @@ export function recall(s: Save, query: string, recent: Turn[], budget = 3000): R
     if (picked.length >= 4 || score < 0.8) break;
     if (!focus && ep.owner !== 'character' && !ep.pinned && picked.some((m) => m.owner !== 'character'))
       continue;
-    if (!texts[i] || ep.source.some((id) => sources.has(id))) continue;
+    // Filter before claiming the sources. A long day that mentions a
+    // retired topic must not suppress its still-relevant individual turns.
+    if (!texts[i] || (accept && !accept(ep, texts[i])) || ep.source.some((id) => sources.has(id))) continue;
     if (texts[i].length > budget) continue; // smaller constituent scenes remain eligible
     picked.push({
       id: ep.id,

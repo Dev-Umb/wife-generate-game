@@ -20,7 +20,7 @@ import {
   settlement,
   stepsBack,
 } from './continuity.ts';
-import { aftermath, interlude, needsCut, planBeat } from './beats.ts';
+import { aftermath, interlude, needsCut, planBeat, freeDay } from './beats.ts';
 import { rememberChange, recordAgreement, violation } from './commitments.ts';
 import {
   evidenceIssue,
@@ -36,6 +36,7 @@ import {
   verifyAnchors,
 } from './evidence.ts';
 import { testimony, missingAnswer, recallLine } from './testimony.ts';
+import { asksForEvent, recallEvent, missingMemory } from './recollection.ts';
 import {
   elapsedDirection,
   expressedPeriod,
@@ -44,6 +45,7 @@ import {
   timeIssue,
   receipts,
   repeatedDelivery,
+  repeatsResolution,
 } from './timeline.ts';
 import { solo, travelInProse, parting, messaging, soloPrefix } from './commands.ts';
 import { limitsIssue, prerequisite } from './constraints.ts';
@@ -51,6 +53,7 @@ import { playerOptions } from './options.ts';
 import { readPage, reactionIssue, textDue } from './reading.ts';
 import { activePlan, containsTopic, restingTopics } from './attention.ts';
 import { checkWish, clarifyGoal } from './wish.ts';
+import { departures, outOfFrame, restoredAfterDeparture } from './setting.ts';
 import { agencyContext, initiative, turningPoints, noMovement, reconsider } from './arc.ts';
 import {
   newId,
@@ -282,20 +285,27 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = []) {
   const exit = changesSubject(c);
   const cut = exit && !skipsTime(c.text) && c.kind !== 'resolve';
   const jumping = skipsTime(c.text) && c.kind === 'talk';
+  const done = settlement(s);
+  const afterChoice = c.kind === 'resolve' && !!done;
+  const leisure = freeDay(s, c);
   const memories =
-    exit || jumping
+    exit || jumping || (afterChoice && !witness.quotes.length)
       ? []
       : [
           ...selected,
-          ...recall(s, c.text, recent, 3000 - selected.reduce((n, x) => n + x.original.length, 0)).filter(
-            (m) => {
-              const ep = s.episodes.find((e) => e.id === m.id);
-              return (
-                !selected.some((sel) => sel.id === m.id) &&
-                !ep?.source.some((id) => prior.has(id)) &&
-                (!hasRetiredTopic(m.original, retired) || ep?.pinned)
-              );
-            }
+          ...recall(
+            s,
+            c.text,
+            recent,
+            3000 - selected.reduce((n, x) => n + x.original.length, 0),
+            (ep, text) =>
+              (!leisure ||
+                ep.pinned ||
+                (ep.owner === 'character' && ep.day >= done!.day) ||
+                ep.day > done!.day) &&
+              !selected.some((sel) => sel.id === ep.id) &&
+              !ep.source.some((id) => prior.has(id)) &&
+              (!hasRetiredTopic(text, retired) || !!ep.pinned)
           ),
         ].slice(0, 4);
   const asking = !cut && !jumping && (!!witness.quotes.length || needsFacts(c, evidence, memories));
@@ -308,7 +318,6 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = []) {
     .slice(-2)
     .map((e) => e.impression!.idea);
   const beat = pacing(s, c, recent);
-  const done = settlement(s);
   const plan = activePlan(s, resting);
   const lead =
     c.kind === 'begin'
@@ -442,7 +451,50 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = []) {
       line: '第一人称，35字内。她说自己在这段时间有没有做到想做的事。不要冒领玩家的经历。',
     };
   }
-  return { task, memories, retired, personal, evidence, asking, witness, cut, jumping };
+  if (leisure) {
+    task.data = {
+      ...leisure,
+      本轮行动: directions[c.kind],
+      相关往事只用来理解: memories.map((m) => [m.day, m.owner, m.original]),
+      镜头: focus,
+    };
+    task.fields = { ...task.fields, goalStatus: { one: ['open'] }, goalProof: { one: [''] } };
+    task.instruction += '\n' + leisure.要求;
+  }
+  if (afterChoice) {
+    // The consequence, not another attempt. Keep the player's last choice
+    // even on retries. Old plans, side characters and proposed alternatives
+    // have no business entering a resolved couple's final exchange.
+    const prior = canon(s);
+    task.instruction =
+      '写中文视觉小说的一周终幕。她已经做出了自己的决定，所有执行过程都在前文结束。最后一幕只写她如何接住玩家最后那句话，演出两人之间一处细小、具体的变化。允许拒绝、玩笑或沉默，切忌总结、解释或预告。不能新增第三人、道具、事件或任务，不能替玩家说话、动作或答应。只做一件她此刻能做的小事，不得重演两人做完的动作。' +
+      focus;
+    task.data = {
+      世界规则: [s.seed.world, s.seed.rules, s.book.law],
+      人物: [s.book.name, s.book.voice, s.seed.persona, s.seed.tone],
+      玩家: prior.玩家,
+      关系: s.book.relation,
+      边界: [s.seed.limits, prior.明确不可公开, prior.仍有效的玩家约定或限制],
+      本章已经落定: [done.scene.goalStatus, done.scene.goalProof],
+      刚才两人说过: recent.slice(-2).map((t) => [t.text, t.scene.line]),
+      本次确实问到的旧事: asking ? witness.quotes : undefined,
+      场合: [timeOf(s.period), focus],
+      玩家最后的话和动作: c.text || '没有再开口',
+    };
+    task.fields = {
+      ...task.fields,
+      line: '她自己说的最后一句话。若玩家作出邀约或承诺，让她亲口接受、修改或拒绝，说得具体一点。要回应人，不评论物品。注意玩家和她的身份，不提问，不催促，35字以内。',
+      action: s.remote
+        ? { one: [''] }
+        : '她当下在这里的一个具体动作，无需任何道具，不要转场或创造新的事件。30字内。',
+      goalStatus: { one: ['open'] },
+      goalProof: { one: [''] },
+      next: { one: [''] },
+      item: { one: [''] },
+      discovery: { one: [''] },
+    };
+  }
+  return { task, memories, retired, personal, evidence, asking, witness, cut, jumping, afterChoice, leisure };
 }
 
 /** A separate narrator handles a player's solo exploration. It has no access
@@ -514,16 +566,24 @@ async function writeSolo(model: Model, s: Save, c: Command, signal?: AbortSignal
 async function writeScene(model: Model, s: Save, c: Command, progress: Progress, signal?: AbortSignal) {
   if (solo(s, c)) return writeSolo(model, s, c, signal);
   const facts = testimony(s, c);
-  if (!changesSubject(c) && !skipsTime(c.text) && (facts.exact.length || facts.relation)) {
+  const precise = facts.exact.length > 0 || !!facts.relation;
+  if (!changesSubject(c) && !skipsTime(c.text) && (precise || asksForEvent(s, c))) {
     progress('想起你们说过的话…');
-    const reply = await recallLine(model, s, c, facts, signal);
+    const event = precise ? undefined : await recallEvent(model, s, c, signal);
+    const gap =
+      !precise &&
+      !event &&
+      /记得|记不记|上次|当时|来着|我.{0,16}(?:说|写|画|取|叫|养|约|答应|起名)/.test(c.text)
+        ? await missingMemory(model, s, c, signal)
+        : undefined;
+    const reply = precise ? await recallLine(model, s, c, facts, signal) : (event?.reply ?? gap?.reply);
     if (reply) {
       const proposal: Proposal = {
         ...reply,
         options: [],
         action: '',
         change: reply.line,
-        cues: [...facts.exact, ...(facts.relation ? [facts.relation] : [])],
+        cues: event?.cues ?? gap?.cues ?? [...facts.exact, ...(facts.relation ? [facts.relation] : [])],
         anchors: [],
         goalStatus: 'open',
         next: '',
@@ -534,23 +594,22 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
         replaces: '',
         bond: 'steady',
       };
-      const ids = [facts.quotes[0].turn];
+      const ids = event?.ids ?? gap?.ids ?? [facts.quotes[0].turn];
       const evidence = s.turns.filter((t) => ids.includes(t.id));
       if (
         !evidenceIssue(c, evidence, proposal) &&
+        !unsupportedClaim(s, c, reply.line) &&
         !violation(s, reply.line) &&
         !continuityIssue(proposal, s, c, true)
       )
-        return { proposal, recalled: ids.map((id) => 'scene:' + id), attempts: 1 };
+        return { proposal, recalled: gap?.references ?? ids.map((id) => 'scene:' + id), attempts: 1 };
+      if (gap) throw new Error('这段往事还没有可靠的依据。可以换个线索再问，上一幕已保留。');
     }
   }
   const selected =
     c.kind === 'talk' && !changesSubject(c) ? await selectByMeaning(s, c.text, model, progress, signal) : [];
-  const { task, memories, retired, personal, evidence, asking, witness, cut, jumping } = sceneTask(
-    s,
-    c,
-    selected
-  );
+  const { task, memories, retired, personal, evidence, asking, witness, cut, jumping, afterChoice, leisure } =
+    sceneTask(s, c, selected);
   const page = !cut && !jumping ? await readPage(model, s, c, signal) : undefined;
   if (page) {
     task.instruction +=
@@ -561,8 +620,21 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
       line: '写字的人读给谁听，心里挂念谁？只说一句自然反应，不提字数、标点或复述文字。',
     };
   }
-  const beat = !page && needsCut(s, c, recentTurns(s)) ? await planBeat(model, s, c, signal) : undefined;
-  const plan = beat && !timeIssue(c.text, beat.choice, beat.result) ? beat : undefined;
+  const beat =
+    !afterChoice && !page && needsCut(s, c, recentTurns(s)) ? await planBeat(model, s, c, signal) : undefined;
+  const gone = departures(c.text);
+  const plan =
+    beat && !timeIssue(c.text, beat.choice, beat.result)
+      ? outOfFrame(s, beat.choice) ||
+        gone.some((noun) => restoredAfterDeparture(beat.choice + beat.result, noun) || s.goal.includes(noun))
+        ? {
+            choice:
+              '原先的打算在这里行不通。就地选择，写她如何承受已经错过的机会。不得让已经离开的东西重新出现。',
+            result: '',
+            alternative: '',
+          }
+        : beat
+      : undefined;
   const decisive = !!plan && initiative(s, c) && !page && !asking;
   if (plan)
     task.data = {
@@ -610,82 +682,102 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
       };
     }
   }
+  if (gone.length) {
+    task.data = { ...(task.data as object), 刚刚已经离场无法触碰: gone };
+    task.instruction += '\n玩家明说已离场的事物，立即视为不在这里。场景从离场之后开始，真实承受错过的后果。';
+  }
   let issue = '';
   for (let attempt = 1; attempt <= 3; attempt++) {
     signal?.throwIfAborted();
     if (attempt > 1) progress('换一个推进方向…');
     try {
       const reframed =
-        decisive && issue
+        leisure && issue
           ? {
-              ...(task.data as object),
-              想起: undefined,
-              上次互动: undefined,
-              角色眼前的选择: attempt === 2 ? plan.alternative : undefined,
-              草稿作废原因: issue,
-              改稿要求:
-                attempt === 2
-                  ? '执行符合所有条件的另一种选择，价值在于她承受的后果。'
-                  : '现在让她说真话。若条件不足，写主角决定不再等待或没能实现时实际做出的取舍，明确与心愿有关。不能复述前情，不能凭空改变条件。',
+              ...leisure,
+              本人最近说过: undefined,
+              改稿要求: issue,
+              本轮行动: directions[c.kind],
+              可行的另一条路: attempt === 2 ? plan?.alternative : undefined,
             }
-          : jumping && issue
-            ? { ...aftermath(s, c), 改稿要求: issue }
-            : cut && issue
-              ? { ...interlude(s, c), 新的选择: plan?.alternative, 改稿要求: issue }
-              : issue
-                ? {
-                    世界法则: [canon(s).不可改写, s.book.world, s.book.law],
-                    主角: [s.book.name, s.book.identity, s.book.voice, s.book.past],
-                    身份和物品: sharedContext(s, c),
-                    日: s.day,
-                    已变更: canon(s).后续已发生的变化优先于开场,
-                    已经办完不可重做: receipts(s),
-                    玩家的界限: canon(s).明确不可公开,
-                    她的约定: canon(s).她曾说过的安排只作意向,
-                    玩家: [s.seed.player, s.seed.playerRole],
-                    本章愿望: s.goal,
-                    达成标志: canon(s).达成标志,
-                    已完成: canon(s).已落定的结果,
-                    此刻: [s.remote ? '已分开，不可见面' : s.location, timeOf(s.period)],
-                    现状: recentTurns(s)
-                      .map((t) => t.scene.change)
-                      .filter((x) => !hasRetiredTopic(x, retired))
-                      .slice(-3),
-                    刚才的对话: recentTurns(s)
-                      .slice(-1)
-                      .map((t) => t.scene.line)
-                      .filter((x) => !hasRetiredTopic(x, retired)),
-                    有效约定: canon(s).仍有效的玩家约定或限制,
-                    原始证据: evidence.map((t) => t.text),
-                    精确回忆: asking ? witness : undefined,
-                    相关回忆: memories.map((m) => [m.owner, m.original]),
-                    已撤销或完成: canon(s).已结束的约定,
-                    物品: c.itemId ? s.items.find((i) => i.id === c.itemId)?.label : undefined,
-                    备选行动: plan
-                      ? attempt === 2
-                        ? plan.alternative
-                        : plan.result
-                      : attempt === 2
-                        ? s.plan.intent
-                        : s.plan.pressure,
-                    配角: s.book.cast,
-                    本轮任务: directions[c.kind],
-                    玩家原话: c.text,
-                    草稿作废原因: issue,
-                    时间跳跃: elapsedDirection(c.text),
-                    目标状态:
-                      'open 无关，advanced 进行中或未竟，achieved 已做成，released 放弃，deferred 明确搁置。允许未竟。',
-                    改写要求: asking
-                      ? '先回答玩家的具体问题，只使用原始证据，不能改口。'
-                      : c.kind === 'resolve'
-                        ? '本章结束。把真实的经历或遗憾带来的生活变化写成最后一个动作。不加新人，不凭空成功。'
-                        : attempt === 2
-                          ? '直接完成之前悬而未决的动作，让主角做决定。'
-                          : '切换叙事焦点，让一位配角或外界消息带来新的后果。先回应玩家。',
-                  }
-                : task.data;
+          : afterChoice && issue
+            ? {
+                ...(task.data as object),
+                草稿作废原因: issue,
+                改稿要求: '只留下她的回应和一个无需物件就能完成的动作。',
+              }
+            : decisive && issue
+              ? {
+                  ...(task.data as object),
+                  想起: undefined,
+                  上次互动: undefined,
+                  角色眼前的选择: attempt === 2 ? plan.alternative : undefined,
+                  草稿作废原因: issue,
+                  改稿要求:
+                    attempt === 2
+                      ? '执行符合所有条件的另一种选择，价值在于她承受的后果。'
+                      : '现在让她说真话。若条件不足，写主角决定不再等待或没能实现时实际做出的取舍，明确与心愿有关。不能复述前情，不能凭空改变条件。',
+                }
+              : jumping && issue
+                ? { ...aftermath(s, c), 改稿要求: issue }
+                : cut && issue
+                  ? { ...interlude(s, c), 新的选择: plan?.alternative, 改稿要求: issue }
+                  : issue
+                    ? {
+                        世界法则: [canon(s).不可改写, s.book.world, s.book.law],
+                        主角: [s.book.name, s.book.identity, s.book.voice, s.book.past],
+                        身份和物品: sharedContext(s, c),
+                        日: s.day,
+                        已变更: canon(s).后续已发生的变化优先于开场,
+                        已经办完不可重做: receipts(s),
+                        玩家的界限: canon(s).明确不可公开,
+                        她的约定: canon(s).她曾说过的安排只作意向,
+                        玩家: [s.seed.player, s.seed.playerRole],
+                        本章愿望: s.goal,
+                        达成标志: canon(s).达成标志,
+                        已完成: canon(s).已落定的结果,
+                        此刻: [s.remote ? '已分开，不可见面' : s.location, timeOf(s.period)],
+                        现状: recentTurns(s)
+                          .map((t) => t.scene.change)
+                          .filter((x) => !hasRetiredTopic(x, retired))
+                          .slice(-3),
+                        刚才的对话: recentTurns(s)
+                          .slice(-1)
+                          .map((t) => t.scene.line)
+                          .filter((x) => !hasRetiredTopic(x, retired)),
+                        有效约定: canon(s).仍有效的玩家约定或限制,
+                        原始证据: evidence.map((t) => t.text),
+                        精确回忆: asking ? witness : undefined,
+                        相关回忆: memories.map((m) => [m.owner, m.original]),
+                        已撤销或完成: canon(s).已结束的约定,
+                        物品: c.itemId ? s.items.find((i) => i.id === c.itemId)?.label : undefined,
+                        备选行动: plan
+                          ? attempt === 2
+                            ? plan.alternative
+                            : plan.result
+                          : attempt === 2
+                            ? s.plan.intent
+                            : s.plan.pressure,
+                        配角: s.book.cast,
+                        本轮任务: directions[c.kind],
+                        玩家原话: c.text,
+                        草稿作废原因: issue,
+                        时间跳跃: elapsedDirection(c.text),
+                        目标状态:
+                          'open 无关，advanced 进行中或未竟，achieved 已做成，released 放弃，deferred 明确搁置。允许未竟。',
+                        改写要求: asking
+                          ? '先回答玩家的具体问题，只使用原始证据，不能改口。'
+                          : c.kind === 'resolve'
+                            ? '本章结束。把真实的经历或遗憾带来的生活变化写成最后一个动作。不加新人，不凭空成功。'
+                            : attempt === 2
+                              ? '直接完成之前悬而未决的动作，让主角做决定。'
+                              : '切换叙事焦点，让一位配角或外界消息带来新的后果。先回应玩家。',
+                      }
+                    : task.data;
       const reduce =
         attempt === 3 &&
+        !leisure &&
+        !afterChoice &&
         !decisive &&
         !cut &&
         !jumping &&
@@ -717,7 +809,7 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
         issue = '玩家保持沉默，让角色自行行动。禁止把游戏操作写进台词，别虚构玩家说过的话。';
         continue;
       }
-      if (cut) {
+      if (cut || afterChoice || leisure) {
         proposal.goalStatus = 'open';
         proposal.goalProof = '';
         proposal.next = '';
@@ -731,6 +823,7 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
       if (!issue) issue = unofferedObject(s, c, proposal);
       if (!issue) issue = unsupportedClaim(s, c, proposal.line);
       if (!issue) issue = repeatedDelivery(s, c.text, proposal);
+      if (!issue && !c.text) issue = repeatsResolution(s, proposal.action + '。' + proposal.line);
       if (!issue && replaysDiary(proposal.action, memories))
         issue = '把发生在别处的私事原样搬到了这里。这件事只作回忆，不能在现场重复或转移物件。';
       // An overused prop can still be essential to an actual decision.
@@ -785,13 +878,27 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
       issue = e.message;
     }
   }
+  // Never echo a private thought, a model excerpt or a failed proposal
+  // into the reader's error dialog. Report only the category of conflict.
+  const cause = /重复|复演|重演|绕回|相同|已经出现|旧情节|已经发生/.test(issue)
+    ? '连续几稿仍在重演旧事。'
+    : /时间|时段|时钟|地点|现场|离场|位置|原地/.test(issue)
+      ? '草稿和眼下的时间或地点有冲突。'
+      : /禁令|许可|允许|授权|限制|规则/.test(issue)
+        ? '这次行动和世界的约束不符。'
+        : /回忆|原话|证据|称呼|矛盾|事实|前情/.test(issue)
+          ? '写出的细节与过去的经历对不上。'
+          : /愿望|推进|进展|决定/.test(issue)
+            ? '角色尚未做出符合前情的选择。'
+            : '';
   throw new Error(
     '这一幕没有写入存档。' +
+      cause +
       (s.remote
-        ? '两人分开时的视角或当前世界规则发生了冲突。可以试试「独自行动」或约好会合。'
+        ? '两人还在分开。可以试试「独自行动」或约好会合。'
         : c.kind === 'resolve'
-          ? '结尾和这一周的经历对不上。已经保留最后的选择，可以重试。'
-          : '新内容和前情不一致。可换个行动，或使用「跳出这一幕」。')
+          ? '已经保留最后的选择，可以重试或改写。'
+          : '可换个行动，或使用「跳出这一幕」。')
   );
 }
 
@@ -807,6 +914,7 @@ async function morning(s: Save, c: Command, model: Model, progress: Progress, si
       owner: 'shared',
       title: day.summary,
       cues: day.cues,
+      ...(day.consequence ? { consequence: day.consequence } : {}),
       source: today.map((t) => t.id),
     });
   const source =
@@ -868,7 +976,8 @@ export async function play(
   c: Command,
   model: Model,
   progress: Progress = () => {},
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  { suggestions = true }: { suggestions?: boolean } = {}
 ): Promise<Save> {
   if (s.turns.some((t) => t.id === c.id)) return s;
   if (soloPrefix.test(c.text)) {
@@ -945,7 +1054,8 @@ export async function play(
     c.kind === 'begin' ? '揭开第一幕…' : c.kind === 'resolve' ? '写下这一周的结局…' : '下一幕正在发生…'
   );
   const { proposal, recalled, attempts } = await writeScene(model, next, c, progress, signal);
-  if (c.kind !== 'resolve') {
+  if (!suggestions) proposal.options = [];
+  else if (c.kind !== 'resolve') {
     if (!proposal.options.length) progress('留出你的选择…');
     await playerOptions(model, next, c, proposal, signal);
   }

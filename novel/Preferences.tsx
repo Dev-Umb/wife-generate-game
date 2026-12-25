@@ -16,6 +16,7 @@ export interface Preferences {
   text: TextConfig;
   art: ArtConfig;
   motion: boolean;
+  suggestions: boolean;
 }
 const session = 'after-seven.apis';
 const address = (config: TextConfig | ArtConfig) => config.provider + '|' + config.base;
@@ -28,9 +29,9 @@ function load<T>(store: Storage, key: string, fallback: T): T {
 }
 type Keys = Record<string, { endpoint: string; value: string }>;
 export function getPreferences(): Preferences {
-  const fallback = { text: localDefaults, art: artDefaults, motion: true };
+  const fallback = { text: localDefaults, art: artDefaults, motion: true, suggestions: true };
   try {
-    const prefs = load(localStorage, session, fallback);
+    const prefs = { ...fallback, ...load(localStorage, session, fallback) };
     const secrets = load<Keys>(sessionStorage, session, {});
     for (const which of ['text', 'art'] as const) {
       const config = prefs[which];
@@ -48,7 +49,12 @@ function putPreferences(p: Preferences) {
   }
   localStorage.setItem(
     session,
-    JSON.stringify({ text: { ...p.text, key: '' }, art: { ...p.art, key: '' }, motion: p.motion })
+    JSON.stringify({
+      text: { ...p.text, key: '' },
+      art: { ...p.art, key: '' },
+      motion: p.motion,
+      suggestions: p.suggestions,
+    })
   );
   sessionStorage.setItem(session, JSON.stringify(secrets));
 }
@@ -141,6 +147,7 @@ export function PreferencesPanel({ close, apply }: { close: () => void; apply: (
   const [text, setText] = useState(game.text);
   const [art, setArt] = useState(game.art);
   const [motion, setMotion] = useState(game.motion);
+  const [suggestions, setSuggestions] = useState(game.suggestions);
   const [tab, tabTo] = useState<keyof typeof modes>('story');
   const [status, report] = useState('');
   const [catalog, load] = useState<string[]>([]);
@@ -161,7 +168,7 @@ export function PreferencesPanel({ close, apply }: { close: () => void; apply: (
         if (c.provider !== 'gemini' && c.provider !== 'local' && c.provider !== 'aimon') endpoint(c.base);
         if (c.provider !== 'gradio' && !c.model.trim()) throw new Error('模型名不能为空');
       }
-      const p = { text, art, motion };
+      const p = { text, art, motion, suggestions };
       putPreferences(p);
       apply(p);
       close();
@@ -233,6 +240,13 @@ export function PreferencesPanel({ close, apply }: { close: () => void; apply: (
             逐字阅读与卡片动效
           </label>
           <p className="hint">点击文字即可读完一幕。也可以按空格。系统开启减少动态效果时会自动关闭动画。</p>
+          <label className="option-line">
+            <input type="checkbox" checked={suggestions} onChange={(e) => setSuggestions(e.target.checked)} />
+            自动生成回应选项
+          </label>
+          <p className="hint">
+            关闭后直接自由输入，大多数场景能少等一次模型回复。想找灵感时，打开故事菜单，选「给我一点灵感」。
+          </p>
           <p className="hint">
             存档和画作保存在当前浏览器与站点。清除站点数据会删除存档。原版游戏可在标题页单独进入。
           </p>

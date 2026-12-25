@@ -176,7 +176,7 @@ interface Props {
   draft?: Save;
 }
 export function Setup({ home, open, legacy, draft }: Props) {
-  const { run, text } = useGame();
+  const { run, text, suggestions } = useGame();
   const [seed, edit] = useState<Seed>(() => (legacy ? legacySeed(legacy) : draft?.seed || { ...sample }));
   const [book, preview] = useState<Book | null>(null);
   const [portrait, show] = useState(legacy ? legacy.waifuImage || '' : (draft?.portrait ?? artist));
@@ -228,7 +228,10 @@ export function Setup({ home, open, legacy, draft }: Props) {
         ? { ...fromLegacy(legacy, ready), seed: actual, portrait, background: ground }
         : newSave(actual, ready, portrait, ground);
       state.faces = faces;
-      await open(await play(state, command('begin'), createModel(text), progress, signal), signal);
+      await open(
+        await play(state, command('begin'), createModel(text), progress, signal, { suggestions }),
+        signal
+      );
     });
   const left = () => {
     if (book) preview(null);

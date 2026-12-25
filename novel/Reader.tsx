@@ -29,6 +29,8 @@ import {
 import { play } from '../story/engine.ts';
 import { settlement } from '../story/continuity.ts';
 import { playerInput } from '../story/commands.ts';
+import { playerOptions } from '../story/options.ts';
+import { privateTurn } from '../story/memory.ts';
 import { createModel } from '../story/model.ts';
 import { Stage } from './Stage.tsx';
 import { Field, pad, Panel, SettingsButton, useGame, type Amend } from './ui.tsx';
@@ -100,7 +102,8 @@ function Prose({ s }: { s: Save }) {
 }
 
 export function Reader({ s, amend, home, branch, shelf }: Props) {
-  const { run, motion, text } = useGame();
+  const { run, motion, text, suggestions } = useGame();
+  const [inspiration, inspire] = useState<{ id: string; options: string[] }>();
   const [overlay, toggle] = useState<Overlay>(null);
   const [artOnly, showArt] = useState(false);
   useEffect(() => {
@@ -157,14 +160,30 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
   const item = s.items.find((i) => i.id === sketch);
   const send = (c: Command) =>
     run('翻到下一页…', async (signal, progress) => {
-      const next = await play(s, c, createModel(text), progress, signal);
+      const next = await play(s, c, createModel(text), progress, signal, { suggestions });
       await amend(next, signal);
       type('');
       after('');
+      inspire(undefined);
       chooseStart('');
       close();
     });
   const talk = () => input.trim() && send(playerInput(s, input));
+  // These are disposable reading aids. Asking for hints never advances
+  // time, replaces the draft in the composer, or changes another open tab.
+  const offered = inspiration?.id === turn.id ? inspiration.options : suggestions ? scene.options : [];
+  const ideas = () =>
+    run('看看还能怎么回应…', async (signal) => {
+      const draft = { ...scene, options: [] as string[] };
+      const alone = privateTurn(turn);
+      const c = { ...command(turn.kind, turn.text), alone };
+      await playerOptions(createModel(text), alone ? { ...s, remote: true } : s, c, draft, signal);
+      signal.throwIfAborted();
+      if (!draft.options.length)
+        throw new Error('这次没有找到符合场景的回应。可以再试一次，或写下自己的行动。');
+      inspire({ id: turn.id, options: draft.options });
+      close();
+    });
   const nextDay = () => {
     after(input);
     toggle('end');
@@ -256,20 +275,22 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
               {scene.discovery && <button onClick={() => world('map')}>发现 {scene.discovery}</button>}
             </div>
           )}
-          <div className="suggest">
-            {scene.options.map((o, i) => (
-              <button
-                key={o}
-                onClick={() => {
-                  type(s.remote && !scene.line ? '/独行 ' + o : o);
-                  area.current?.focus();
-                }}
-              >
-                <i>{pad(i + 1)}</i>
-                {o}
-              </button>
-            ))}
-          </div>
+          {offered.length > 0 && (
+            <div className="suggest">
+              {offered.map((o, i) => (
+                <button
+                  key={o}
+                  onClick={() => {
+                    type(privateTurn(turn) ? '/独行 ' + o : o);
+                    area.current?.focus();
+                  }}
+                >
+                  <i>{pad(i + 1)}</i>
+                  {o}
+                </button>
+              ))}
+            </div>
+          )}
           <footer className="composer">
             <button className="bare more" onClick={() => world('act')} aria-label="更多行动">
               <Ellipsis />
@@ -407,6 +428,7 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
             <button onClick={() => world('profile')}>人物与世界</button>
             <button onClick={() => world('threads')}>约定与界限</button>
             <button onClick={() => journal('shared')}>记忆索引</button>
+            {!ending && <button onClick={ideas}>给我一点灵感</button>}
             <button
               onClick={() => {
                 close();

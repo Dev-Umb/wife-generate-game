@@ -4,6 +4,7 @@ import { settlement, changesSubject, stepsBack } from './continuity.ts';
 import { skipsTime } from './timeline.ts';
 import { dayOf, timeOf, weekOf, type Save, type Scene, type Command } from './types.ts';
 import { solo } from './commands.ts';
+import { stage, departures } from './setting.ts';
 import type { Model } from './model.ts';
 
 /**
@@ -95,6 +96,7 @@ export async function reconsider(model: Model, s: Save, c: Command, p: Scene, si
  * action. Avoid giving the author seven days of near-identical prose. */
 export function agencyContext(s: Save, c: Command) {
   const pivots = turningPoints(s);
+  const closed = !!departures(c.text).length;
   const latest = s.turns.filter((t) => !isMuted(s, t.id)).at(-1);
   const origin = s.episodes.find((e) => e.id === 'origin' && !e.suppressed && e.owner === 'character');
   const last = pivots.at(-1);
@@ -105,12 +107,14 @@ export function agencyContext(s: Save, c: Command) {
     人际关系: s.book.relation,
     世界与界限: [s.book.world, s.seed.world, s.book.law, s.seed.rules, s.seed.limits],
     故事基调: s.seed.tone || undefined,
-    开篇背景以此后互动为准: s.day <= 7 ? s.seed.premise || s.book.premise : undefined,
+    开篇背景以此后互动为准: !closed && s.day <= 7 ? s.seed.premise || s.book.premise : undefined,
     发生在: [timeOf(s.period), s.remote ? '双方分开，只能发消息。角色看不到玩家所在的地方。' : s.location],
     她自己想要: s.goal,
     工作之外: s.book.interests || undefined,
     今日打算尚未发生:
-      c.kind !== 'continue' && last?.day !== s.day ? activePlan(s, restingTopics(s, c.text)) : undefined,
+      c.kind !== 'continue' && last?.day !== s.day && !closed
+        ? activePlan(s, restingTopics(s, c.text))
+        : undefined,
     需要亲自做到: s.criterion?.goal === s.goal ? s.criterion.necessary : undefined,
     顾虑: s.day <= 7 ? s.book.conflict : undefined,
     她心里才知道的事只作动机不必说出: s.day <= 7 ? origin?.body : undefined,
@@ -122,6 +126,7 @@ export function agencyContext(s: Save, c: Command) {
         ? undefined
         : [latest.day, latest.text, latest.scene.line || latest.scene.change],
     这一次玩家实际说或做的事: c.text || '玩家没有开口。不要代替玩家行动。',
+    当前现场: stage(s, c),
     决定:
       c.kind === 'resolve'
         ? '本章到此结束。她若还不愿或不能做到，演出原因和实际代价。要有新决定，不留到下次解释。'

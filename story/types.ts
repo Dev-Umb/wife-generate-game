@@ -93,6 +93,7 @@ export interface Scene {
 export interface Reflection {
   summary: string;
   cues: string[];
+  consequence?: string;
   // Offstage events are private. Only a deliberately shared scene is player-facing.
   personal: string;
   index: string;
@@ -142,6 +143,8 @@ export interface Episode {
   cues: string[];
   /** Store either references to real turns or the original standalone text. */
   source: string[];
+  /** One witnessed turn that changed tomorrow's possibilities. */
+  consequence?: string;
   body?: string;
   notedAt?: string;
   impression?: { source: string; quote: string; idea: string };

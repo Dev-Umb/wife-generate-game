@@ -7,6 +7,7 @@ export interface Environment {
   text: TextConfig;
   art: ArtConfig;
   motion: boolean;
+  suggestions: boolean;
   run: (label: string, job: Job) => Promise<boolean>;
   settings: () => void;
   fail: (reason: unknown) => void;

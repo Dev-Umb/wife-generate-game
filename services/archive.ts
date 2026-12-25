@@ -121,6 +121,7 @@ const episode = z.object({
   title: text,
   cues: tags,
   source: z.array(id).max(20000),
+  consequence: id.optional(),
   body: text.optional(),
   notedAt: id.optional(),
   pinned: yes.optional(),
@@ -232,6 +233,7 @@ export function restoreArchive(raw: string): Save {
       (ep) =>
         ep.day > date ||
         ep.source.some((x) => !seen.has(x)) ||
+        (ep.consequence && (ep.owner !== 'shared' || !ep.source.includes(ep.consequence))) ||
         (ep.notedAt && !seen.has(ep.notedAt)) ||
         (ep.impression && !seen.has(ep.impression.source)) ||
         (ep.supersededBy && !indexes.has(ep.supersededBy))

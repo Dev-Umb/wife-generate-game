@@ -49,6 +49,45 @@ export function nameIn(text: string) {
     /(?:它叫|他叫|她叫|叫做|取名(?:叫|为)?|名叫|外号(?:叫|是)?|名字(?:叫|是))\s*([\p{L}\p{N}·]{2,8})(?=$|[，。！？\s,.!])/u
   )?.[1];
 }
+/** Some questions explicitly name the thing being named. The person
+ * choosing the name is not enough to identify its owner. Keep an earlier
+ * shared shot as a bridge for "I called it ...". Only use the name of a
+ * concrete referent when the question supplies one. */
+export function namingSubject(text: string) {
+  const candidate =
+    text.match(
+      /(?:给|为)([\p{Script=Han}]{2,14}?)(?:起|取|想|编|选|改)(?:过|的|了|好|了个|了一个)?(?:个|什么|的那个|的什么)?(?:名|外号|绰号)/u
+    )?.[1] ??
+    text.match(
+      /(?:养|收养|领养|捡到|救|捡|带回)(?:过|了)?的(?:那|这)?(?:[一两])?[只个条头匹位]?([\p{Script=Han}]{2,8}?)(?:的名字|叫(?:什么|啥)|取名)/u
+    )?.[1];
+  if (!candidate) return;
+  const name = candidate
+    .replace(
+      /(?:当时|后来|曾经|当初|以前|上次|亲自|自己|刚刚|好像|到底|原来|偷偷|临时|重新|究竟|的|又|还|都|也)+$/u,
+      ''
+    )
+    .slice(-2);
+  if (
+    name.length < 2 ||
+    /[你我他她它这那谁哪什么]/u.test(name) ||
+    /朋友|家人|那个|名字|东西|孩子|两个|一次/.test(name)
+  )
+    return;
+  return name;
+}
+export function matchesSubject(s: Save, t: Turn, subject?: string) {
+  if (!subject) return true;
+  const index = s.turns.indexOf(t),
+    prev = s.turns[index - 1];
+  return [t, prev].some(
+    (q) =>
+      q &&
+      q.day === t.day &&
+      !isMuted(s, q.id) &&
+      [declarativeText(q.text), q.scene.action, q.scene.line].some((p) => p.includes(subject))
+  );
+}
 /** "那八个字" and "十一个字" refer to quoted content, not a dock
  * number, a time or a past option. Punctuation is not counted. */
 export function phraseLength(text: string) {
@@ -60,6 +99,15 @@ export function phraseLength(text: string) {
 
 function verbatim(s: Save, query: string, day: number, speaker?: Quote['speaker']): Testimony | undefined {
   const count = phraseLength(query);
+  // “把‘洗衣’两个字放回去。要不留着？” is a new action. A number
+  // anywhere in a question does not request a quotation of that length.
+  if (
+    count &&
+    !/记得|记不记|忘了|原文|原话|逐字|哪.{0,3}个?字|那.{0,3}个?字|什么字|字是|写的是|写了什么|念给|念过|说的什么|再读|再念|读给|那句|哪句话|那行/.test(
+      query
+    )
+  )
+    return;
   if (!count && !/原(?:话|文|句)|逐字|一字不差|那句|哪句话|说的什么|写的什么|完整的?文字/.test(query)) return;
   const cues = grams(query);
   const candidates = s.turns
@@ -98,7 +146,7 @@ export function testimony(s: Save, c: Command): Testimony {
     (requested === undefined &&
       !previous.test(query) &&
       !asksName.test(query) &&
-      !/那天|原话|原文|那句|个字/.test(query))
+      !/那天|原话|原文|那句|[那哪].{0,3}个字|字是什么/.test(query))
   )
     return empty;
   const player = /我说过|我说的|我提过|我当时|我告诉你|我上回|我那个|我家|我写在|我写的/.test(query);
@@ -113,8 +161,9 @@ export function testimony(s: Save, c: Command): Testimony {
   if (quote) return quote;
   const cues = grams(query);
   const associated = new Set(s.threads.filter((t) => t.state === 'open').map((t) => t.source));
+  const subject = namingSubject(query);
   const ranked = s.turns
-    .filter((t) => !isMuted(s, t.id) && (!day || day === t.day))
+    .filter((t) => !isMuted(s, t.id) && (!day || day === t.day) && matchesSubject(s, t, subject))
     .flatMap((t) => {
       const source: Quote[] = [
         quoteSource(t, '角色', t.scene.line),

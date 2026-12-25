@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import { command, dayOf, weekOf, lastTurn, isClosed, type Save } from '../story/types.ts';
 import { archiveText, restoreArchive } from '../services/archive.ts';
 import { forkAt } from '../services/novelStore.ts';
-import { play } from '../story/engine.ts';
+import { play, sceneTask } from '../story/engine.ts';
+import { lifeEvents, currentInterests, repeatsResolution } from '../story/timeline.ts';
+import { rememberTurn } from '../story/memory.ts';
+import { freeDay } from '../story/beats.ts';
+import { readBack } from '../story/evidence.ts';
 import { canon, createBook, diaryResolves, reflect } from '../story/director.ts';
 import { append, fake, fresh, proposal, journal, chapter } from './fixtures.ts';
 import { settlement } from '../story/continuity.ts';
@@ -127,4 +131,99 @@ test('player-specified life outside work survives generation and drives the day 
   assert.ok(profile.目标已有结果);
   assert.equal(canon(s).生活里的牵挂, custom);
   assert.equal(restoreArchive(archiveText(s)).book.interests, custom);
+});
+
+test('a day can mark a durable change by a real turn id, so it survives a restore but not an earlier branch or mute', async () => {
+  const s = fresh();
+  const debut = command('begin');
+  append(s, debut, proposal({ action: '幕布慢慢升起。', line: '灯有点晃眼。' }));
+  s.episodes.push(rememberTurn(lastTurn(s)));
+  const fact = command('talk', '那边的事情怎么样了？');
+  append(
+    s,
+    fact,
+    proposal({ action: '外面的雨忽然停了。', line: '小禾答应了我，今年冬天可以借她家的阁楼排练。' })
+  );
+  s.episodes.push(rememberTurn(lastTurn(s)));
+  const m = fake((t) =>
+    t.name === 'reflect'
+      ? { ...journal, consequence: '2' }
+      : t.name === 'scene'
+        ? proposal({ action: '她把门上的招租启事收起来。', line: '我把钥匙领回来了。', change: '' })
+        : undefined
+  );
+  const freshCopy = await play(s, command('advance'), m);
+  const stored = restoreArchive(archiveText(freshCopy));
+  assert.equal(stored.episodes.find((e) => e.id === 'day:1')?.consequence, fact.id);
+  assert.match(lifeEvents(stored)[0].line, /阁楼/);
+  assert.match(JSON.stringify(m.requests.find((t) => t.name === 'life')?.data), /阁楼/);
+  assert.deepEqual(lifeEvents(forkAt(stored, debut.id)), []);
+  stored.episodes.find((e) => e.id === 'scene:' + fact.id)!.suppressed = true;
+  assert.deepEqual(lifeEvents(stored), []);
+  const ep = stored.episodes.find((e) => e.id === 'day:1')!;
+  ep.consequence = lastTurn(stored).id;
+  assert.throws(() => restoreArchive(JSON.stringify(stored)));
+});
+test('named relationships can actually change, without rewriting the original profile or erasing unrelated people', () => {
+  const s = fresh();
+  s.book.interests = '爱看球。和邻居小常闹了一点别扭。想向谷雨道歉。';
+  append(s, command('talk'), proposal({ action: '', line: '我昨天跟小常和好啦，刚赔了她一锅饺子。' }));
+  assert.equal(currentInterests(s), '爱看球。想向谷雨道歉。');
+  assert.ok(repeatsResolution(s, '想找小常打破冷战。'));
+  assert.ok(!repeatsResolution(s, '小常陪我去看比赛。'));
+  assert.ok(!repeatsResolution(s, '想找谷雨打破冷战。'));
+  assert.ok(s.book.interests.includes('别扭'));
+  s.episodes.push(rememberTurn(lastTurn(s)));
+  s.episodes.at(-1)!.suppressed = true;
+  assert.equal(currentInterests(s), s.book.interests);
+  assert.equal(repeatsResolution(s, '想找小常打破冷战。'), '');
+  s.episodes.at(-1)!.suppressed = false;
+  append(s, command('talk'), proposal({ line: '我跟小常又吵架了。' }));
+  assert.equal(currentInterests(s), s.book.interests);
+  assert.equal(repeatsResolution(s, '想找小常打破冷战。'), '');
+});
+test('after the goal is resolved the next free action starts from a personal plan, not the original task', () => {
+  const s = fresh();
+  s.day = 4;
+  s.goal = '在公园为小凯亲手装好新滑梯';
+  s.seed.premise = '她已经两次装错滑梯。';
+  const proof = '她在公园为小凯装好了滑梯。';
+  append(
+    s,
+    command('act'),
+    proposal({ goalStatus: 'achieved', goalProof: proof, action: proof, line: '小凯可以去玩了。' })
+  );
+  s.day++;
+  s.plan = { intent: '带表姐看看海', pressure: '风浪大', friction: '她不爱出门' };
+  const cmd = command('advance');
+  assert.match(JSON.stringify(freeDay(s, cmd)), /看看海/);
+  const data = JSON.stringify(sceneTask(s, cmd).task.data);
+  assert.match(data, /看看海/);
+  assert.doesNotMatch(data, /滑梯/);
+  assert.equal(freeDay(s, command('talk', '还记得滑梯是什么颜色吗？')), undefined);
+  assert.equal(freeDay(s, command('advance', '我还想和小凯再去玩滑梯。')), undefined);
+});
+
+test('a second use of a skill on a different object is not repeating the same finished task', async () => {
+  const s = fresh(),
+    c = command('act');
+  const original = '她放下怀表，指针归正。',
+    changed = '她将修好的手柄平举在两人中间。';
+  append(s, c, proposal({ action: original, goalStatus: 'achieved', goalProof: original }));
+  const judge = fake((t) =>
+    t.name === 'same_event'
+      ? { same: 'different', previous: '怀表', current: '手柄' }
+      : {
+          verdict: 'stall',
+          past: original,
+          draft: changed,
+          correction: '做过了',
+        }
+  );
+  assert.equal(await readBack(judge, s, command('advance'), proposal({ action: changed }), []), '');
+  assert.equal(judge.requests.at(-1)!.name, 'same_event');
+  const repeat = '她放下怀表，又一次把指针归正。';
+  const duplicate = fake(() => ({ verdict: 'stall', past: original, draft: repeat, correction: '做过了' }));
+  assert.equal(await readBack(duplicate, s, command('advance'), proposal({ action: repeat }), []), '做过了');
+  assert.equal(duplicate.requests.length, 1);
 });
