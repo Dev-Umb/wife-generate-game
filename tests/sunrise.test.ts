@@ -10,7 +10,7 @@ import { carried, custodyIssue, receive, recoverReceipts } from '../story/invent
 import { objectHistory } from '../story/objects.ts';
 import { asksForEvent, missingMemory } from '../story/recollection.ts';
 import { separateSpeech } from '../story/speech.ts';
-import { testimony } from '../story/testimony.ts';
+import { testimony, missingAnswer } from '../story/testimony.ts';
 import { command, lastTurn } from '../story/types.ts';
 import { append, fake, fresh, proposal, uniqueScene } from './fixtures.ts';
 import { sunrise as book, until, input, question } from './sunrise-session.ts';
@@ -39,6 +39,10 @@ test('the eighth playthrough distinguishes shared disclosure from the hidden dra
     const witness = testimony(until(i), input(i));
     assert.deepEqual(witness.exact, i === 26 ? ['早退', '小鸡'] : ['早退']);
     assert.equal(witness.quotes[0].turn, book.turns[20].id);
+    if (i === 26) {
+      assert.match(missingAnswer(witness, '车票背面写着睡觉的小鸡，名字叫早退。'), /纸上/);
+      assert.equal(missingAnswer(witness, '那只睡觉的小鸡嘛，叫早退。'), '');
+    }
     assert.ok(!witness.quotes.some((q) => q.turn === book.turns[15].id));
   }
 });
@@ -63,11 +67,15 @@ test('a present-tense contradiction is not a request for a past clock time', () 
     assert.deepEqual(testimony(s, c).exact, []);
     assert.equal(asksForEvent(s, c), false);
   }
-  assert.match(rejected(34, true), /旧台词/);
+  assert.match(rejected(34, true), /交接错误/);
+  const withoutConflict = structuredClone(s);
+  lastTurn(withoutConflict).scene.action = '她往楼梯口走了一步。';
+  assert.match(continuityIssue(book.turns[34].scene, withoutConflict, input(34), true), /旧台词/);
   assert.deepEqual(testimony(s, command('talk', '昨天约好了什么时候去老水塔看日出？')).exact, ['五点']);
   assert.match(rejected(25), /前几天/);
   const reply = proposal({ action: '', line: '你昨天说想早点来，冻坏了吧。', change: '她提起昨天的约会' });
-  assert.equal(continuityIssue(reply, s, input(34)), '');
+  assert.match(continuityIssue(reply, s, input(34)), /交接错误/);
+  assert.equal(continuityIssue(reply, withoutConflict, input(34)), '');
 });
 
 test('an erroneous legacy shot must not force a hallucinated second item during correction', async () => {
@@ -108,6 +116,34 @@ test('a role remains distinct from its relative, a player action and an autogene
   assert.doesNotMatch(continuityIssue(book.turns[16].scene, s, input(16)), /收件人/);
   const actual = proposal({ action: '闻舟把椅子推回桌下。', line: '我知道了。' });
   assert.doesNotMatch(continuityIssue(actual, until(29), input(29)), /玩家/);
+});
+
+test('correcting a duplicated possession cannot invent a second origin or suggest two copies', async () => {
+  const s = until(34),
+    c = input(34);
+  let attempts = 0;
+  const m = fake((t) => {
+    if (t.name === 'scene') {
+      assert.match(JSON.stringify(t.data), /玻璃球塞进闻舟掌心/);
+      return proposal({
+        action: '',
+        line: ++attempts === 1 ? '那是你上次打球时捡回来那颗。' : '确实在你手里，我都记糊涂了。',
+        item: '',
+        goalStatus: 'open',
+      });
+    }
+    if (t.name === 'options') return { options: ['我把其中一颗递给她', '就当没睡醒吧。'] };
+  });
+  const result = lastTurn(await play(s, c, m));
+  assert.equal(result.attempts, 2);
+  assert.deepEqual(result.recalled, ['scene:' + s.turns[30].id]);
+  assert.doesNotMatch(result.scene.options.join(' '), /其中一颗/);
+});
+test('a reply cannot be ambient noise or repeat the dialogue inside narration', () => {
+  const s = fresh();
+  assert.match(separateSpeech(s, proposal({ line: '凳子腿蹭过地砖，发出刺耳的响动。' })), /环境音/);
+  assert.equal(separateSpeech(s, proposal({ line: '你听见凳子蹭过地砖发出的响动了吗？' })), '');
+  assert.match(separateSpeech(s, proposal({ line: '吃你的。', action: '她舀了勺汤，“吃你的。”' })), /重复/);
 });
 
 test('a completed exit affects the stage, not the visibility of the preceding conversation', async () => {

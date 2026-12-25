@@ -344,6 +344,13 @@ export function missingAnswer(e: Testimony, line: string) {
   // parents as its own. Quoting a complete line still preserves its wording.
   const witness = e.quotes[0];
   if (
+    e.exact.length > 1 &&
+    nameIn(witness.text) &&
+    !/写|刻|印|题字|字样/.test(witness.text) &&
+    /(?:写|刻|印)(?:着|上|了|有|的是)|字样/.test(line)
+  )
+    return '原话只介绍了给你看的事物和它的名字，并未交代纸上有文字。不要用“写着”一类动词。只说看到的是什么、叫什么。';
+  if (
     !missing.length &&
     witness.speaker === '玩家' &&
     (e.relation || (e.exact.length && nameIn(witness.text) === e.exact[0]))

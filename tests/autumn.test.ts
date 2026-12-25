@@ -91,6 +91,30 @@ test('the chosen clause switches speaker without changing the archived original 
     assert.doesNotMatch(JSON.stringify(mixed.requests[1].data), /挑的这个颜色|扶稳梯子/);
   }
 });
+test('a question about a past intention has the original time and place, without the invented lead-in', async () => {
+  const s = until(38),
+    c = input(38);
+  const model = fake((t) =>
+    t.name === 'recollection'
+      ? {
+          first: '0',
+          quote: '那缆车要是停了',
+          extra: '我就游回去找你',
+          second: '0',
+          line: '我收回承诺啦。那缆车要是停了，我就游回去找你。',
+          title: '过河',
+          mood: 'calm',
+        }
+      : { evidence: '我就游回去找你', relation: 'answers' }
+  );
+  const result = await recallEvent(model, s, c);
+  assert.equal(result?.reply.line, s.turns[16].scene.line);
+  assert.deepEqual(result?.ids, [s.turns[16].id]);
+  const data = JSON.stringify(model.requests[1].data);
+  assert.match(data, /深夜/);
+  assert.match(data, /山脚下招租的旧洗衣店/);
+  assert.doesNotMatch(data, /收回承诺/);
+});
 test('two player promises or identities can be recovered from different clauses in a single source', async () => {
   const s = { ...autumn, day: 8 };
   const c = command('talk', '昨晚我说记分板上那条戴皇冠的鱼是谁来着？还记得我答应明年要替你留什么吗？');

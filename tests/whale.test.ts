@@ -143,6 +143,25 @@ test('an elapsed last opportunity is carried into the epilogue without imposing 
   assert.match(prompt, /两张明天的船票/);
   assert.doesNotMatch(prompt, /它若是不走|纸船|一帆不顺|租同一栋旧公寓.*它若不走/);
 });
+test('a follow-up after a witnessed deadline only needs an answer, not a second staging', () => {
+  const { task, window } = sceneTask(until(31), input(31));
+  assert.equal(window?.这之后亲眼见过或说过的事.length, 1);
+  assert.deepEqual(task.fields.action, { one: [''] });
+  assert.ok(JSON.stringify(task.data).includes(input(31).text));
+  assert.equal(typeof sceneTask(until(30), input(30)).task.fields.action, 'string');
+});
+test('an answer from the cape cannot claim to be looking inside a fixture at home', () => {
+  const s = until(31),
+    c = input(31);
+  const reply = (line: string) => settingIssue(s, c, proposal({ action: '', line }));
+  assert.match(reply('我亲眼看着它在自家浴缸里打转，最后缩成一团没动。'), /浴缸/);
+  assert.equal(reply('昨天我亲眼看着它在自家浴缸里打转。'), '');
+  assert.equal(reply('我刚刚看到视频里它缩在浴缸里。'), '');
+  assert.match(
+    payoffIssue(until(30), input(30), proposal({ action: '她确认了那晚的约定失效。', line: '它没回来。' })),
+    /失约/
+  );
+});
 test('a direction of travel is not arrival or a voluntary reunion', () => {
   for (const line of [
     '随气流飘向远处的南迁鲸群。',
@@ -154,10 +173,36 @@ test('a direction of travel is not arrival or a voluntary reunion', () => {
     '它没能随群南迁。',
   ])
     assert.equal(reachesDestination(whale.goal, line), false, line);
-  for (const line of ['它自己飞回了鲸群，跟着同伴一起离开。', '它追上了鲸群。', '它转了个弯，随群南迁了。'])
+  for (const line of [
+    '它自己飞回了鲸群，跟着同伴一起离开。',
+    '它追上了鲸群。',
+    '它转了个弯，随群南迁了。',
+    '它早已随群离去。',
+  ])
     assert.equal(reachesDestination(whale.goal, line), true, line);
   assert.equal(reachesDestination('亲自赶到站台陪他回到校园', '她奔向校园。'), false);
   assert.equal(reachesDestination('她要写一封信', '她在家里写完了长信。'), true);
+});
+test('two discarded versions of a deadline yield a first-person observation with no stage replay', async () => {
+  const s = until(30),
+    c = input(30);
+  let count = 0;
+  const m = fake((t) => {
+    if (t.name !== 'scene') return;
+    if (++count === 1) return proposal({ action: '她亲手将浴缸里的水放掉。', line: '就这样吧。' });
+    if (count === 2) return proposal({ action: '', line: '再等一会儿。' });
+    assert.deepEqual((t.fields as { action: object }).action, { one: [''] });
+    assert.ok(JSON.stringify(t.data).includes(c.text));
+    return proposal({
+      line: '最后一只飞过去了，咱家的小云鲸我真没看清。',
+      action: '',
+      item: '',
+      goalStatus: 'open',
+    });
+  });
+  const out = await play(s, c, m);
+  assert.equal(count, 3);
+  assert.equal(out.turns.at(-1)!.scene.action, '');
 });
 test('a settled departure cannot be reversed by a weak retelling of the previous line', () => {
   const s = until(31),

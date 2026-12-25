@@ -1,4 +1,5 @@
-import { hiddenSources, norm } from './memory.ts';
+import { hiddenSources, norm, isMuted } from './memory.ts';
+import { disputesScene } from './testimony.ts';
 import type { Save, Turn, Command, Scene } from './types.ts';
 
 type Item = Save['items'][number];
@@ -144,7 +145,36 @@ export function custodyConflict(s: Save, c: Command, p: Scene) {
     }
   }
 }
+// Conflicts may be present in old saves. Resolve them from the actual
+// receipt, never by treating a mistaken shot as a second acquisition.
+export function disputedItem(s: Save, c: Command) {
+  if (c.kind !== 'talk' || !disputesScene(c.text)) return;
+  const last = s.turns.at(-1);
+  if (!last || isMuted(s, last.id)) return;
+  const held = custodyConflict(s, c, last.scene);
+  if (!held || !c.text.includes(held.label)) return;
+  const receipt = s.turns.find((t) => t.id === held.id && !isMuted(s, t.id));
+  if (receipt) return { last, held, receipt };
+}
+export function acknowledgesCustody(line: string) {
+  return (
+    /(?:在你(?:的)?(?:手|那|这|兜|怀|掌|口袋|包)|你(?:的)?手[中里上]|给你了|归你|交给你|你拿着|你保管|你收着|你那[个颗张枚件]|只[有剩]一|就一|是我.{0,5}(?:记错|看错|弄错|搞错|糊涂))/.test(
+      line
+    ) &&
+    !/没给|不在你|不归|没交|不算|还给我|拿回来|备用|捡[了到回]|[又新]买|复制|替补|仿制|那次|上次/.test(
+      line
+    ) &&
+    !/(?:另[外一]|第二|还有[一两]|一共两)/.test(
+      line.replace(
+        /(?:没(?:有)?|哪(?:来|有)|哪儿来|不存在|不是|不可能有)(?:什么|的)?(?:另[一外]|第二|两)/g,
+        ''
+      )
+    )
+  );
+}
 export function custodyIssue(s: Save, c: Command, p: Scene) {
+  if (disputedItem(s, c) && (p.action || !acknowledgesCustody(p.line)))
+    return '纠正交接错误。只需明确说出物件在对方手里，承认疏忽。不能虚构另一件物品或补编来历和动作。';
   const item = custodyConflict(s, c, p);
   return item
     ? '「' + item.label + '」已交给玩家保管，角色手中没有。别凭空拿出或再交一份，改用不依赖它的行动。'

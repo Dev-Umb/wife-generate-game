@@ -95,7 +95,7 @@ export function reachesDestination(goal: string, text: string) {
     return false;
   if (
     freely &&
-    /(?:随|跟着|跟随|混在)(?:着)?(?:[\p{Script=Han}]{0,3}群|大家|同伴|伙伴|队伍).{0,6}(?:走|远去|飞|去了|前进|向|同行|迁|返|前行|离开|启程|启航)/u.test(
+    /(?:随|跟着|跟随|混在)(?:着)?(?:[\p{Script=Han}]{0,3}群|大家|同伴|伙伴|队伍).{0,6}(?:走|远去|飞|去了|前进|向|同行|迁|返|前行|离开|离去|启程|启航)/u.test(
       text
     )
   )

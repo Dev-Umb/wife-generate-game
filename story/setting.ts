@@ -159,6 +159,12 @@ export function fixtureIssue(s: Save, c: Command, action: string) {
         continue;
       if (
         touching(sentence, noun, true) ||
+        /^(?:内|里|中)的[^，。！？]{1,9}(?:放掉|清空|移走|倒掉|搬走|取走|拿走|弄碎|推开|打开|关上)/.test(
+          sentence.split(noun)[1] || ''
+        ) ||
+        (/(?:亲眼|刚刚|现在)(?:看|见|瞧)|就在我眼前/.test(sentence.split(noun)[0]) &&
+          /^(?:里|内|边|旁|中|上|下)/.test(sentence.split(noun)[1] || '') &&
+          !/视频|监控|录像|回放|直播|画面|镜头/.test(sentence)) ||
         /^(?:里面?|中|旁边?|上面?|边缘)(?:的)?(?:空|还|就|只剩|只留|有|没|放|躺|摆|剩|留下|依旧|传来|坐)/.test(
           sentence.split(noun)[1] || ''
         ) ||
@@ -287,9 +293,16 @@ export function outOfFrame(s: Save, action: string) {
  * reload. No durable flag can outlive a replacement on the next day. */
 export function settingIssue(s: Save, c: Command, p: Scene) {
   const action = p.action.replace(/[「“][^」”]*[」”]/gu, '');
-  if (!action) return '';
   const ownership = custodyIssue(s, c, p);
   if (ownership) return ownership;
+  if (
+    /亲眼(?:看|见|瞧)|刚刚看(?:到|见)|眼下|就在我眼前/.test(p.line) &&
+    !/昨天|上次|当时|那天|以前|曾经|视频|监控|录像|回放|直播|画面|镜头/.test(p.line)
+  ) {
+    const outside = fixtureIssue(s, c, p.line);
+    if (outside) return outside;
+  }
+  if (!action) return '';
   const wrongFixture = fixtureIssue(s, c, action);
   if (wrongFixture) return wrongFixture;
   if (outOfFrame(s, action))

@@ -1,7 +1,7 @@
 import { list, type Model } from './model.ts';
 import { isMuted, norm, grams } from './memory.ts';
 import { solo } from './commands.ts';
-import { carried } from './inventory.ts';
+import { carried, disputedItem } from './inventory.ts';
 import { receipts } from './timeline.ts';
 import { excludedTopic } from './constraints.ts';
 import { settlement, similarity } from './continuity.ts';
@@ -134,6 +134,7 @@ export async function playerOptions(model: Model, s: Save, c: Command, p: Scene,
   // Do not invent a prop to give the player an action. Keep suggestions
   // grounded, while free text can always introduce something new.
   const { atWork, unseen } = propCheck(s, c, p);
+  const correcting = !!disputedItem(s, c);
   const done =
     settlement(s)?.scene ??
     (['achieved', 'deferred', 'released'].includes(p.goalStatus || '') ? p : undefined);
@@ -147,6 +148,7 @@ export async function playerOptions(model: Model, s: Save, c: Command, p: Scene,
       [...o.matchAll(/把.{0,6}([\p{Script=Han}])了吧/gu)].some((m) => s.goal.includes(m[1])));
   const allowed = (o: string) =>
     playable(s, c, o) &&
+    !(correcting && /两[个颗张枚件份]|另一|第二|其中一|备用|复制/.test(o)) &&
     !clockIssue(s.period, o, s) &&
     !fixtureIssue(s, c, o) &&
     !effectIssue(s, c, o) &&
@@ -217,7 +219,7 @@ export async function playerOptions(model: Model, s: Save, c: Command, p: Scene,
           另一个人: privateScene ? undefined : [s.book.name, s.book.identity],
           地点: s.remote && !privateScene ? undefined : s.location,
           需遵守: [s.book.law, s.seed.rules, s.seed.limits],
-          我刚说过或做过: c.text,
+          我刚说过或做过: correcting ? undefined : c.text,
           我看见: p.action || undefined,
           对方发言已标明人物: p.line
             ? p.line.replace(/我|你/g, (x) => (x === '我' ? s.book.name : self))

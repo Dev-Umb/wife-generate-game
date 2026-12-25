@@ -53,7 +53,7 @@ import { atDoor, solo, travelInProse, parting, messaging, soloPrefix, leftScene 
 import { limitsIssue, prerequisite } from './constraints.ts';
 import { playerOptions } from './options.ts';
 import { objectIssue } from './objects.ts';
-import { carried, receive } from './inventory.ts';
+import { carried, receive, disputedItem } from './inventory.ts';
 import { separateSpeech, closingOffer, offerIssue } from './speech.ts';
 import { readPage, reactionIssue, textDue } from './reading.ts';
 import { activePlan, containsTopic, restingTopics, varyAddress } from './attention.ts';
@@ -279,6 +279,48 @@ async function shortScene(
       cues: fields.cues,
     },
   };
+  const boundary = finalWindow(s, c);
+  if (c.kind === 'talk' && (boundary || !skipsTime(c.text))) {
+    // Strip prose and stage directions when an ordinary conversation
+    // keeps selecting the same action. The character still decides.
+    const last = recentTurns(s).at(-1);
+    const revise = issue.replace(/「[^」]*」|“[^”]*”/g, '那段旧话');
+    task.instruction =
+      '你就是' +
+      s.book.name +
+      '。只以第一人称给对方一句新的回答，直接回应对方这一次的问题。你可以答应、拒绝、承认没看清或提出自己的条件。不要叙述动作，不要称呼对方姓名，不写任何别人的话，不用引号。不要提旧玩笑、别人的工作和生活习惯。' +
+      (boundary
+        ? '最后的机会已经过去。直接说出你在此地看到的最终结果或亲口承认没能看清。不得叙述别处的情况。不能改变刚才确实发生过的事。别预告、等候、假设或宣读愿望状态。'
+        : '');
+    task.data = {
+      角色本人: s.book.name,
+      语气: s.seed.tone,
+      地点: remote ? '消息' : s.location,
+      世界规则: [s.book.law, s.seed.rules, s.seed.limits],
+      边界: [current.明确不可公开, current.仍有效的玩家约定或限制],
+      关心的事情: boundary ? s.criterion?.necessary || s.goal : undefined,
+      机会过去之前: boundary?.临近结束时的对话?.slice(-1),
+      已有的结果: boundary
+        ? boundary.这之后亲眼见过或说过的事.map(([, act, line]) => act || line)
+        : current.已落定的结果,
+      最后实际发生:
+        !boundary && last?.scene.action && !hasRetiredTopic(last.scene.action, personalTopics(s, c))
+          ? last.scene.action
+          : undefined,
+      改稿要求: revise,
+      对方对你说: c.text,
+    };
+    task.fields = {
+      line: boundary
+        ? '你亲眼见到的事。直接说出结果，交代对象，30字内。'
+        : '直接回答对方，第一人称原话，10到30个字。不要写对方的反应或动作。',
+      action: { one: [''] },
+      mood: fields.mood,
+      title: fields.title,
+      cues: fields.cues,
+      goalStatus: { one: ['open'] },
+    };
+  }
   if (c.kind === 'act' && !remote) {
     const { action, line, ...rest } = task.fields;
     task.fields = { action, line, ...rest };
@@ -612,6 +654,17 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = []) {
         goalStatus: { one: ['open'] },
         next: { one: [''] },
       };
+    } else if (window?.这之后亲眼见过或说过的事.length && c.kind === 'talk') {
+      task.instruction =
+        '你就是' +
+        s.book.name +
+        '。对方追问刚才一件事的结果。事情已经发生过了。根据前文进行一次简短而准确的答复，直接说清楚对方最在意的细节，分清亲眼所见和未能确认的部分。问输赢就按双方原来的约定回答。不复述上一句，不回到等待，不补演一遍，不拿玩笑、猜测或未来安排代替结果。没有把握的事可以坦白说没看清。只写你亲口说的话，不代替对方说话。';
+      task.fields = {
+        line: '你亲口作出的新答复。若有两个问题，一并简短回答，40字以内，不反问。',
+        action: { one: [''] },
+        ...rest,
+        next: { one: [''] },
+      };
     } else if (invite && !window) {
       task.instruction =
         '写一段中文视觉小说的结尾。让她按这几天的相处来决定如何回应。若玩家借邀请表达真心，先接住这份心意，再答应、拒绝或改约，可以坦白还不确定。保留说不的权利。别把具体的时间、地点说错。写一个有余味的动作。不引入旁人，不回顾旧事，不替玩家决定。愿望可以没实现，不要为收尾突然实现目标。' +
@@ -807,8 +860,11 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
       if (gap) throw new Error('这段往事还没有可靠的依据。可以换个线索再问，上一幕已保留。');
     }
   }
+  const correction = disputedItem(s, c);
   const selected =
-    c.kind === 'talk' && !changesSubject(c) ? await selectByMeaning(s, c.text, model, progress, signal) : [];
+    !correction && c.kind === 'talk' && !changesSubject(c)
+      ? await selectByMeaning(s, c.text, model, progress, signal)
+      : [];
   const {
     task,
     memories,
@@ -957,6 +1013,30 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
       现场核对:
         '玩家指出了前文和当下的出入。根据原始交接、在场情况和玩家刚说的实际情况，澄清误会。不能凭空编造一段往事或复制物品来圆场。不要重演过去的安排。',
     };
+    if (correction) {
+      task.instruction =
+        '你是' +
+        s.book.name +
+        '。刚才你弄错了物品的去向，对方指出错误。只用你自己的口吻承认疏忽，明确说出物品仍在对方手里，回应他的疑问。不要拓展、猜测或补写过去，不用动作和旁白。';
+      task.data = {
+        你: s.book.name,
+        对方: s.seed.player,
+        语气: s.seed.tone,
+        界限: s.seed.limits,
+        当时唯一的交接: correction.receipt.scene.action,
+        物品: correction.held.label,
+        现在的保管人: s.seed.player || '对方',
+        你自己手中没有这件物品: true,
+        现在对方说: c.text,
+      };
+      task.fields = {
+        ...task.fields,
+        goalStatus: { one: ['open'] },
+        next: { one: [''] },
+        item: { one: [''] },
+        replaces: { one: [''] },
+      };
+    }
   }
   const continuity = effectContext(s, c);
   let issue = '';
@@ -973,7 +1053,7 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
               本轮行动: directions[c.kind],
               可行的另一条路: attempt === 2 ? plan?.alternative : undefined,
             }
-          : (performance || window || closingOffer(c)) && issue
+          : (correction || performance || window || closingOffer(c)) && issue
             ? { ...(task.data as object), 改稿要求: issue }
             : afterChoice && issue
               ? {
@@ -1052,16 +1132,16 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
       const renewed = attempt === 3 && freelyActing;
       const reduce =
         attempt === 3 &&
+        !correction &&
         !leisure &&
-        !window &&
         !performance &&
         !closingOffer(c) &&
         !afterChoice &&
         (!decisive || c.kind === 'resolve') &&
         !cut &&
-        !jumping &&
+        (!jumping || !!window) &&
         !page &&
-        (!asking || c.kind === 'resolve') &&
+        (!asking || c.kind === 'resolve' || (!!window && !witness.quotes.length)) &&
         (skipsTime(c.text) ||
           stepsBack(c) ||
           ['advance', 'resolve', 'act', 'divert', 'continue', 'meet', 'quiet', 'talk'].includes(c.kind));
@@ -1212,7 +1292,11 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
                 .map((m) => m.id)
         );
         if (!reduce && !renewed && asking) for (const q of witness.quotes) recalled.add('scene:' + q.turn);
-        return { proposal, recalled: [...recalled], attempts: attempt };
+        return {
+          proposal,
+          recalled: correction ? ['scene:' + correction.receipt.id] : [...recalled],
+          attempts: attempt,
+        };
       }
     } catch (e) {
       if (!(e instanceof FormatError)) throw e;

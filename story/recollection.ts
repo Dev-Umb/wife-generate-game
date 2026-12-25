@@ -209,10 +209,11 @@ async function resolvesAmbiguity(
       temperature: 0.04,
       maxTokens: 136,
       instruction:
-        '核对指定问题和一段旧对话。问的是原来为何提议某件事，找原来话中那样做的用意、想达到的结果或防备的情况。条件句也能明确表达用意，无须真的实行。问的是已发生的结果则不能仅凭打算或假设。逐字摘录能回答的部分，禁止从问题补出原文没有的事。能对上选 answers。只同名、同日或同地点选 unrelated。没有明确依据选 unclear 并留空。',
+        '核对指定问题和一段旧对话。先分清是问当时说过什么，还是最终实际发生了什么。问原来的打算、承诺或玩笑，条件句的后半句可以直接回答，无须真的实行。问当时为什么，找那样做的用意或防备的情况。问已发生的结果则不能仅凭打算或假设。逐字摘录能回答的部分，禁止从问题补出原文没有的事。能对上选 answers。只同名、同日或同地点选 unrelated。没有明确依据选 unclear 并留空。',
       data: {
         提问的玩家: s.seed.player,
         听话的角色: s.book.name,
+        当时: ['第' + t.day + '天', timeOf(t.period), t.remote ? '传讯' : t.location],
         原始片段: witness,
         玩家现在问: focusedQuestion(c.text).split(/(?<=[?？])/u)[question - 1] ?? focusedQuestion(c.text),
       },
@@ -328,7 +329,11 @@ export async function recallEvent(model: Model, s: Save, c: Command, signal?: Ab
         continue;
       }
       let cited = [...new Set(second ? [first, second] : [first])];
-      if (speaker === '我') {
+      if (speaker === '你' && !two && a.first === '0' && first.scene.line && first.scene.line.length <= 80) {
+        // A corroborated quote with an ambiguous locator can still carry
+        // an invented introduction. Keep just the speaker's actual reply.
+        a.line = first.scene.line;
+      } else if (speaker === '我') {
         const answer = await inCharacter(model, s, c, cited, a, signal);
         if (!answer) {
           fix = '只选能让你直接摘出一句话回答的片段。';

@@ -51,6 +51,7 @@ const cases: Record<string, () => Promise<void>> = {
     const t = await scene(until(26), input(26));
     assert.match(t.scene.line, /早退/);
     assert.match(t.scene.line, /小鸡/);
+    assert.doesNotMatch(t.scene.line, /写着|字样/);
     assert.ok(t.recalled.includes('scene:' + sunrise.turns[20].id));
     assert.ok(!t.recalled.includes('scene:' + sunrise.turns[15].id));
   },
@@ -73,6 +74,9 @@ const cases: Record<string, () => Promise<void>> = {
     const t = await scene(s, input(34));
     assert.doesNotMatch(t.scene.line, /五点|绑在一块儿/);
     assert.doesNotMatch(t.scene.line, /我接过|我拿过|我伸手/);
+    assert.doesNotMatch(t.scene.line, /备用|捡[到回]|上次打球/);
+    assert.ok(t.recalled.includes('scene:' + s.turns[30].id));
+    assert.doesNotMatch(t.scene.options.join(' '), /其中一|两颗|备用/);
     assert.equal(continuityIssue(t.scene, s, input(34)), '');
   },
 };

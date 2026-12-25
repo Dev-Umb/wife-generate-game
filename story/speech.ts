@@ -25,6 +25,20 @@ export function separateSpeech(s: Save, p: Scene) {
       .join(p.action && !/[。？！!?…]$/.test(p.action) ? '。' : '');
     p.line = quote[1];
   } else p.line = raw.replace(/^[「“"]([^”」"\n]+)[」”"]$/u, '$1');
+  // An impersonal description of a sound is a stage direction, not a
+  // reply to the player. Do not file it as the speaker's words.
+  if (
+    !/[我你咱您？！?!]|听见|听到|说过|好像|是不是|难道|像是/.test(p.line) &&
+    /(?:蹭过|擦过|摩擦|碰撞|掠过|碰到|落地|划过|撞上).{0,16}(?:发出|响起|传来|响了).{0,12}(?:声|响)/.test(
+      p.line
+    )
+  )
+    return '对白写成了环境音。让角色亲口回答玩家的问题。';
+  if (
+    p.line.length >= 3 &&
+    [...p.action.matchAll(/[“‘「『"]([^”’」』"\n]+)[”’」』"]/gu)].some((m) => m[1] === p.line)
+  )
+    return '现场重复了对白。人说的话只写入对白，动作不要再配一次台词。';
   return '';
 }
 

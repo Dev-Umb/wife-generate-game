@@ -1,8 +1,8 @@
 import { grams, isMuted, isPlan, norm, type Recalled } from './memory.ts';
 import { settlement } from './continuity.ts';
 import { receipts, lifeEvents } from './timeline.ts';
-import { nameIn, disputesScene } from './testimony.ts';
-import { custodyConflict } from './inventory.ts';
+import { nameIn } from './testimony.ts';
+import { disputedItem, acknowledgesCustody } from './inventory.ts';
 import { timeOf, type Command, type Save, type Scene, type Turn } from './types.ts';
 import type { Model } from './model.ts';
 import { slices, applyReading } from './arc.ts';
@@ -407,9 +407,7 @@ export async function readBack(
   const ref = s.turns.filter((t) => !isMuted(s, t.id)).slice(-5);
   // A legacy draft can contradict an earlier, confirmed handover. A reader
   // pointing it out is not asking us to perpetuate the inconsistent shot.
-  const last = ref.at(-1);
-  const held = last && disputesScene(c.text) ? custodyConflict(s, c, last.scene) : undefined;
-  const receipt = held && s.turns.find((t) => t.id === held.id && !isMuted(s, t.id));
+  const { last, held, receipt } = disputedItem(s, c) ?? {};
   const rules = [s.seed.world, s.seed.rules, s.seed.tone, s.seed.limits, s.book.world, s.book.law];
   const stated = evidence.map((t) => t.text);
   const recent = ref.map((t) => [
@@ -532,8 +530,7 @@ export async function readBack(
     check.past.includes(held.label) &&
     contains([last.scene.action], check.past) &&
     !contains([...rules, ...stated, c.text], check.past) &&
-    /(?:在你(?:手|那|这|兜|怀)|你手[中里上]|给你了|归你|交给你)/.test(scene.line) &&
-    !/没给|不在|不归|没交|不算|还给我|拿回来/.test(scene.line)
+    acknowledgesCustody(scene.line)
   )
     return missed;
   if (check.verdict === 'premature') {
