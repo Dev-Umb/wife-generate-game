@@ -2,25 +2,14 @@
 import assert from 'node:assert/strict';
 import { newSave, play } from '../story/engine.ts';
 import { command, lastTurn, type Command, type Save } from '../story/types.ts';
-import { createModel, localDefaults } from '../story/model.ts';
+import { readerModel } from './reader-model.ts';
 import { before, ferry } from './ferry-session.ts';
 import { limitsIssue } from '../story/constraints.ts';
 import { quotations, norm } from '../story/memory.ts';
 import { reactionIssue } from '../story/reading.ts';
 import { outOfFrame } from '../story/setting.ts';
 
-const base = createModel(localDefaults);
-const model: typeof base = {
-  label: base.label,
-  async ask(task, signal) {
-    const data = task.data as Record<string, unknown>;
-    if (process.env.STORY_TRACE && (data.草稿作废原因 || data.改稿要求))
-      console.log('revision', data.草稿作废原因 || data.改稿要求);
-    const response = await base.ask(task, signal);
-    if (process.env.STORY_TRACE) console.log(task.name, JSON.stringify(response));
-    return response;
-  },
-};
+const model = readerModel();
 async function go(s: Save, c: Command) {
   const start = Date.now();
   const result = await play(s, c, model);

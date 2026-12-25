@@ -1,4 +1,5 @@
 import { grams, hiddenSources, norm, statements } from './memory.ts';
+import { carried } from './inventory.ts';
 import type { Model } from './model.ts';
 import type { Save, Command, Scene } from './types.ts';
 
@@ -38,8 +39,12 @@ function events(s: Save) {
 
 export function objectHistory(s: Save) {
   const entries = events(s);
-  if (!entries.length) return;
+  const held = carried(s)
+    .slice(-10)
+    .map((i) => i.label);
+  if (!entries.length && !held.length) return;
   return {
+    玩家保管角色手里没有: held.length ? held : undefined,
     原话: entries.slice(-3).map((q) => [q.day, q.who, q.part]),
     用法: '只供核实去向。已送出、丢弃、用完或销毁的同一件东西不能再凭空拿来用。除非正文确有取回或替代，另选其他行动。',
   };
@@ -116,6 +121,10 @@ export async function objectIssue(model: Model, s: Save, c: Command, p: Scene, s
     !draft.some((x) => x.includes(proof.use))
   )
     return '';
+  // Consuming the contents does not destroy a container mentioned
+  // earlier in the sentence. Limit this to an explicit, different subject.
+  const spent = past.part.match(/[，；]([^，。；]{2,20})耗尽/);
+  if (spent && !spent[1].includes(proof.item) && !transfer.test(past.part.slice(0, spent.index))) return '';
   // A return is itself a transfer. Resolve a clear hand-back to this
   // character chronologically before accusing them of using a lost object.
   // A hypothetical, a different recipient or an earlier recovery won't do.

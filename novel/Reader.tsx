@@ -29,7 +29,7 @@ import {
 import { play, type Suggest } from '../story/engine.ts';
 import { cacheSuggestions } from '../services/novelStore.ts';
 import { settlement } from '../story/continuity.ts';
-import { playerInput } from '../story/commands.ts';
+import { playerInput, leftScene } from '../story/commands.ts';
 import { playerOptions } from '../story/options.ts';
 import { privateTurn, chapterSources } from '../story/memory.ts';
 import { createModel } from '../story/model.ts';
@@ -189,6 +189,7 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
   const decided = settlement(s);
   const title = week === 1 ? s.book.title : s.chapters[week - 2]?.nextTitle;
   const foreground = s.frames[turn.id];
+  const away = leftScene(s, turn);
   const portrait = expressionFor(s.portrait, s.faces, scene.mood);
   const background = s.frames['place:' + s.location] || s.background;
   const item = s.items.find((i) => i.id === sketch);
@@ -248,7 +249,7 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
         mood={scene.mood}
         motion={motion}
         period={turn.period}
-        remote={s.remote}
+        remote={s.remote || away}
         click={ending || artOnly ? undefined : () => toggle('interact')}
       />
       {artOnly && (
@@ -290,9 +291,9 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
       <button className="where" onClick={() => world('map')}>
         <MapPin />
         {s.location}　·　{timeOf(s.period)}
-        {s.remote ? (scene.line ? '　/　传讯' : '　/　独行') : ''}
+        {s.remote ? (scene.line ? '　/　传讯' : '　/　独行') : away ? '　/　已离场' : ''}
       </button>
-      {!portrait && !foreground && !s.remote && (
+      {!portrait && !foreground && !s.remote && !away && (
         <button className="add-art glass" onClick={() => art()}>
           <Picture />
           添加立绘
@@ -356,7 +357,13 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
                 aria-label="自由行动"
                 maxLength={1200}
                 value={input}
-                placeholder={s.remote ? '发送消息，或输入 /独行 加动作…' : '说些什么，或写下你的行动…'}
+                placeholder={
+                  s.remote
+                    ? '发送消息，或输入 /独行 加动作…'
+                    : away
+                      ? '对方离开了。你可以追上去、发消息，或 /独行…'
+                      : '说些什么，或写下你的行动…'
+                }
                 onChange={(e) => type(e.target.value)}
                 onKeyDown={(e) => {
                   if (

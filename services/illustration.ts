@@ -82,16 +82,43 @@ export function artPrompt(kind: CanvasKind, look: string, scene: string, style: 
     .join('\n');
 }
 
-export async function illustrate(config: ArtConfig, kind: CanvasKind, prompt: string, signal?: AbortSignal) {
+export function canGuide(config: ArtConfig, kind: CanvasKind, portrait: string) {
+  return (
+    config.provider === 'aimon' &&
+    config.model === 'gpt-image' &&
+    (kind === 'portrait' || kind === 'scene') &&
+    (builtInPortrait(portrait) || /^data:image\/(?:png|jpeg|webp);base64,/.test(portrait))
+  );
+}
+
+async function referenceData(portrait: string, signal?: AbortSignal) {
+  if (builtInPortrait(portrait)) {
+    const response = await fetch(portrait, { signal, redirect: 'error', credentials: 'omit' });
+    if (!response.ok) throw new Error('读取原画失败，尚未发送。');
+    return fileImage(await response.blob());
+  }
+  return portrait;
+}
+
+export async function illustrate(
+  config: ArtConfig,
+  kind: CanvasKind,
+  prompt: string,
+  signal?: AbortSignal,
+  guide?: string
+) {
   const { provider, key, model, base } = config;
   const portrait = kind === 'portrait',
     square = kind === 'item';
   const auth: Record<string, string> = key ? { Authorization: 'Bearer ' + key } : {};
   const stop = AbortSignal.timeout(300000);
   const timer = signal ? AbortSignal.any([stop, signal]) : stop;
+  if (guide && !canGuide(config, kind, guide))
+    throw new Error('目前仅支持在 Aimon 选择 gpt-image 后参考常驻立绘。');
   if (provider === 'aimon') {
     const size = portrait ? '1024x1536' : square ? '1024x1024' : '1536x1024';
-    const data = await askAimon({ kind: 'art', model, prompt, size }, timer, 300000);
+    const reference = guide ? await referenceData(guide, timer) : undefined;
+    const data = await askAimon({ kind: 'art', model, prompt, size, reference }, timer, 300000);
     return inline(data.result);
   }
   if (provider === 'local') {

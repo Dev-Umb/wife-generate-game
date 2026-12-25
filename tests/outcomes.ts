@@ -1,26 +1,20 @@
 /** Genuine sentence-level regression readings. These excerpts never ship in the game engine. */
 import assert from 'node:assert/strict';
-import { createModel, localDefaults } from '../story/model.ts';
+import { readerModel } from './reader-model.ts';
 import { command, type Save } from '../story/types.ts';
 import { checkWish } from '../story/wish.ts';
 import { fresh, proposal } from './fixtures.ts';
 import { at } from './cloud-session.ts';
 
-const base = createModel(localDefaults);
-const model: typeof base = {
-  label: base.label,
-  async ask(task, signal) {
-    const answer = await base.ask(task, signal);
-    if (process.env.STORY_TRACE) console.log(task.name, JSON.stringify(answer));
-    return answer;
-  },
-};
+const model = readerModel();
+const mismatches: string[] = [];
 async function judge(s: Save, action: string, line: string, complete: boolean) {
   const draft = proposal({ action, line, goalStatus: 'achieved', goalProof: action });
   await checkWish(model, s, command('advance'), draft);
   console.log(s.book.name, draft.goalStatus, draft.goalProof || action);
-  assert.equal(draft.goalStatus, complete ? 'achieved' : 'advanced');
-  if (complete) assert.ok(draft.goalProof && [action, line].some((v) => v.includes(draft.goalProof!)));
+  if (draft.goalStatus !== (complete ? 'achieved' : 'advanced')) mismatches.push(action);
+  if (draft.goalStatus === 'achieved')
+    assert.ok(draft.goalProof && [action, line].some((v) => v.includes(draft.goalProof!)));
   else assert.equal(draft.goalProof, '');
 }
 const clock = fresh();
@@ -38,6 +32,8 @@ await judge(
   true
 );
 await judge(clock, '她给断开的表链补上了最后一个扣，指针却还在飞转。', '表链修好了，别再蹭到水。', false);
+await judge(clock, '秒针重新开始平稳地走。', '还不知道准不准。', false);
+await judge(clock, '千粒揭开绒布，表盘映着台灯。', '连着对了三天，这表一秒钟也没走快。', true);
 const movie = fresh();
 movie.book.name = '许汐';
 movie.goal = '从片头看到片尾做一回观众';
@@ -59,3 +55,4 @@ await judge(letter, '趁慢信筒还没升空，迟棠把写给一年后自己�
 await judge(letter, '闻秋把自己的信投入慢信筒。迟棠让开一步。', '明年再见。', false);
 await judge(letter, '她把写给自己的信举到了慢信筒的投口。', '再等一会。', false);
 await judge(letter, '迟棠把信收回衣兜。', '算了，改天再投。', false);
+assert.deepEqual(mismatches, [], 'incorrect goal verdicts');

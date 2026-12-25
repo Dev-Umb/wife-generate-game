@@ -1,7 +1,8 @@
 import { grams, isMuted, isPlan, norm, type Recalled } from './memory.ts';
 import { settlement } from './continuity.ts';
 import { receipts, lifeEvents } from './timeline.ts';
-import { nameIn } from './testimony.ts';
+import { nameIn, disputesScene } from './testimony.ts';
+import { custodyConflict } from './inventory.ts';
 import { timeOf, type Command, type Save, type Scene, type Turn } from './types.ts';
 import type { Model } from './model.ts';
 import { slices, applyReading } from './arc.ts';
@@ -404,6 +405,11 @@ export async function readBack(
   signal?: AbortSignal
 ) {
   const ref = s.turns.filter((t) => !isMuted(s, t.id)).slice(-5);
+  // A legacy draft can contradict an earlier, confirmed handover. A reader
+  // pointing it out is not asking us to perpetuate the inconsistent shot.
+  const last = ref.at(-1);
+  const held = last && disputesScene(c.text) ? custodyConflict(s, c, last.scene) : undefined;
+  const receipt = held && s.turns.find((t) => t.id === held.id && !isMuted(s, t.id));
   const rules = [s.seed.world, s.seed.rules, s.seed.tone, s.seed.limits, s.book.world, s.book.law];
   const stated = evidence.map((t) => t.text);
   const recent = ref.map((t) => [
@@ -451,6 +457,14 @@ export async function readBack(
           : undefined,
         是否收尾: c.kind === 'resolve',
         此前落定: done ? [done.scene.action, done.scene.line] : null,
+        待澄清的冲突:
+          receipt && held
+            ? {
+                交接原文: receipt.scene.action,
+                仍由玩家保管: held.label,
+                核实: '上一幕错误地把玩家手里的物品写到了角色手里。如果角色现在承认疏忽，按交接原文核对。不得为了维护错误的上一幕而驳回更正。',
+              }
+            : undefined,
         此后状态按原文核对: events.length ? events : undefined,
         此前现场不可无故复原: priorEffects.length
           ? priorEffects.map((x) => [x.day, x.key, x.evidence])
@@ -509,6 +523,19 @@ export async function readBack(
   const grounded = check.effect === undefined || (source && contains([source.text], check.effect));
   const missed = applyReading(s, c, scene, grounded ? check.movement : 'aside', check.source);
   if (check.verdict === 'pass' || !contains([scene.action, scene.line], check.draft)) return missed;
+  if (
+    held &&
+    receipt &&
+    last &&
+    check.verdict === 'contradiction' &&
+    !scene.action &&
+    check.past.includes(held.label) &&
+    contains([last.scene.action], check.past) &&
+    !contains([...rules, ...stated, c.text], check.past) &&
+    /(?:在你(?:手|那|这|兜|怀)|你手[中里上]|给你了|归你|交给你)/.test(scene.line) &&
+    !/没给|不在|不归|没交|不算|还给我|拿回来/.test(scene.line)
+  )
+    return missed;
   if (check.verdict === 'premature') {
     if (done || !['achieved', 'released', 'deferred'].includes(scene.goalStatus || '')) return missed;
     if (c.kind === 'resolve') return '结局没有处理本章愿望。明确给出实现、放弃或延后的结果';

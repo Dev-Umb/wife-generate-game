@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Feather, X } from 'lucide-react';
 import { expressionFor } from '../services/illustration.ts';
 import { forkAt } from '../services/novelStore.ts';
 import { privateTurn } from '../story/memory.ts';
+import { leftScene } from '../story/commands.ts';
 import { timeOf, weekOf, type Save } from '../story/types.ts';
 import { pad, useGame, type Amend } from './ui.tsx';
 import { Stage } from './Stage.tsx';
@@ -58,7 +59,7 @@ export function Playback({ s, restore, close }: { s: Save; restore: Amend; close
           name={s.book.name}
           mood={p.mood}
           period={t.period}
-          remote={t.remote}
+          remote={t.remote || leftScene(s, t)}
           motion={motion}
         />
         <header className="top reader-head">
@@ -85,7 +86,7 @@ export function Playback({ s, restore, close }: { s: Save; restore: Amend; close
         </header>
         <span className="where">
           {t.location}　·　{timeOf(t.period)}
-          {privateTurn(t) ? '　/　独行' : t.remote ? '　/　传讯' : ''}
+          {privateTurn(t) ? '　/　独行' : t.remote ? '　/　传讯' : leftScene(s, t) ? '　/　已离场' : ''}
         </span>
         <section className="reading" aria-label="回看原文" aria-live="polite">
           <header className="scene-label">

@@ -139,12 +139,21 @@ function verbatim(s: Save, query: string, day: number, speaker?: Quote['speaker'
   return { quotes: [first.q], exact: [first.x] };
 }
 
+/** A rhetorical challenge is about what is happening in front of us,
+ * not a request to recite the time of an appointment in a past scene. */
+export function disputesScene(q: string) {
+  return /(?:什么时候|怎么|哪来|哪儿来|哪里来)(?:又|会|竟然|突然|就|还|的|变成|多出|多了|成了|冒出|有了?|会有|跑出){1,5}(?:第?[两二三四五六七八九十\d]|另[一外]|这么多|那么多)|明明.{1,48}(?:怎么|为什么|哪来)|(?:又|怎么).{0,5}(?:回到|跑到|回了).{1,16}(?:手里|口袋|手上|身上|手中)(?:了|去)?[？?]/.test(
+    q
+  );
+}
+
 export function testimony(s: Save, c: Command): Testimony {
   const query = c.text;
   const empty: Testimony = { quotes: [], exact: [] };
   const requested = recollectionDay(s, query);
   if (
     !interrogative.test(query) ||
+    disputesScene(query) ||
     (requested === undefined &&
       !previous.test(query) &&
       !asksName.test(query) &&
@@ -157,7 +166,10 @@ export function testimony(s: Save, c: Command): Testimony {
   );
   const seating = /座位|坐(?:哪|在|的|哪里)|第几排|几号座|几排|哪个位置|坐你/.test(query);
   const weekdayAsked = /(?:周|星期|礼拜)几/.test(query);
-  const when = weekdayAsked || /几点|什么时间|什么时候|哪一场|哪个时段/.test(query);
+  const when =
+    weekdayAsked ||
+    /几点|什么时间|哪一场|哪个时段/.test(query) ||
+    (/什么时候/.test(query) && /约|定在|见面|碰头|出发|开场|几点|开门|到场|下班|上班/.test(query));
   const day = requested ?? 0;
   if (requested !== undefined && (requested < 1 || requested > s.day)) return empty;
   const quote = verbatim(s, query, day, player === role ? undefined : player ? '玩家' : '角色');
@@ -183,6 +195,10 @@ export function testimony(s: Save, c: Command): Testimony {
           const matchSeat = seating && numbers.some((x) => /排|座|位置/.test(x));
           const matchTime = when && numbers.some((x) => /点|分/.test(x));
           const named = asksName.test(query) && !!nameIn(q.text);
+          // A name may have only one concrete noun in common with the
+          // question. Use a separately matched day and place as corroboration.
+          const place =
+            named && !t.remote && q.day === day && [...grams(t.location)].some((w) => cues.has(w));
           const direct = matchSeat || matchTime || named;
           const score =
             shared * 2 +
@@ -192,7 +208,7 @@ export function testimony(s: Save, c: Command): Testimony {
             (named ? 6 : 0) +
             ((role && q.speaker === '角色') || (player && q.speaker === '玩家') ? 4 : 0) +
             (associated.has(q.turn) ? 1 : 0);
-          return { q, score, direct, shared };
+          return { q, score, direct, shared, place };
         });
     })
     .filter((x) => x.score >= 4 && (x.shared > 0 || (x.direct && x.q.day === day)))
@@ -207,9 +223,36 @@ export function testimony(s: Save, c: Command): Testimony {
       if (seating && /排|座|位置/.test(cue)) exact.push(cue.replace(/个位置$/, ''));
       if (when && /点|分/.test(cue)) exact.push(cue);
     }
-  if (asksName.test(query) && witness.shared >= 2) {
+  if (
+    asksName.test(query) &&
+    (witness.shared >= 2 ||
+      (witness.shared === 1 && witness.place && ranked.filter((v) => v.place).length === 1))
+  ) {
     const name = nameIn(text);
-    if (name && !query.includes(name)) exact.push(name);
+    if (name && !query.includes(name)) {
+      exact.push(name);
+      // "What did I show you? What did I call it?" asks for both halves
+      // of a single naming statement. Keep this inside the same source
+      // sentence, never use a similar name found in someone else's diary.
+      if (
+        /什么(?!名|时候|时间|外号|绰号)|哪种|哪样|哪个动物|哪只/.test(query) &&
+        /看|画|带|给|捡|养|做|拍/.test(query)
+      ) {
+        const subject = text
+          .slice(0, text.indexOf(name))
+          .match(
+            /(?:^|[“「『，。！])([\p{Script=Han}]{2,12})[，。]\s*(?:它的?|他的?|她的?)?(?:名字|外号|名)(?:叫|是)?[「“‘]?$/u
+          )?.[1]
+          ?.split('的')
+          .at(-1);
+        if (
+          subject &&
+          subject.length >= 2 &&
+          !/[你我他她它]|拿来|给|叫|当时|画了|就是|看见|那天/.test(subject)
+        )
+          exact.push(subject);
+      }
+    }
   }
   // Resolve the possessor in the source speaker's perspective, then
   // convert it to the addressee's perspective only at answer time.
@@ -361,6 +404,10 @@ export async function recallLine(
             世界规则: s.book.law,
             片段: prior.map(original),
             原始证据: w.quotes.slice(0, 1).map((x) => [x.speaker + '曾经说', x.text]),
+            并列问题:
+              w.exact.length > 1
+                ? '逐一回应，事物和名字有区别。不要把口头说出的名字当成书面文字。'
+                : undefined,
             座位换成角色视角: w.seat ? w.seat.person + '坐' + w.seat.place : undefined,
             日期以今天为准: w.weekday?.now,
             现在玩家问: c.text,

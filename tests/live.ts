@@ -3,7 +3,7 @@
  * No API keys are read, no remote services are contacted.
  */
 import assert from 'node:assert/strict';
-import { createModel, localDefaults } from '../story/model.ts';
+import { readerModel } from './reader-model.ts';
 import { createBook } from '../story/director.ts';
 import { newSave, play } from '../story/engine.ts';
 import { command, emptySeed, lastTurn, type Kind } from '../story/types.ts';
@@ -20,18 +20,7 @@ const seed = {
   interests: '业余摔跤迷。和曾经一起看比赛的邻居小满闹了一点别扭。',
   playerRole: '车站的夜班值守员',
 };
-const source = createModel(localDefaults);
-const model: typeof source = {
-  label: source.label,
-  async ask(task, signal) {
-    const info = task.data as Record<string, unknown>;
-    if (process.env.STORY_TRACE && (info.草稿作废原因 || info.改稿要求))
-      console.log('revision', info.草稿作废原因 || info.改稿要求);
-    const result = await source.ask(task, signal);
-    if (process.env.STORY_TRACE) console.log(task.name, JSON.stringify(result));
-    return result;
-  },
-};
+const model = readerModel();
 const book = await createBook(model, seed);
 console.log(JSON.stringify(book));
 assert.equal(book.name, seed.name);

@@ -80,7 +80,7 @@ const options = <T extends TextConfig | ArtConfig>(
     <>
       <label className="field">
         <span>服务</span>
-        <select value={p} onChange={(e) => set({ ...choices[e.target.value] })}>
+        <select aria-label="服务" value={p} onChange={(e) => set({ ...choices[e.target.value] })}>
           {Object.keys(choices).map((k) => (
             <option key={k} value={k}>
               {naming[k as keyof typeof naming]}
@@ -229,7 +229,9 @@ export function PreferencesPanel({ close, apply }: { close: () => void; apply: (
               ? '本机使用 Z-Image Turbo。仅在画室点击生成时加载，无需密钥。在其他设备上需单独安装。'
               : art.provider === 'gradio'
                 ? '接口依次接收提示词、高度和宽度，返回同源图片。'
-                : '只会发送画室里显示的文字，不上传立绘或聊天记录。调用可能产生费用。'}
+                : art.provider === 'aimon' && art.model === 'gpt-image'
+                  ? '默认只发画室描述。生成表情或本幕插画时可单次勾选上传常驻立绘。Aimon 会保留图片，调用可能产生费用。'
+                  : '只会发送画室里显示的文字，不上传立绘或聊天记录。调用可能产生费用。'}
           </p>
         </>
       )}

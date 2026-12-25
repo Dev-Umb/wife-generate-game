@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { recoverReceipts } from '../story/inventory.ts';
 import { dayOf, lastTurn, newId, type Save } from '../story/types.ts';
 import { builtInPortrait, paper } from './illustration.ts';
 
@@ -248,5 +249,5 @@ export function restoreArchive(raw: string): Save {
     s.threads.some((t) => !seen.has(t.source) || t.day > date || t.changes?.some((x) => !seen.has(x.at)))
   )
     throw invalid();
-  return s;
+  return recoverReceipts(s);
 }

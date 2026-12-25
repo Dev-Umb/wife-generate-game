@@ -2,6 +2,7 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { canned, uniqueScene, proposal, privateEntry } from './fixtures.ts';
 
 const browser = await chromium.launch({
@@ -15,6 +16,7 @@ const ctx = await browser.newContext({
   hasTouch: true,
 });
 const origin = 'http://127.0.0.1:3000';
+const sketches = [];
 const requested = [],
   errors = [];
 const headers = {
@@ -50,6 +52,15 @@ await ctx.route('**/*', async (route) => {
   const req = route.request(),
     url = new URL(req.url());
   if (url.origin === origin) {
+    if (url.pathname === '/__after-seven/aimon') {
+      const { model, reference, prompt } = req.postDataJSON();
+      assert.equal(model, 'gpt-image');
+      assert.ok(prompt);
+      sketches.push(Boolean(reference));
+      const original = readFileSync(path.resolve('public/art/artist.png')).toString('base64');
+      if (reference) assert.equal(reference, 'data:image/png;base64,' + original);
+      return route.fulfill({ json: { result: original } });
+    }
     const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
     if (!/^(?:index\.html|mark\.svg|(?:assets|art)\/[\w.-]+)$/.test(file)) return route.abort();
     return route.fulfill({ path: path.resolve('dist', file), contentType: mime[path.extname(file)] });
@@ -181,7 +192,25 @@ try {
   assert.equal(await onStage.getAttribute('src'), '/art/artist-glad.png');
   await click('画室');
   const expression = page.getByLabel('随剧情切换表情');
+  await click('绘图设置');
+  await click('绘图模型');
+  await dialog('设置').getByLabel('服务', { exact: true }).selectOption('aimon');
+  await click('保存');
+  const guide = page.getByLabel('这次参考常驻立绘');
+  assert.equal(await guide.count(), 0);
+  await expression.selectOption('shy');
+  assert.ok(!(await guide.isChecked()));
+  await guide.check();
+  await click('发图生成角色立绘');
+  await idle();
+  await page.locator('.easel img[src^="data:image/"]').waitFor();
+  assert.ok(!(await guide.isChecked()));
+  await click('生成角色立绘');
+  await idle();
+  assert.deepEqual(sketches, [true, false]);
+  await guide.check();
   await expression.selectOption('glad');
+  assert.ok(!(await guide.isChecked()));
   await page.getByLabel('本地图片').setInputFiles(path.resolve('public/art/artist.png'));
   await page.locator('.easel img[src^="data:image/"]').waitFor();
   await click('采用「开心」立绘');

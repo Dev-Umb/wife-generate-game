@@ -50,11 +50,11 @@ npm run play
 
 默认文字使用 [Qwen3.6-35B-A3B](https://huggingface.co/Qwen/Qwen3.6-35B-A3B) 的 [Unsloth UD-Q3_K_XL](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF) 量化权重和 [llama.cpp](https://github.com/ggml-org/llama.cpp)，只监听本机 `8790`。本机绘图用 [MFLUX](https://github.com/mflux-community/mflux) 与 [Z-Image Turbo Q4](https://huggingface.co/mflux-community/z-image-turbo-mflux-q4)，仅按需启动。更换本地权重可设 `LLAMA_SERVER`、`ANIMA_GGUF`、`ANIMA_MODEL`，同时修改游戏设置中的模型名。
 
-设置还提供 Gemini、OpenAI 兼容服务及 Gradio 绘图。直连密钥仅留在当前标签页的会话存储，切换服务地址会清空它。**选择云服务后**，故事请求会把相关设定、选中的角色回忆与近期对白交给所选服务。绘图只发画室显示的文字。远端可能留存输入或收费，请使用可信服务和虚构资料。
+设置还提供 Gemini、OpenAI 兼容服务及 Gradio 绘图。直连密钥仅留在当前标签页的会话存储，切换服务地址会清空它。**选择云服务后**，故事请求会把相关设定、选中的角色回忆与近期对白交给所选服务。绘图默认发送画室显示的文字。选择 Aimon 的 `gpt-image` 后，生成表情或本幕插画时可以单次勾选「这次参考常驻立绘」。此操作会把常驻立绘连同描述发往 Aimon，网关会保留图片。只使用有权上传、无隐私内容的图片。远端可能留存输入或收费，请使用可信服务和虚构资料。
 
 Aimon 可选。通过本机密钥管理工具向启动进程注入 `AIMON_API_KEY`，重启 `npm run play` 或 `npm run dev`，然后在模型设置中选「Aimon · 本机转发」。可读取该密钥的模型列表或直接填写别名。服务端只接受本机同源请求，密钥不写入前端和存档。**不要给密钥加 `VITE_` 前缀，不要把它提交进 Git。** 单独托管 `dist` 时不包含本地绘图或 Aimon 转发服务。
 
-当前是单主角、可继续的开放叙事原型。场景有时间色调、表情切换、视差与触摸交互。没有 Live2D 骨骼文件。生成立绘只使用文字描述，多次生图可能出现人物漂移。剧情判断仍有误读，遇到问题可换个说法，或用行动菜单「跳出这一幕」。生成失败时保留上一次成功存档。
+当前是单主角、可继续的开放叙事原型。场景有时间色调、表情切换、视差与触摸交互。没有 Live2D 骨骼文件。多次生图可能出现人物漂移，参考图也不能保证完全一致。剧情判断仍有误读，遇到问题可换个说法，或用行动菜单「跳出这一幕」。生成失败时保留上一次成功存档。
 
 ## 验证
 
@@ -78,8 +78,11 @@ npm run test:cloud
 npm run test:autumn
 npm run test:whale
 npm run test:tide
+npm run test:sunrise
 npm run test:objects
 npm run test:outcomes
 ```
 
-测试依次覆盖完整七天到下一章、同一起点变更授权、影院的回忆与时间跳跃、夜市原档收尾、雾津原档中的视角与文字回忆、栖云的独行与角色主动性、重开一局后的物件连续性和跨周双问、云鲸故事里最后一次机会和次日的生活，第二次潮汐镇实玩中的离场、换日、邀约与座位、已丢弃物品的使用与取回，以及愿望成立的正反例。程序断言无法判断文笔或全部因果，另见[实玩记录](docs/playthrough/README.md)。
+测试覆盖完整七天到下一章、同一起点分歧、回忆与时间跳跃、角色主动性、跨周约定、独处和公开后的记忆、离场、物品交接与愿望成立的正反例。程序断言无法判断文笔或全部因果，另见[实玩记录](docs/playthrough/README.md)。
+
+如需自愿对照云端模型，先按上文配置本机转发，再在另一个终端运行 `STORY_AIMON_MODEL=gpt-6.3-astra npm run test:sunrise -- shared secret`。此命令把随项目提供的虚构测试片段发送至 Aimon，会计入用量。默认测试连接本机 3000 端口，预览服务改用 `STORY_AIMON_PORT=4173`。使用的凭据由服务端进程持有，脚本不读取密钥。

@@ -6,8 +6,39 @@ const base = 'https://aimon.umb.ink/v1';
 const hostPattern = /^(127\.0\.0\.1|localhost):(?:3000|4173)$/;
 const loopback = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const modelName = /^[a-zA-Z0-9_.-]{1,100}$/;
+const maxArt = 12 * 1024 * 1024;
+
+/** Only a single inline portrait. Never follow a reference URL, path or
+ * filename supplied by the browser, even on a trusted loopback request. */
+function referenceForm(input: unknown, fields: Record<string, string | number>) {
+  if (typeof input !== 'string' || input.length > (maxArt * 4) / 3 + 48) return;
+  const prefix = /^data:image\/(png|jpeg|webp);base64,/.exec(input);
+  if (!prefix) return;
+  const raw = input.slice(prefix[0].length);
+  if (raw.length % 4 !== 0 || /[^a-zA-Z0-9+/=]/.test(raw)) return;
+  const data = Buffer.from(raw, 'base64');
+  if (data.length > maxArt || data.length < 24 || data.toString('base64') !== raw) return;
+  const type = prefix[1];
+  if (
+    type === 'png'
+      ? data.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a'
+      : type === 'jpeg'
+        ? data.subarray(0, 3).toString('hex') !== 'ffd8ff'
+        : data.toString('ascii', 0, 4) !== 'RIFF' || data.toString('ascii', 8, 12) !== 'WEBP'
+  )
+    return;
+  const form = new FormData();
+  for (const [k, v] of Object.entries(fields)) form.set(k, String(v));
+  form.append('image[]', new Blob([new Uint8Array(data)], { type: 'image/' + type }), 'portrait.' + type);
+  return form;
+}
 
 export function gameRequest(body: Record<string, unknown>) {
+  if (
+    body.reference !== undefined &&
+    (body.kind !== 'art' || body.model !== 'gpt-image' || body.size === '1024x1024')
+  )
+    return;
   if (body.kind === 'catalog') return { url: base + '/models', data: undefined };
   const { model, prompt, instruction, size } = body;
   if (typeof model !== 'string' || !modelName.test(model) || typeof prompt !== 'string' || !prompt.trim())
@@ -23,12 +54,13 @@ export function gameRequest(body: Record<string, unknown>) {
       data: {
         model,
         stream: false,
-        store: false,
+        // Model aliases share one endpoint but their upstream protocols differ.
+        ...(/^(?:gemini-|claude-)/i.test(model) ? {} : { store: false }),
         messages: [
           { role: 'system', content: instruction },
           { role: 'user', content: prompt },
         ],
-        response_format: { type: 'json_object' },
+        ...(/^claude-/i.test(model) ? {} : { response_format: { type: 'json_object' } }),
       },
     };
   if (
@@ -36,11 +68,12 @@ export function gameRequest(body: Record<string, unknown>) {
     prompt.length <= 3000 &&
     typeof size === 'string' &&
     ['1024x1536', '1024x1024', '1536x1024'].includes(size)
-  )
-    return {
-      url: base + '/images/generations',
-      data: { model, prompt, size, n: 1, response_format: 'b64_json' },
-    };
+  ) {
+    const data = { model, prompt, size, n: 1, response_format: 'b64_json', output_format: 'png' };
+    if (body.reference === undefined) return { url: base + '/images/generations', data };
+    const form = referenceForm(body.reference, data);
+    if (form) return { url: base + '/images/edits', data: undefined, form };
+  }
 }
 export function localOrigin(host: string, origin: string, peer: string) {
   return loopback.has(peer) && hostPattern.test(host) && origin === 'http://' + host;
@@ -68,21 +101,25 @@ export function aimon(): Plugin {
       try {
         req.setEncoding('utf8');
         let raw = '';
+        const limit = req.headers['x-after-seven-reference'] === '1' ? (maxArt * 4) / 3 + 16000 : 125000;
         for await (const chunk of req) {
           raw += chunk;
-          if (raw.length > 125000) return end({}, 413);
+          if (raw.length > limit) return end({}, 413);
         }
         const body = JSON.parse(raw);
         const spec = gameRequest(body);
-        if (!spec) return end({}, 400);
+        if (!spec || (raw.length > 125000 && !spec.form)) return end({}, 400);
         const signal = AbortSignal.any([
           abort.signal,
           AbortSignal.timeout(body.kind === 'art' ? 285000 : 145000),
         ]);
         const upstream = await fetch(spec.url, {
-          method: spec.data ? 'POST' : 'GET',
-          headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
-          body: spec.data ? JSON.stringify(spec.data) : undefined,
+          method: spec.data || spec.form ? 'POST' : 'GET',
+          headers: {
+            Authorization: 'Bearer ' + key,
+            ...(spec.form ? {} : { 'Content-Type': 'application/json' }),
+          },
+          body: spec.form ?? (spec.data ? JSON.stringify(spec.data) : undefined),
           redirect: 'error',
           signal,
         });

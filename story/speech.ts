@@ -4,7 +4,11 @@ import type { Model } from './model.ts';
 /** Do this before checking the prose and deriving any facts, so a stage
  * direction is never attributed to the speaker in their memories. */
 export function separateSpeech(s: Save, p: Scene) {
-  const raw = p.line.trim();
+  // Some models print a speaker label even though the UI already has one.
+  // Only remove an exact name followed by a colon, never a name in dialogue.
+  let raw = p.line.trim();
+  if (s.book.name && raw.startsWith(s.book.name) && /^\s*[：:]/.test(raw.slice(s.book.name.length)))
+    raw = raw.slice(s.book.name.length).replace(/^\s*[：:]\s*/, '');
   const quote = /^[“「"]([^”」"\n]+[。？！!?…])[”」"]\s*(.+)$/u.exec(raw);
   const actor = quote && [s.book.name, '她', '他'].filter(Boolean).find((name) => quote[2].startsWith(name));
   if (

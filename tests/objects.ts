@@ -2,19 +2,11 @@
  * Re-use the original words to distinguish a loss from remembering it. */
 import assert from 'node:assert/strict';
 import { command } from '../story/types.ts';
-import { createModel, localDefaults } from '../story/model.ts';
+import { readerModel } from './reader-model.ts';
 import { objectIssue } from '../story/objects.ts';
 import { append, fresh, proposal } from './fixtures.ts';
 
-const base = createModel(localDefaults);
-const model: typeof base = {
-  label: base.label,
-  async ask(task, signal) {
-    const response = await base.ask(task, signal);
-    if (process.env.STORY_TRACE) console.log(task.name, JSON.stringify(response));
-    return response;
-  },
-};
+const model = readerModel();
 const s = fresh();
 s.seed.player = '陆一';
 s.book.name = '千粒';

@@ -1,4 +1,48 @@
-import { command, type Save, type Command } from './types.ts';
+import { command, type Save, type Command, type Turn } from './types.ts';
+
+/** Last frame of a shared scene. Seeing someone walk out is still a
+ * shared memory. Do not mark the entire last exchange as a remote one. */
+export function leftScene(s: Save, t?: Turn) {
+  if (!t || t.remote || !t.scene.action) return false;
+  const action = t.scene.action.replace(/[“「『"]([^”」』"\n]*)[”」』"]/g, ' ');
+  if (
+    /走回来|走了回来|折返|折了回来|又回来|又回到|转身回来|退回|停(?:在|下)|回头看你|等着你|和你一起|拉着你|跟着你/.test(
+      action
+    )
+  )
+    return false;
+  const mark = t.scene.observation;
+  if (mark && mark.subject === s.book.name && mark.state === 'gone' && action.includes(mark.quote))
+    return true;
+  const exit =
+    /(?:转身|大步|径直|匆匆|头也不回地)?(?:离开了?|走了|走出|走下|跑出|冲出|跨出|推门而出|告辞|扬长而去|钻进.{0,6}(?:车里|车厢)|下了?楼|走进.{0,10}(?:雨中|夜色|黑暗|晨雾|人群)|消失在.{0,12}(?:尽头|拐角|街角|门外|转角|人群))/;
+  for (const sentence of action.split(/[。！？；\n]/)) {
+    const match = exit.exec(sentence);
+    if (
+      !match ||
+      /没(?:有)?|准备|打算|正要|想要|试图|仿佛|一旦|如果|等到|不肯|不愿|还没|差点|就要|将要|没能|想起|看着|看见|目送|阻止|拦住/.test(
+        sentence.slice(0, match.index)
+      )
+    )
+      continue;
+    const prefix = sentence.slice(0, match.index);
+    if (
+      !prefix
+        .split(/[，,]/)
+        .some((v) => v.startsWith(s.book.name) || /^(?:她|他)(?!们|的(?:手|头发|眼|嘴))/.test(v))
+    )
+      continue;
+    if (/(?:你|姐|妹|哥|弟|阿姨|朋友|同伴|行人|客人|观众)(?:也|就|已经|先)?$/.test(prefix)) continue;
+    if (
+      /(?:走了|离开了?|走下)(?:一|几|两|三|半|片刻|不远|椅子|座位|桌边|柜台|舞台)/.test(
+        sentence.slice(match.index)
+      )
+    )
+      continue;
+    return true;
+  }
+  return false;
+}
 
 // Also recognise a full-width slash and Chinese text without an intervening
 // space. Never fall through to shared dialogue for a private command.
@@ -54,7 +98,14 @@ export function travelInProse(s: Save, c: Command) {
       )
     )
       continue;
+    let playerSubject = false;
     for (const fragment of clause.split(/[，,]/)) {
+      if (/^(?:我|我们)(?!的)/.test(fragment.trim())) playerSubject = true;
+      else if (
+        /^(?:她|他|大家|你|他们|她们)/.test(fragment.trim()) ||
+        (s.book.name && fragment.trim().startsWith(s.book.name))
+      )
+        playerSubject = false;
       const movement = fragment
         .trim()
         .replace(
@@ -87,7 +138,12 @@ export function travelInProse(s: Save, c: Command) {
       const move = movement.match(
         /^(?:(?:今天|今早|今晚|清早|清晨|早晨|早上|上午|午前|中午|午后|下午|傍晚|薄暮|晚上|夜里|夜晚|深夜|现在|这会儿|轮到|然后|于是|随后|已经|就|先|还|直接|改|独自|自己|一个人|一早|正|我(?:们)?))*?(?:前往|走进|走到|来到|抵达|到了|回到|回去|赶到|留在|守着|守在|去了|去|回|到)(.+)$/u
       );
-      if (!move || !/我|轮到|今天|^(?:前往|走进|走到|来到|抵达)/.test(fragment)) continue;
+      if (
+        !move ||
+        (!/我|轮到|今天|^(?:前往|走进|走到|来到|抵达)/.test(fragment) &&
+          !(playerSubject && /^(?:然后|终于|随后|已经)?(?:到了|回到|抵达|走到|去了|赶到)/.test(movement)))
+      )
+        continue;
       const text = move[1].trim();
       const matches = s.places
         .flatMap((place) => {

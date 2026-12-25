@@ -22,7 +22,7 @@ export const artProviders: Record<ArtConfig['provider'], ArtConfig> = {
 };
 export const defaults: Record<TextConfig['provider'], TextConfig> = {
   llama: localDefaults,
-  aimon: { provider: 'aimon', base: '', model: 'gemini-3.8-flash', key: '' },
+  aimon: { provider: 'aimon', base: '', model: 'gpt-6.3-astra', key: '' },
   openai: { provider: 'openai', base: 'https://api.openai.com/v1', model: 'gpt-4.1-mini', key: '' },
   gemini: { provider: 'gemini', base: '', model: 'gemini-3-flash-preview', key: '' },
 };
@@ -42,6 +42,7 @@ export interface Task<T> {
 }
 export interface Model {
   label: string;
+  parallelReview?: boolean;
   ask<T extends object>(task: Task<T>, signal?: AbortSignal): Promise<T>;
 }
 export const list = (description: string, min: number, max: number) => ({ list: description, min, max });
@@ -115,13 +116,17 @@ export function readObject<T extends object>(raw: string, fields: Fields<T>): T 
       if (words.length < spec.min) throw new FormatError(k + ' 缺少不重复的内容');
       out[k] = words;
     } else {
+      // A gateway may encode a numbered evidence selector as a JSON integer.
+      // Accept it only if that exact token appears in the enumerated choices.
+      const value =
+        typeof spec !== 'string' && typeof val === 'number' && Number.isSafeInteger(val) ? String(val) : val;
       if (
-        typeof val !== 'string' ||
-        val.length > 3200 ||
-        (typeof spec !== 'string' && !spec.one.includes(val))
+        typeof value !== 'string' ||
+        value.length > 3200 ||
+        (typeof spec !== 'string' && !spec.one.includes(value.trim()))
       )
         throw new FormatError(k + ' 格式错误');
-      out[k] = clean(val);
+      out[k] = clean(value);
     }
   }
   return out as T;
@@ -185,7 +190,13 @@ export async function sendJson(
 }
 
 export async function askAimon(body: object, signal?: AbortSignal, ms?: number) {
-  const data = await sendJson('/__after-seven/aimon', body, {}, signal, ms);
+  const data = await sendJson(
+    '/__after-seven/aimon',
+    body,
+    'reference' in body && body.reference ? { 'X-After-Seven-Reference': '1' } : {},
+    signal,
+    ms
+  );
   if (data?.error) throw new Error(data.error);
   return data;
 }
@@ -196,22 +207,39 @@ export function geminiURL(model: string) {
     ':generateContent'
   );
 }
-export function createModel(config: TextConfig): Model {
+export function createModel(config: TextConfig, relay = askAimon): Model {
   const { provider, model, key, base } = config;
   return {
     label: model,
+    parallelReview: provider === 'aimon',
     async ask<T extends object>(task: Task<T>, signal?: AbortSignal): Promise<T> {
       if (!model.trim()) throw new Error('请先填写模型名称');
       const spec = schema(task.fields, provider === 'llama' ? task.name : '');
       const system =
         task.instruction +
-        '\n只输出一个完整的 JSON 对象，按字段顺序填充，不写分析。所有文案用自然中文。字段说明：' +
-        JSON.stringify(task.fields);
+        '\n只输出一个完整的 JSON 对象，按字段顺序填充，不写分析。所有文案用自然中文。' +
+        (provider === 'aimon' || provider === 'openai'
+          ? '所有字段必填。enum 必须从可选字符串中原样取一个值，编号也用字符串。array 必须是字符串数组。返回符合如下 JSON Schema 的实例，不能返回定义本身：' +
+            JSON.stringify(spec)
+          : '字段说明：' + JSON.stringify(task.fields));
       const prompt = JSON.stringify(task.data);
       const temperature = task.temperature ?? 0.85;
       let raw: string | undefined;
       if (provider === 'aimon') {
-        raw = (await askAimon({ kind: 'text', model, prompt, instruction: system }, signal)).result;
+        // Aimon aliases differ in native JSON support. Repair malformed shapes
+        // once, before the story writer counts this as a failed scene.
+        for (let attempt = 0; ; attempt++) {
+          const instruction = attempt
+            ? system + '\n上一次返回格式有误。请遵循以上取值范围，逐个填写所有字段，不用 Markdown。'
+            : system;
+          const reply = await relay({ kind: 'text', model, prompt, instruction }, signal);
+          try {
+            if (typeof reply.result !== 'string') throw new FormatError('没有可用的模型输出');
+            return readObject(reply.result, task.fields);
+          } catch (error) {
+            if (!(error instanceof FormatError) || attempt > 0 || signal?.aborted) throw error;
+          }
+        }
       } else if (provider === 'gemini') {
         if (!key) throw new Error('请在设置里填写 Gemini 密钥');
         const data = await sendJson(

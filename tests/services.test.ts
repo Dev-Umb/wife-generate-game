@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { fileImage, artPrompt, illustrate } from '../services/illustration.ts';
 import {
   artProviders,
+  createModel,
   defaults,
   endpoint,
   FormatError,
@@ -30,6 +31,9 @@ test('schema handles fences, rejects partial values and duplicates and drops une
   assert.throws(() => readObject('{"x":["a","a"]}', { x: list('test', 2, 4) }), FormatError);
   assert.throws(() => readObject('[]', { hello: 'test' }), FormatError);
   assert.throws(() => readObject('{"x": "maybe"}', { x: { one: ['no', 'yes'] } }), FormatError);
+  assert.deepEqual(readObject('{"ix": 1}', { ix: { one: ['0', '1'] } }), { ix: '1' });
+  assert.throws(() => readObject('{"ix": 10}', { ix: { one: ['0', '1'] } }), FormatError);
+  assert.throws(() => readObject('{"line": 1}', { line: '对白' }), FormatError);
   const field = { x: { ...list('一格一字', 4, 4), letters: true } };
   assert.deepEqual(readObject('{"x":["平","平","安","安"]}', field), { x: ['平', '平', '安', '安'] });
   assert.throws(() => readObject('{"x":["平平","安","安","。"]}', field), FormatError);
@@ -141,13 +145,87 @@ test('Aimon relay limits origin, API path, fields and one image per request', ()
     size: '1024x1536',
     n: 1,
     response_format: 'b64_json',
+    output_format: 'png',
   });
   assert.equal(gameRequest({ ...body, kind: 'other' }), undefined);
   assert.equal(gameRequest({ ...body, model: '../test' }), undefined);
   assert.equal(gameRequest({ ...body, prompt: 'p'.repeat(3001) }), undefined);
   const story = gameRequest({ ...body, kind: 'text', instruction: '写故事', model: 'gemini-3.8-flash' });
   assert.equal(story?.url, 'https://aimon.umb.ink/v1/chat/completions');
-  assert.equal(story?.data?.store, false);
+  assert.ok(story?.data && 'messages' in story.data);
+  assert.equal(story?.data?.store, undefined);
+  assert.deepEqual(story?.data?.response_format, { type: 'json_object' });
+  const text = { ...body, kind: 'text', instruction: '写故事' };
+  const claude = gameRequest({ ...text, model: 'claude-sonnet-5-6' });
+  assert.ok(claude?.data && 'messages' in claude.data);
+  assert.equal(claude?.data?.response_format, undefined);
+  assert.equal(claude?.data?.store, undefined);
+  const gpt = gameRequest({ ...text, model: 'gpt-6.3-astra' });
+  assert.ok(gpt?.data && 'messages' in gpt.data);
+  assert.equal(gpt?.data?.store, false);
+  assert.deepEqual(gpt?.data?.response_format, { type: 'json_object' });
+});
+test('one deliberately supplied inline portrait is sent as a file only for supported canvases', async (t) => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB';
+  const reference = 'data:image/png;base64,' + png;
+  const base = { kind: 'art', model: 'gpt-image', prompt: '好奇', size: '1024x1536', reference };
+  const guided = gameRequest(base);
+  assert.equal(guided?.url, 'https://aimon.umb.ink/v1/images/edits');
+  assert.ok(guided?.form);
+  assert.equal(guided.form.getAll('image[]').length, 1);
+  const picture = guided.form.get('image[]') as Blob;
+  assert.equal(picture.type, 'image/png');
+  assert.equal(Buffer.from(await picture.arrayBuffer()).toString('base64'), png);
+  assert.equal(guided.form.get('n'), '1');
+  for (const patch of [
+    { model: 'gemini-nano-banana-3' },
+    { kind: 'text' },
+    { kind: 'catalog' },
+    { size: '1024x1024' },
+    { reference: 'https://server.example/private.png' },
+    { reference: 'data:image/jpeg;base64,' + png },
+    { reference: '/tmp/local.png' },
+    { reference: reference + '!' },
+    { reference: {} },
+  ]) {
+    assert.equal(gameRequest({ ...base, ...patch }), undefined);
+  }
+  const requests: unknown[] = [];
+  mockFetch(t, (_, init) => {
+    const { reference } = JSON.parse(String(init.body));
+    requests.push([new Headers(init.headers).get('x-after-seven-reference'), reference]);
+    return { result: png };
+  });
+  await assert.rejects(illustrate(artProviders.aimon, 'item', '道具', undefined, reference));
+  await assert.rejects(illustrate(artProviders.local, 'scene', '场景', undefined, reference));
+  await assert.rejects(
+    illustrate(artProviders.aimon, 'portrait', '立绘', undefined, 'https://third.example/')
+  );
+  await illustrate(artProviders.aimon, 'portrait', '表情', undefined, reference);
+  await illustrate(artProviders.aimon, 'scene', '场景');
+  assert.deepEqual(requests, [
+    ['1', reference],
+    [null, undefined],
+  ]);
+});
+test('Aimon repairs malformed replies once without replaying a transport failure', async () => {
+  const field = {
+    name: 'judge',
+    instruction: '判断',
+    fields: { ix: { one: ['0', '1'] } },
+    data: { text: '现在' },
+  };
+  let calls = 0;
+  const m = createModel(defaults.aimon, async () => ({ result: ++calls === 2 ? '{"ix": 0}' : '{"ix": 7}' }));
+  assert.deepEqual(await m.ask(field), { ix: '0' });
+  await assert.rejects(m.ask(field), FormatError);
+  assert.equal(calls, 4);
+  const failed = createModel(defaults.aimon, async () => {
+    calls++;
+    throw new Error('quota');
+  });
+  await assert.rejects(failed.ask(field), /quota/);
+  assert.equal(calls, 5);
 });
 test('Aimon in browser sends no credential or upstream location', async (t) => {
   const b64 = 'a'.repeat(128);

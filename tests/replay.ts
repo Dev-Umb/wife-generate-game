@@ -2,7 +2,7 @@
  * state, diary or future scenes are given to the model. Run npm run test:replay. */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { createModel, localDefaults } from '../story/model.ts';
+import { readerModel } from './reader-model.ts';
 import { play, newSave } from '../story/engine.ts';
 import { emptySeed, command, lastTurn, times, type Book, type Turn } from '../story/types.ts';
 import { rememberPlayer, rememberTurn } from '../story/memory.ts';
@@ -48,22 +48,7 @@ const segments = text
       line: lines[1]?.replace(/^角色：/, '') || '',
     };
   });
-const source = createModel(localDefaults);
-const model: typeof source = {
-  label: source.label,
-  async ask(task, signal) {
-    const output = await source.ask(task, signal);
-    if (process.env.STORY_TRACE)
-      console.log(
-        task.name,
-        (task.data as Record<string, unknown>).草稿作废原因 ||
-          (task.data as Record<string, unknown>).改稿要求 ||
-          '',
-        JSON.stringify(output)
-      );
-    return output;
-  },
-};
+const model = readerModel();
 function snapshot(until: string) {
   const s = newSave({ ...emptySeed(), player: '阿澄', playerRole: '汽水铺晚班店员' }, book);
   const i = segments.findIndex((x) => x.title === until);

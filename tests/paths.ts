@@ -1,12 +1,12 @@
 /** Counterfactual test: the same opening, two conflicting choices and the same next input. */
 import assert from 'node:assert/strict';
-import { createModel, localDefaults } from '../story/model.ts';
+import { readerModel } from './reader-model.ts';
 import { createBook } from '../story/director.ts';
 import { play, newSave } from '../story/engine.ts';
 import { command, emptySeed, lastTurn, type Save } from '../story/types.ts';
 import { fork } from '../services/novelStore.ts';
 
-const model = createModel(localDefaults);
+const model = readerModel();
 const seed = {
   ...emptySeed(),
   player: '池秋',

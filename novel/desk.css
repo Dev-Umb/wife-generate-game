@@ -484,6 +484,43 @@
 .studio .hint {
   margin: 10px 0;
 }
+.studio .reference {
+  display: grid;
+  grid-template-columns: 42px 1fr auto;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 12px;
+  margin-block: 12px;
+  border-radius: 8px;
+  border: 1px solid #8297ad59;
+  cursor: pointer;
+  font-size: 14px;
+}
+.studio .reference:has(:checked) {
+  border-color: #dfb579;
+  background: #dfb57916;
+}
+.studio .reference img {
+  width: 42px;
+  height: 55px;
+  object-fit: cover;
+  object-position: top;
+  border-radius: 4px;
+  background: #9bb1bb;
+}
+.studio .reference small {
+  display: block;
+  font-size: 12px;
+  line-height: 1.5;
+  margin-top: 4px;
+  font-weight: 400;
+}
+.studio .reference input {
+  width: 20px;
+  height: 20px;
+  accent-color: #ad7332;
+  cursor: pointer;
+}
 .panel .link-list {
   display: grid;
   margin-bottom: -10px;

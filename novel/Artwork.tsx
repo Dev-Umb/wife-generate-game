@@ -5,6 +5,7 @@ import {
   artistFaces,
   expressionNames,
   artPrompt,
+  canGuide,
   checkedImage,
   fileImage,
   illustrate,
@@ -35,6 +36,9 @@ export function Artwork(props: ArtworkProps) {
   const { item, portrait, background, frame, scene, close } = props;
   const [kind, toKind] = useState<CanvasKind>(item ? 'item' : props.begin || 'portrait');
   const [slot, pickSlot] = useState<Emotion | ''>('');
+  const [guide, setGuide] = useState(false);
+  const eligible = canGuide(art, kind, portrait) && (kind === 'scene' || !!slot);
+  const guided = eligible && guide;
   const [images, change] = useState<Record<string, string>>({
     portrait,
     background,
@@ -73,7 +77,10 @@ export function Artwork(props: ArtworkProps) {
   };
   const render = () =>
     run('绘制' + labels[kind] + '…', async (signal) => {
-      const result = await checkedImage(await illustrate(art, kind, prompt, signal));
+      setGuide(false);
+      const result = await checkedImage(
+        await illustrate(art, kind, prompt, signal, guided ? portrait : undefined)
+      );
       signal.throwIfAborted();
       image(result);
     });
@@ -112,6 +119,7 @@ export function Artwork(props: ArtworkProps) {
           label="画布"
           selected={kind as keyof typeof options}
           choose={(k) => {
+            setGuide(false);
             toKind(k);
             setPrompt(promptFor(k));
           }}
@@ -129,6 +137,7 @@ export function Artwork(props: ArtworkProps) {
                 value={slot}
                 onChange={(e) => {
                   const face = e.target.value as Emotion | '';
+                  setGuide(false);
                   pickSlot(face);
                   setPrompt(promptFor('portrait', face));
                 }}
@@ -145,10 +154,25 @@ export function Artwork(props: ArtworkProps) {
             </label>
           )}
           <Field label="发给绘图模型的全部描述" value={prompt} set={setPrompt} rows={7} max={3000} />
+          {eligible && (
+            <label className="reference">
+              <img alt="本次可选的参考图" src={portrait} />
+              <span>
+                <strong>这次参考常驻立绘</strong>
+                <small>勾选并生成会把这张图和上方描述一同发往 Aimon。网关会保留图片，请避开隐私内容。</small>
+              </span>
+              <input
+                type="checkbox"
+                aria-label="这次参考常驻立绘"
+                checked={guided}
+                onChange={(e) => setGuide(e.target.checked)}
+              />
+            </label>
+          )}
           <div className="actions">
             <button className="subtle" disabled={!prompt.trim()} onClick={render}>
               <Palette />
-              {'生成' + labels[kind]}
+              {(guided ? '发图生成' : '生成') + labels[kind]}
             </button>
             <button className="bare" onClick={() => file.current?.click()}>
               <Upload />
@@ -165,10 +189,10 @@ export function Artwork(props: ArtworkProps) {
           </div>
           <p className="hint">
             {art.provider === 'local' ? '本机绘制 · Z-Image Turbo' : '绘图服务 · ' + (art.model || 'Gradio')}
-            。上传仅用于直接展示。
+            {guided ? '。将附上参考图。' : '。本次生图只发送文字。'}
             {kind === 'portrait'
               ? slot
-                ? '未配置时沿用常驻立绘。生图只发送文字描述，人物外貌可能变化。'
+                ? '未配置时沿用常驻立绘。新立绘外貌可能变化。'
                 : '透明 PNG 会作为独立立绘，带底色的图用动态肖像卡呈现。'
               : ''}
           </p>

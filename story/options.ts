@@ -1,6 +1,7 @@
 import { list, type Model } from './model.ts';
 import { isMuted, norm, grams } from './memory.ts';
 import { solo } from './commands.ts';
+import { carried } from './inventory.ts';
 import { receipts } from './timeline.ts';
 import { excludedTopic } from './constraints.ts';
 import { settlement, similarity } from './continuity.ts';
@@ -69,7 +70,7 @@ function propCheck(s: Save, c: Command, p: Scene) {
     .slice(-3)
     .filter((t) => t.location === s.location && !t.remote && !isMuted(s, t.id))
     .map((t) => t.scene.action);
-  const context = [s.location, c.text, p.action, ...here, ...s.items.map((i) => i.label)].join(' ');
+  const context = [s.location, c.text, p.action, ...here, ...carried(s).map((i) => i.label)].join(' ');
   const visible = grams(context);
   const physical =
     /^(?:我|去|检查|摸出|取出|端起|擦|轻轻|顺手|转身|回身|俯身|走到|弯腰|起身|蹲下|从|看向|拿起|放下|拿出|低头|抬手|抬头|把|将|拉开|推开|取下|递给|递过|继续|先去|伸手|收起|帮她)/;
@@ -209,7 +210,7 @@ export async function playerOptions(model: Model, s: Save, c: Command, p: Scene,
           self +
           '下一步的两种可选回应。每条只有一句简短对白或一个动作，不写冒号和引号，不把两者拼在一起。始终用第一人称“我”代表' +
           self +
-          '。第一条接住对方最后一句话，第二条出于好奇，带去另一个方向。不要把职业当成当前所在的场合。禁止反过来询问自己家人、物品的情况，或向自己打招呼。不要代替对方做她的工作，不能凭空增加物品、情报或债务。' +
+          '。第一条接住对方最后一句话，第二条换一个选择，让行动、态度或两人的距离发生变化。两项应该带来不同后果，避免套话开场和采访式提问。不要把职业当成当前所在的场合。禁止反过来询问自己家人、物品的情况，或向自己打招呼。不要代替对方做她的工作，不能凭空增加物品、情报或债务。' +
           mode,
         data: {
           我本人: [s.seed.player || '玩家', atWork ? s.seed.playerRole : undefined],

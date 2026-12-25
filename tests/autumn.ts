@@ -1,23 +1,12 @@
 /** The fifth reader playthrough. Re-open exact historical choices, including failures. */
 import assert from 'node:assert/strict';
 import { autumn, until, input } from './autumn-session.ts';
-import { createModel, localDefaults } from '../story/model.ts';
+import { readerModel } from './reader-model.ts';
 import { command, lastTurn, type Command, type Save } from '../story/types.ts';
 import { play } from '../story/engine.ts';
 import { recallEvent } from '../story/recollection.ts';
 
-const base = createModel(localDefaults);
-const model: typeof base = {
-  label: base.label,
-  async ask(t, signal) {
-    const data = t.data as Record<string, unknown>;
-    if (process.env.STORY_TRACE && (data.草稿作废原因 || data.改稿要求))
-      console.log('revision', data.草稿作废原因 || data.改稿要求);
-    const res = await base.ask(t, signal);
-    if (process.env.STORY_TRACE) console.log(t.name, JSON.stringify(res));
-    return res;
-  },
-};
+const model = readerModel();
 const run = (name: string) => process.argv.length < 3 || process.argv.slice(2).includes(name);
 async function go(s: Save, c: Command) {
   const r = await play(s, c, model);

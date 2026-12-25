@@ -50,10 +50,13 @@ export function groundChange(scene: Scene) {
   const excerpt = sentences.at(-1) || scene.action || scene.line;
   scene.change = excerpt.length <= 60 ? excerpt : excerpt.slice(0, 59) + '…';
 }
-export const repeatFocus = (turns: Pick<Turn, 'scene'>[]) => {
+export const repeatFocus = (turns: Pick<Turn, 'scene'>[], s?: Save) => {
   const tail = turns.slice(-3);
   if (tail.length < 3) return [];
-  const keys = tail.flatMap((t) => t.scene.cues);
+  // The cast and the stage can legitimately stay the same for hours.
+  // Do not mistake the protagonist's own name for a recurring puzzle.
+  const stable = s ? [s.book.name, s.seed.player, s.location] : [];
+  const keys = tail[0].scene.cues.filter((k) => !stable.includes(k));
   return [...new Set(keys.filter((k) => tail.every((t) => t.scene.cues.includes(k))))];
 };
 export function settlement(s: Save) {
@@ -180,6 +183,25 @@ function playerAgency(s: Save, c: Command, a: string) {
   // Narration sometimes uses a proper name in place of a second person,
   // even after reading the instruction to leave the player in control.
   if (s.seed.player.length >= 2 && s.seed.player !== s.book.name) a = a.replaceAll(s.seed.player, '你');
+  // "I moved a chair" cannot license "you poured a drink" merely because
+  // both clauses use 把. Compare the actual object of each narrated action.
+  if (c.kind !== 'use') {
+    const actions = c.text.replace(/[“「『"][^”」』"\n]*[”」』"]/g, ' ').split(/[，。；！？,\n]/);
+    for (const m of a.matchAll(
+      /(?:^|[。！？\n，])你(?:又|突然|径直|随手|一把|赶紧|先|轻轻)?(?:把|将)([^，。！？\n]{2,28}?)(?:轻轻|重重|小心地|顺手|慢慢|直接)?(?:推|送|递|端|放|扔|丢|交|转交|抬|藏|塞|装|带|拉|挪|移|撕|摔|夹|扣|折|扛|提|拍|收|拎|举|拿|搁|锁|解开|打开)/gu
+    )) {
+      const object = m[1].replace(
+        /(?:[一那这][个张只枚碗杯把颗件瓶支根条片本]|自己的|手中的|手里的|面前的)/g,
+        ''
+      );
+      const key = object.slice(-2);
+      if (
+        key.length === 2 &&
+        !actions.some((v) => v.includes(key) && /我|把|将|递|推|抓|拉|拿|送|给/.test(v))
+      )
+        return '玩家并没有对这件东西做出这个动作。只写角色自己的反应，不替玩家行动。';
+    }
+  }
   const offered = [
     c.text,
     ...s.turns
@@ -225,7 +247,7 @@ export function stepsBack(c: Command) {
   );
 }
 export function pacing(s: Save, c: Command, tail: Turn[] = s.turns.slice(-4)) {
-  const tired = repeatFocus(tail);
+  const tired = repeatFocus(tail, s);
   const staticSet = tail.length === 4 && tail.every((t) => t.location === s.location);
   const overExplained = tail.slice(-3).filter((t) => examining(t.scene.action)).length >= 2;
   const intervention =
@@ -313,6 +335,33 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
   )
     return '正文里夹了未设定的外语单词。请用自然中文重写这一幕';
   if (c.kind === 'quiet' && scene.line) return '此刻玩家只想安静，line 必须为空';
+  const persona = [s.seed.persona, s.book.voice, s.seed.limits].join('。');
+  if (
+    /(?:不|拒绝|禁止|避免)[^，。]{0,12}(?:出气|破坏|毁坏|损坏|砸东西|威胁|恐吓|拿人撒气|暴力|粗暴)/.test(
+      persona
+    ) &&
+    /(?:我|就|小心|信不信|敢)[^，。！？]{0,5}(?:把|将)你[^，。！？]{1,12}(?:拆|砸|烧|摔|扔|撕|毁|炸)|(?:拆|砸|烧|摔|扔|撕|毁|炸)(?:了|掉|光)?你(?:的|家|这|那)/.test(
+      scene.line
+    ) &&
+    !/不会|不能|怎么会|不想|不许|绝不|不该|才不|哪能|从不/.test(scene.line)
+  )
+    return '这样的要挟违背了她的性格或玩家界限。留住她说话的脾气，把笑点放在自己身上。';
+  if (s.remote && scene.line) {
+    // Distinguish a vocative ("妈，…") from talking about someone
+    // ("我妈今天…"). A family role or nickname can be player-authored.
+    const role = scene.line.match(
+      /(?:^|[。！？…])\s*(姐姐?|哥哥?|妈妈?|爸爸?|妹妹|弟弟|外婆|奶奶|爷爷|外公)[，、。！]/
+    )?.[1];
+    if (
+      role &&
+      s.book.cast.some((v) => v.includes(role)) &&
+      ![s.seed.player, s.seed.playerRole, s.seed.relation, s.book.relation, c.text].some((v) =>
+        v.includes(role)
+      ) &&
+      !s.turns.some((t) => !isMuted(s, t.id) && t.text.includes('叫我' + role))
+    )
+      return '收件人是玩家本人，称呼却写成了另一名配角。只给玩家发消息，不用亲属称呼。';
+  }
   if (
     c.kind === 'act' &&
     !s.remote &&
@@ -324,7 +373,15 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
   if (agency) return agency;
   // Deliberately reciting a name, address or time the player requested is
   // allowed to use the exact original words. No scene action may be replayed.
-  if (quoting && !scene.action && c.kind === 'talk' && scene.line) return '';
+  if (quoting && !scene.action && c.kind === 'talk' && scene.line) {
+    if (
+      norm(scene.line).length >= 8 &&
+      !/原话|原文|字不差|复述|再说|再念|怎么说|原句|哪一句|说了什么|念了什么|那句话/.test(c.text) &&
+      s.turns.slice(-40).some((t) => !isMuted(s, t.id) && norm(t.scene.line) === norm(scene.line))
+    )
+      return '回答玩家的问题，不能把完整的旧台词再说一遍。只取必要的事实。';
+    return '';
+  }
   if (s.remote) {
     if (solo(s, c)) {
       if (
@@ -371,7 +428,7 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
     return '玩家并未选择行动，只描写角色，不给玩家安排行为';
   if (examining(scene.action) && recent.filter((t) => examining(t.scene.action)).length >= 2)
     return '已经重复观察或解释。禁止再出现任何检查、发现、注视。让一个人做完一件事';
-  const repeated = repeatFocus([...recent.slice(-2), { scene }]);
+  const repeated = repeatFocus([...recent.slice(-2), { scene }], s);
   if (repeated.length >= 2 && !followThrough.test(scene.action) && c.kind !== 'talk')
     return '连续三幕围绕同一批线索。结清现有动作，让另一个人或地点产生实质变化';
   const sentences = prose
@@ -392,13 +449,21 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
   const chunks = Array.from({ length: Math.max(0, dialogue.length - 8) }, (_, i) => dialogue.slice(i, i + 9));
   if (recent.some((t) => chunks.some((k) => norm(t.scene.line).includes(k))))
     return '沿用了上次的整段说法，换一种表达，不要重复同一个梗';
-  const longQuotes = Array.from(grams(dialogue, 12)).filter((w) => !norm(c.text).includes(w));
+  const playerWords = norm(c.text);
+  const longQuotes = Array.from(grams(dialogue, 9)).filter((w) => !playerWords.includes(w));
   if (
     longQuotes.length &&
-    s.turns.slice(-40).some((t) => {
+    s.turns.slice(-140).some((t) => {
       if (isMuted(s, t.id)) return false;
       const old = norm(t.scene.line);
-      return longQuotes.some((w) => old.includes(w));
+      // Short shared clauses catch a repeated punchline with a new ending.
+      // Don't ban incidental shared names or a repeated place in a new scene.
+      const matches = longQuotes.filter((w) => old.includes(w));
+      if (!matches.length) return false;
+      if (t.location !== s.location && matches.length < 4 && similarity(dialogue, old) <= 0.46) return false;
+      return matches.some(
+        (w) => ![s.book.name, s.seed.player, ...s.places].some((name) => norm(name).includes(w))
+      );
     })
   )
     return '前几天说过整句完全相同的话。别在旧句后面加个问题，直接回答玩家眼前的事情。';

@@ -1,8 +1,9 @@
 import { windows } from './calendar.ts';
-import { atDoor } from './commands.ts';
+import { atDoor, leftScene } from './commands.ts';
 import { effectContext } from './effects.ts';
 import { isMuted } from './memory.ts';
 import { objectHistory } from './objects.ts';
+import { carried, custodyIssue } from './inventory.ts';
 import type { Save, Command, Scene } from './types.ts';
 
 /** Test concrete interactions only. Mentioning, watching or remembering
@@ -114,7 +115,7 @@ export function fixtures(s: Save, c: Command) {
         /^(?:里|内|中)?的?(?:那(?:台|座|个|架|扇|口)|一(?:台|座|个|架|扇|口))?([\p{Script=Han}]{2,7}?)(?:里面|旁边|里|内|旁|边缘|底下|下方|上方|门口|顶部|深处)/u
       )?.[1];
       if (!noun || /自己|或者|还是|公寓|城市|希望|如果|手臂|口袋|面前|身边|朋友|另一/.test(noun)) continue;
-      if (s.location.includes(noun) || s.items.some((x) => x.label.includes(noun))) continue;
+      if (s.location.includes(noun) || carried(s).some((x) => x.label.includes(noun))) continue;
       if (
         !/房|阁|门|柜|床|墙|柜|梯|台|屋|亭|塔|池|井|钟|碑|缸|炉|桥|船坞|仓库|管道|水箱|车间|窗|机器|机房|仪器|水槽|大树|石像|琴|风车/.test(
           noun
@@ -190,6 +191,10 @@ export function stage(s: Save, c: Command) {
   const gone = departures(c.text);
   return {
     在这里完成: s.location,
+    上一幕离场:
+      last && last === s.turns.at(-1) && leftScene(s, last)
+        ? '对方刚刚离开了。别让她继续坐在原处。重逢、追上或回头需合乎这次的行动。'
+        : undefined,
     延续至今的变化: effectContext(s, c),
     门口: atDoor(s, c) ? '玩家在门槛外，能否进屋须由主人回应。未入内看不到室内情形。' : undefined,
     物件去向: objectHistory(s),
@@ -225,6 +230,24 @@ export function outOfFrame(s: Save, action: string) {
   for (const place of s.places) {
     if (place === s.location || s.location.includes(place) || place.length < 2) continue;
     const region = place.split('的')[0];
+    const structure = place.match(
+      /(?:^|的)(?:老|新|旧)?([\p{Script=Han}]{1,5}(?:塔|楼|桥|台|阁|坝|殿|亭|馆|站))(?:顶|平台|天台|顶楼|屋顶|楼顶)$/u
+    )?.[1];
+    if (
+      structure &&
+      !s.location.includes(structure) &&
+      s.places.filter((p) => p.includes(structure)).length === 1 &&
+      !/望向|看(?:向|着|见)|远处|那边|从前|倒影|窗外|照片|画里|隔着|回忆|离开|远远/.test(action) &&
+      action.split(/[，。！？；\n]/).some((part) => {
+        const [before, after] = part.split(structure);
+        return (
+          after &&
+          /^(?:的)?(?:平台|栏杆|顶上|天台|顶部|屋顶)/.test(after) &&
+          /(?:站|蹲|坐|落|堆|覆盖|积满|铺满|回|走|来到|抵达|守)在?了?$/.test(before)
+        );
+      })
+    )
+      return true;
     const references = [
       place,
       place.slice(-3),
@@ -265,6 +288,8 @@ export function outOfFrame(s: Save, action: string) {
 export function settingIssue(s: Save, c: Command, p: Scene) {
   const action = p.action.replace(/[「“][^」”]*[」”]/gu, '');
   if (!action) return '';
+  const ownership = custodyIssue(s, c, p);
+  if (ownership) return ownership;
   const wrongFixture = fixtureIssue(s, c, action);
   if (wrongFixture) return wrongFixture;
   if (outOfFrame(s, action))

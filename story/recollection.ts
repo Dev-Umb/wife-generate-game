@@ -1,13 +1,14 @@
 import { countedObjects, declarativeText, grams, isMuted, norm, recall, recollectionDay } from './memory.ts';
 import { FormatError, type Model } from './model.ts';
 import { timeOf, type Command, type Emotion, type Save, type Turn } from './types.ts';
-import { matchesSubject, namingSubject } from './testimony.ts';
+import { disputesScene, matchesSubject, namingSubject } from './testimony.ts';
 
 /** Reserve the small answer context for questions about joint experience.
  * “昨天我去了海边。今天去不去？” still needs an actual decision. */
 export function asksForEvent(s: Save, c: Command) {
   if (
     c.kind !== 'talk' ||
+    disputesScene(c.text) ||
     /你猜|猜猜|以后想|假设|要不要|可不可以|愿意吗|更正|先别说|别告诉|怎么办|该怎么|你会怎么|怎么才能|怎么才好|怎么做才|怎么用|怎么去|要怎么|假如|如果明天/.test(
       c.text
     )
@@ -429,6 +430,9 @@ export async function missingMemory(model: Model, s: Save, c: Command, signal?: 
           ? sources.find((p) => p.text.includes(word))
           : undefined;
       const admits =
+        /没(?:有)?(?:在场|看到|看过|瞧见|见着|跟去|跟着|赶上|听到)|我(?:那时|当时|又|可)?(?:不在|没在|没去|哪(?:儿|里)?知道|怎么(?:会|能)知道)|没(?:给我看|告诉我)|不敢乱猜/.test(
+          line
+        ) ||
         /不知道|记不|不记|想不起|没想起|想不出|忘(?:啦|掉|了|光|记)|不清楚|没印象|没见过|没看见|没听过|没听清|不晓得|没把握|不确定|没听说|说不上|没看清|不敢猜|没记住|想不大起|没记清|不太记|还真不|提醒我|提示|提个醒|再说一遍|再讲一次|给点线索/.test(
           line
         );

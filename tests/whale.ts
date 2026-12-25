@@ -2,22 +2,14 @@
  * expected lines. The last four scenes are played on one continuous save. */
 import assert from 'node:assert/strict';
 import { whale, until, input } from './whale-session.ts';
-import { createModel, localDefaults } from '../story/model.ts';
+import { readerModel } from './reader-model.ts';
 import { command, lastTurn, type Command, type Save } from '../story/types.ts';
 import { play } from '../story/engine.ts';
 import { settlement } from '../story/continuity.ts';
 import { checkWish } from '../story/wish.ts';
 import { proposal } from './fixtures.ts';
 
-const base = createModel(localDefaults);
-const model: typeof base = {
-  label: base.label,
-  async ask(t, signal) {
-    const r = await base.ask(t, signal);
-    if (process.env.STORY_TRACE) console.log(t.name, JSON.stringify(r));
-    return r;
-  },
-};
+const model = readerModel();
 const run = (name: string) => process.argv.length < 3 || process.argv.slice(2).includes(name);
 async function go(s: Save, c: Command) {
   const out = await play(s, c, model),

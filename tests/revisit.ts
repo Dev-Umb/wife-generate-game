@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { archiveText, restoreArchive } from '../services/archive.ts';
-import { createModel, localDefaults } from '../story/model.ts';
+import { readerModel } from './reader-model.ts';
 import { command, isClosed, lastTurn } from '../story/types.ts';
 import { limitsIssue } from '../story/constraints.ts';
 import { play, sceneTask } from '../story/engine.ts';
@@ -12,15 +12,7 @@ import { boundaries } from '../story/commitments.ts';
 import { settlement } from '../story/continuity.ts';
 import { episodeText } from '../story/memory.ts';
 
-const base = createModel(localDefaults);
-const model: typeof base = {
-  label: base.label,
-  async ask(t, signal) {
-    const res = await base.ask(t, signal);
-    if (process.env.STORY_TRACE) console.log(t.name, JSON.stringify(res));
-    return res;
-  },
-};
+const model = readerModel();
 const s = restoreArchive(readFileSync(new URL('./data/market-day7.json', import.meta.url), 'utf8'));
 const b = s.book;
 const original = archiveText(s);

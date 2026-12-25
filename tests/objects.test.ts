@@ -25,6 +25,16 @@ test('look up actual losses, not suggestions, private notes or unordered plans',
   assert.equal(objectHistory(s), undefined);
 });
 
+test('the spent charge and its container are distinct in the same grounded record', async () => {
+  const s = fresh();
+  append(s, command('act'), proposal({ action: '未央打开手电筒，光亮越来越弱，直到电量耗尽。', line: '' }));
+  const model = fake(() => ({ source: '1', item: '手电筒', use: '她拎起手电筒', result: 'same' }));
+  assert.equal(
+    await objectIssue(model, s, command('act'), proposal({ action: '她拎起手电筒去找新电池。', line: '' })),
+    ''
+  );
+  assert.ok(model.requests.length);
+});
 test('using an already lost object needs two original passages, and can be explained by retrieval', async () => {
   const s = fresh(),
     c = command('act');

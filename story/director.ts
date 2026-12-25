@@ -15,6 +15,7 @@ import {
 } from './timeline.ts';
 import { boundaries } from './commitments.ts';
 import { objectHistory } from './objects.ts';
+import { carried } from './inventory.ts';
 import { excludedTopic, limitsIssue, prerequisite, witnesses } from './constraints.ts';
 import { proxyRequest } from './calendar.ts';
 import { restingTopics, containsTopic } from './attention.ts';
@@ -219,7 +220,9 @@ export function canon(s: Save) {
       .filter((t) => t.state !== 'open' && !isMuted(s, t.source))
       .slice(-6)
       .map((t) => [t.text, t.state, t.resolution]),
-    随身物品: s.items.slice(-10).map((i) => i.label),
+    随身物品: carried(s)
+      .slice(-10)
+      .map((i) => i.label),
     已共同知道: s.known.slice(-5),
   };
 }

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { turningPoints } from '../story/arc.ts';
 import { effects } from '../story/effects.ts';
+import { carried } from '../story/inventory.ts';
 import { lastVisits, original } from '../story/memory.ts';
 import {
   ArrowUpRight,
@@ -47,6 +48,7 @@ export function World({ s, tab, close, send, amend, sketch }: Props) {
   const { run } = useGame();
   const locked = isClosed(s);
   const visits = React.useMemo(() => lastVisits(s), [s]);
+  const inventory = React.useMemo(() => carried(s, 'player'), [s]);
   const changes = React.useMemo(() => effects(s).slice(-6).reverse(), [s]);
   const b = s.book;
   const last = lastTurn(s);
@@ -284,10 +286,10 @@ export function World({ s, tab, close, send, amend, sketch }: Props) {
       )}
       {page === 'items' && (
         <>
-          {!s.items.length && (
+          {!inventory.length && (
             <p className="hint">行囊还是空的。只有在故事里真正交到你手里的东西才会收进来。</p>
           )}
-          {s.items.map((i) => (
+          {inventory.map((i) => (
             <article key={i.id} className="entry">
               <h3>{i.label}</h3>
               {i.image && <img className="item-photo" alt={i.label} src={i.image} />}

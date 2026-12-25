@@ -1,6 +1,7 @@
 import type { Save, Seed, Book } from '../story/types.ts';
 import { emptySeed, newId, weekOf } from '../story/types.ts';
 import { newSave } from '../story/engine.ts';
+import { recoverReceipts } from '../story/inventory.ts';
 import type { GameState } from '../types.ts';
 
 const name = 'AfterSevenLibrary';
@@ -26,7 +27,7 @@ export async function books(): Promise<Save[]> {
     const req = tx.objectStore(storeName).getAll();
     tx.oncomplete = () => {
       conn.close();
-      resolve(req.result.sort((a, b) => b.updated - a.updated));
+      resolve(req.result.map(recoverReceipts).sort((a, b) => b.updated - a.updated));
     };
     tx.onabort = () => {
       conn.close();
