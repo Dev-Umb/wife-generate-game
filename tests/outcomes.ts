@@ -55,4 +55,24 @@ await judge(letter, '趁慢信筒还没升空，迟棠把写给一年后自己�
 await judge(letter, '闻秋把自己的信投入慢信筒。迟棠让开一步。', '明年再见。', false);
 await judge(letter, '她把写给自己的信举到了慢信筒的投口。', '再等一会。', false);
 await judge(letter, '迟棠把信收回衣兜。', '算了，改天再投。', false);
+const purchase = fresh();
+purchase.book.name = '千粒';
+purchase.goal = '我想攒够钱买那台二手放映机，周末在通风井旁放场露天摔跤赛录像。';
+purchase.criterion = {
+  goal: purchase.goal,
+  necessary: '她已支付款项并取回该二手放映机',
+  insufficient: '她存够了钱但尚未购买放映机',
+};
+await judge(
+  purchase,
+  '千粒将放映机搬至通风井旁，接通地热电源，调试镜头焦距，等待周末的摔跤录像开场。',
+  '这光影调得刚好，就像老伙计重逢，不用多说话。',
+  false
+);
+await judge(
+  purchase,
+  '千粒付清了尾款，抱着买下的二手放映机走出店门。',
+  '今天周六，我在通风井旁放完了第一场露天摔跤赛录像。',
+  true
+);
 assert.deepEqual(mismatches, [], 'incorrect goal verdicts');

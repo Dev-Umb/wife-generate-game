@@ -273,6 +273,17 @@ dialog.playback {
 .stage.story-stage.illustrated .light {
   display: none;
 }
+/* A landscape illustration behind a phone-sized page can crop away
+   one of two speakers. Give it the area above the prose. */
+@media (max-aspect-ratio: 4/5) {
+  .reader:not(.art-only) .stage.story-stage.illustrated .land {
+    height: 61%;
+    mask-image: linear-gradient(black 68%, transparent);
+  }
+  .reader.art-only .stage.story-stage.illustrated .land {
+    object-fit: contain;
+  }
+}
 .reader .add-art {
   position: absolute;
   right: var(--edge);

@@ -89,13 +89,49 @@ export function turningPoints(s: Save) {
   });
 }
 
+/** After yesterday's attempt there can be a second, personal thread.
+ * A blank morning may pick up that exchange. Being together, taking a
+ * break or arranging to meet never counts as achieving the wish. This
+ * permission expires when a whole day passes without another attempt. */
+export function afterAttempt(s: Save, c: Command) {
+  if (c.kind !== 'advance' || (!c.follow && !s.remote) || c.alone || c.text || c.destination || settlement(s))
+    return;
+  const last = turningPoints(s).at(-1);
+  if (!last || last.day !== s.day - 1) return;
+  const at = s.turns.findIndex((t) => t.id === last.id);
+  const exchange = s.turns
+    .slice(at + 1)
+    .reverse()
+    .find(
+      (t) =>
+        t.day === last.day &&
+        t.remote === s.remote &&
+        !isMuted(s, t.id) &&
+        !!t.text &&
+        !!t.scene.line &&
+        (s.remote
+          ? t.kind === 'talk'
+          : /一起|一块|同去|喜欢|不想|留给|陪|听你|请你|替你|对不起|舍不得|在乎|没关系|你自己|跟你|给你|谢谢|担心|想你|见面|希望|不要/.test(
+              t.text
+            ))
+    );
+  if (!exchange) return;
+  return {
+    昨天已经做过: last.quote,
+    后来玩家说: exchange.text,
+    你当时的回答: exchange.scene.line,
+    现在相遇的地方: s.remote ? '仍然分开，只能发送消息，不能看见对方。' : s.location,
+    要求: '让昨天的一次相处影响你今天的选择。之前的拒绝仍是拒绝。允许改变主意，但别声称两人已经约好了。不要重演昨天的动作，不要把她的工作道具强搬到这里。',
+  };
+}
+
 /** The scene budget is a request for a choice, never an appointment for
  * a particular plot event. Deliberate digressions and quiet time win. */
 export function initiative(s: Save, c: Command) {
   if (solo(s, c) || changesSubject(c) || skipsTime(c.text) || settlement(s) || changedCircumstance(s, c))
     return false;
   if (finalWindow(s, c) || stageRequest(s, c)) return false;
-  if (arrivalBeat(s, c)) return false;
+  if (arrivalBeat(s, c) || afterAttempt(s, c)) return false;
   if (['act', 'continue', 'resolve'].includes(c.kind) || stepsBack(c)) return true;
   const last = turningPoints(s).at(-1);
   const stagnant = s.day - (last?.day ?? s.day - dayOf(s.day) + 1) >= 2;
@@ -111,7 +147,7 @@ export function initiative(s: Save, c: Command) {
 export function arrivalBeat(s: Save, c: Command) {
   // An earlier promise may take precedence at the chosen starting place.
   if (c.kind === 'continue' && c.destination && !s.remote) return true;
-  return c.kind === 'advance' && !!c.text && !s.remote && !!travelInProse(s, c);
+  return c.kind === 'advance' && !!c.text && !s.remote && (!!c.destination || !!travelInProse(s, c));
 }
 
 export function slices(scene: Scene) {

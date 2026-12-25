@@ -1,4 +1,5 @@
 import { command, type Save, type Command, type Turn } from './types.ts';
+import { FormatError, type Model } from './model.ts';
 
 const pronouns = (s: Save) =>
   s.seed.reference && s.seed.reference !== '姓名' ? [s.seed.reference] : ['她', '他'];
@@ -259,7 +260,8 @@ export function atDoor(s: Save, c: Command) {
 /** Resolve only explicit player movement. The last move wins, but a short
  * place name (e.g. "画室" in "桥上的画室") must have a unique referent.
  * No generative inference here: an invitation is not a trip. */
-export function travelInProse(s: Save, c: Command) {
+type Purpose = { place: string; route: string; rest: string };
+export function travelInProse(s: Save, c: Command, pending?: Purpose[]) {
   if (!['talk', 'advance', 'leave', 'act', 'quiet'].includes(c.kind) || !c.text) return;
   const clauses = plain(c.text).split(/[。！；!;\n]/);
   let found: string | undefined;
@@ -270,7 +272,15 @@ export function travelInProse(s: Save, c: Command) {
     let playerSubject = false;
     for (const fragment of clause.split(/[，,]/)) {
       if (future.test(fragment) || /[?？]|[吗呢吧]$/.test(fragment.trim())) break;
-      const spoken = fragment.trim().replace(sceneTime, '');
+      let spoken = fragment.trim().replace(sceneTime, '');
+      // Compound subjects convey the player's movement. They cannot
+      // silently end a separation, or turn quoted speech into a trip.
+      if (!s.remote) {
+        const together = spoken.match(/^我(?:跟着?|和|同|与)/)?.[0];
+        const partner = together && companion(s).find((p) => spoken.startsWith(together + p));
+        if (together && partner) spoken = '我们' + spoken.slice(together.length + partner.length);
+        spoken = spoken.replace(/^我们(?:俩|两个)?(?:一起|一块儿?|一道)?/u, '我们');
+      }
       if (/^我(?!们?的)/.test(spoken)) playerSubject = true;
       else if (/^(?:她|他|它|大家|你)/.test(spoken) || (s.book.name && spoken.startsWith(s.book.name)))
         playerSubject = false;
@@ -308,7 +318,7 @@ export function travelInProse(s: Save, c: Command) {
         (!/我|轮到|今天|^(?:前往|走进|走到|来到|抵达)/.test(fragment) &&
           !(
             playerSubject &&
-            /^(?:然后|终于|随后|已经|再|直接|先|就)?(?:到了|回到|抵达|走到|去了?|赶到)/.test(movement)
+            /^(?:然后|终于|随后|已经|再|直接|先|就)?(?:到了?|回到|抵达|走到|去了?|赶到)/.test(movement)
           ))
       )
         continue;
@@ -329,9 +339,55 @@ export function travelInProse(s: Save, c: Command) {
         })
         .sort((a, b) => b.matched - a.matched);
       if (matches.length && matches[0].matched !== matches[1]?.matched) found = matches[0].place;
+      if (!found && pending && !matches.length) {
+        const place = s.places.filter((p) => text.startsWith(p)).sort((a, b) => b.length - a.length)[0];
+        const rest = place && text.slice(place.length);
+        if (
+          !rest ||
+          rest.length > 54 ||
+          place === s.location ||
+          /^(?:的|边|附近|旁|那边|对面|前|后|门|外|方向|那条|隔壁|楼|上面|下面|左|右|路|途中|时|之前|以前|以后|之后|的话|好|行|怎么|吗|能|可以)/.test(
+            rest
+          )
+        )
+          continue;
+        pending.push({ place, route: spoken, rest });
+      }
     }
   }
   return found;
+}
+
+/** An uncommon verb right after a mapped place might be an activity
+ * there, or a continuation of a different place name. Only ask about
+ * an explicit journey that passed the subject/time/quotation filters.
+ * The reader cannot supply a location or expand the map. */
+export async function resolveTravel(s: Save, c: Command, model: Model, signal?: AbortSignal) {
+  const choices: Purpose[] = [];
+  const found = travelInProse(s, c, choices);
+  if (found || !choices.length) return found;
+  const { place, route, rest } = choices.at(-1)!;
+  try {
+    const result = await model.ask<{ activity: string; destination: 'here' | 'other' }>(
+      {
+        name: 'arrival',
+        temperature: 0.05,
+        maxTokens: 100,
+        instruction:
+          '判断当前玩家是否已前往给出的完整地点做某事。只有地名后紧接在当地做的动作，才选 here 并摘出该动作。地名只是另一个地址的一部分、谈到、准备、经过、邀请、疑问或不确定时选 other。不能增写。',
+        data: { 原文片段: route, 地图地点: place },
+        fields: {
+          activity: '逐字摘录地名之后在此地做什么，以动词开头，否则空',
+          destination: { one: ['here', 'other'] },
+        },
+      },
+      signal
+    );
+    if (result.destination === 'here' && result.activity.length >= 2 && rest.startsWith(result.activity))
+      return place;
+  } catch (error) {
+    if (!(error instanceof FormatError)) throw error;
+  }
 }
 
 /** Free prose with a second action is still delivered to the writer intact. */

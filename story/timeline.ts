@@ -231,6 +231,29 @@ export const elapsedDirection = (text: string) =>
       ? '时间已跨到玩家所说的结束点。只写结束后的一刻，第一句直接点明活动已结束，然后写角色自己的决定及后果。省略开场和过程。给角色留的东西不能转给玩家。旁白不写玩家的行动，台词不能再催人开始这项活动。'
       : undefined;
 
+const missingEnd = '缺少时间已经跨过的证据。请直接从这项活动「结束后」写起，在旁白中点明已经结束。';
+
+// A reader may supply the cut themselves. Retain only a literal, impersonal
+// endpoint. This says nothing about attendance or completing a personal goal.
+export function carryTimeCut(text: string, action: string, line: string) {
+  if (!action || timeIssue(text, action, line) !== missingEnd) return action;
+  const prose = text.replace(/[“「『‘"]([^”」』’"\n]*)[”」』’"]/gu, ' ');
+  for (const sentence of prose.split(/[。！!；\n]/)) {
+    if (!skipsTime(sentence) || /[?？]|打算|准备|希望|计划|假设|万一|不等|不想|要等|明天|下次/.test(sentence))
+      continue;
+    const marker = sentence.match(
+      /(?:坐到|听到|等到|待到|留到|直到|快进到|跳到)((?:《[^《》\n]{1,24}》)?[\p{Script=Han}]{0,12}(?:结束|散场|落幕|走完))(?=了?(?:后|以后|之后)?(?:$|[，,、]))/u
+    )?.[1];
+    if (!marker) continue;
+    const event = marker.replace(/《[^》]+》/gu, '');
+    if (/你|我|他|她|它|人|大家|完成|成功|终于|没|不|等|如果|要是|假如|看完/.test(event)) continue;
+    if (event.endsWith('走完') && !/(?:字幕|演职员表|名单)走完$/.test(event)) continue;
+    if (event === '结束') continue;
+    return marker + '后，' + action;
+  }
+  return action;
+}
+
 export function timeIssue(text: string, action: string, line: string) {
   if (!skipsTime(text)) return '';
   if (
@@ -251,18 +274,18 @@ export function timeIssue(text: string, action: string, line: string) {
   )
     return '时间已经越过结束点。请点明事件已经结束，再写此刻的后果。';
   if (
-    /(?:看|演|读|唱|听|播|打|吃|做|跑|走)完|散场|结束|落幕|演职员表/.test(text) &&
-    !/散场|片尾|结束|(?:看|演|读|唱|听|播|放|赛|打|吃|做|跑|走|写|忙|跳|讲)完|字幕|演职员表|落幕|终场|打烊|闭店|收场|谢幕|退场|离场|清场|曲终|空场|走光|收摊|返程|结局|中途离|看罢|散去|告终|尾声/.test(
-      action + line
-    )
-  )
-    return '缺少时间已经跨过的证据。请直接从这项活动「结束后」写起，在旁白中点明已经结束。';
-  if (
     /(?:准备|等着|等待|还没|还未|正要|即将|就要|没开始|未开始|还没到).{0,9}(?:开场|开始|放映|上台|出发|启程|片头)|(?:等|一会儿|马上).{0,8}(?:开场|开始|看电影|开演)|片头亮起|银幕亮起前/.test(
       action + line
     )
   )
     return '玩家明确要求时间跨到活动结束。开场和准备阶段已经过去，直接写结束后的后果。';
+  if (
+    /(?:看|演|读|唱|听|播|打|吃|做|跑|走)完|散场|结束|落幕|演职员表/.test(text) &&
+    !/散场|片尾|结束|(?:看|演|读|唱|听|播|放|赛|打|吃|做|跑|走|写|忙|跳|讲)完|字幕|演职员表|落幕|终场|打烊|闭店|收场|谢幕|退场|离场|清场|曲终|空场|走光|收摊|返程|结局|中途离|看罢|散去|告终|尾声/.test(
+      action + line
+    )
+  )
+    return missingEnd;
   return '';
 }
 export function phaseShift(tail: Turn[], text: string) {

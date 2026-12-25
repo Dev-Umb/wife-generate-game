@@ -6,7 +6,7 @@ import { isMuted } from './memory.ts';
 import { activePlan, containsTopic, restingTopics } from './attention.ts';
 import { skipsTime, elapsedDirection, lifeEvents, currentInterests } from './timeline.ts';
 import type { Model } from './model.ts';
-import { initiative, agencyContext, arrivalBeat } from './arc.ts';
+import { initiative, agencyContext, arrivalBeat, afterAttempt } from './arc.ts';
 import { stage } from './setting.ts';
 
 interface Beat {
@@ -191,6 +191,7 @@ export function planBeat(model: Model, s: Save, c: Command, signal?: AbortSignal
                     t.scene.line,
                   ]),
                   她的私下打算: done && !today ? undefined : activePlan(s, resting),
+                  另一条可推进的线: afterAttempt(s, c),
                   当前输入: c.text,
                 }),
       fields: {

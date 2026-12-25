@@ -44,6 +44,7 @@ import {
 import { testimony, missingAnswer, recallLine, disputesScene } from './testimony.ts';
 import { asksForEvent, recallEvent, missingMemory } from './recollection.ts';
 import {
+  carryTimeCut,
   elapsedDirection,
   expressedPeriod,
   knownPlace,
@@ -57,7 +58,7 @@ import {
 import {
   atDoor,
   solo,
-  travelInProse,
+  resolveTravel,
   parting,
   messaging,
   soloPrefix,
@@ -89,6 +90,7 @@ import { departures, outOfFrame, restoredAfterDeparture, fixtureIssue, fixtures 
 import {
   agencyContext,
   initiative,
+  afterAttempt,
   turningPoints,
   noMovement,
   reconsider,
@@ -485,7 +487,7 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
       ? {
           ...fields,
           action: { one: [''] },
-          line: '角色本人发给玩家的简短消息。只写会发出去的原话，直接回应一件事后收笔，15至38字。',
+          line: '本人发给不在场的玩家的消息。只说近况、直接回应或约时间。不能当面递物，不叫对方接过或品尝眼前的东西。15至38字。',
           item: { one: [''] },
         }
       : dialogue
@@ -1044,7 +1046,9 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
       这是自己还在学着面对的事: settlement(s)?.scene.goalProof || s.goal,
       世界规则: facts.不可改写,
       约定和界限: [facts.仍有效的玩家约定或限制, facts.明确不可公开],
-      场合: s.remote ? '私人消息，只能读到玩家说的话' : s.location,
+      场合: s.remote
+        ? '双方相隔两地，发给玩家的私人消息。只能读到玩家说的话，双方不能当场交接物件。'
+        : s.location,
       较早经历:
         help.kind === 'question' || help.kind === 'repair'
           ? undefined
@@ -1052,7 +1056,7 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
       最近发生: recentTurns(s)
         .slice(-3)
         .map((t) =>
-          help.kind === 'question' || help.kind === 'repair'
+          (help.kind === 'question' && !('recipient' in help)) || help.kind === 'repair'
             ? [t.text, t.scene.line]
             : [t.text, t.scene.action, t.scene.line]
         ),
@@ -1162,7 +1166,12 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
       状态: '本人的愿望是否全部做到。achieved 全部完成，released 明确放弃，deferred 明确延至下周或以后，advanced 途中，open 未达成。',
     };
     task.data = input;
-    if (!s.remote) {
+    if (s.remote) {
+      task.fields.line =
+        '只写你给「' +
+        s.seed.player +
+        '」的一条消息。用“我”报告自己为心愿尝试之后发生的具体变化或代价。不要对配角说话，不让玩家当场拿东西。两句话，48字内。';
+    } else {
       // Lead with the action. A quip written first can pull the whole
       // scene back to yesterday's joke or the player's occupation.
       const { action: _, line: __, ...rest } = task.fields;
@@ -1249,10 +1258,26 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
       };
     }
   }
+  const social = afterAttempt(s, c);
+  if (social) {
+    task.data = { ...(task.data as object), 昨天的余波: social };
+    if (s.remote)
+      task.fields.line =
+        '只给「' +
+        s.seed.player +
+        '」发一条私人消息。你还想和这个人说什么？先接续昨晚的话题，说说你的新想法或今天这边的变化。不能看见对方或当场交接，别招呼其他人。';
+    task.instruction +=
+      '\n昨天已经有过一次尝试。今天可以让两个人的关系发生可见的变化，给一句真心话或做一件平常做不到的事。让她本人先行动或开口，不需要有顾客、旁观者或新道具。不得把陪伴或已经发生的事算作新的目标进展。';
+  }
   const continuity = effectContext(s, c);
-  if (!guest && directOffer(c))
+  if (!guest && directOffer(c)) {
+    const offer = c.text
+      .match(/[^。！？!?“”「」\n]*(?:一起|一块|陪我|跟我|和我|随我|约会)[^。！？!?“”「」\n]*[?？]/gu)
+      ?.at(-1);
+    if (offer) task.data = { ...(task.data as object), 眼前等你表态的邀约: offer };
     task.instruction +=
       '\n玩家在发出邀请。先让人听懂本人的意愿，接受、拒绝、犹豫、提出条件或改约都可以。不要只评价邀约中的玩笑或姓名。';
+  }
   let issue = '';
   for (let attempt = 1; attempt <= 3; attempt++) {
     signal?.throwIfAborted();
@@ -1425,6 +1450,9 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
       if (!issue && personalHelp) issue = incompleteReply(c, proposal);
       if (issue) continue;
       proposal.line = varyAddress(s, c, proposal.line);
+      if (jumping && !s.remote && !guest) {
+        proposal.action = carryTimeCut(c.text, proposal.action, proposal.line);
+      }
       verifyAnchors(s, c.text, proposal);
       groundChange(proposal);
       issue = continuityIssue(proposal, s, c);
@@ -1706,7 +1734,8 @@ export async function play(
   )
     next.remote = true;
   if (c.kind === 'meet') next.remote = false;
-  const arrival = travelInProse(next, c);
+  const arrival = await resolveTravel(next, c, model, signal);
+  if (arrival && c.kind === 'advance') c = { ...c, destination: arrival };
   if ((arrival || c.kind === 'move') && privateArrival(s, c, arrival || c.destination)) {
     next.remote = true;
     if (!sent) c = { ...c, alone: true };

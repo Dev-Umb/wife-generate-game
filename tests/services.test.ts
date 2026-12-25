@@ -29,6 +29,8 @@ test('schema handles fences, rejects partial values and duplicates and drops une
     hello: '世界',
   });
   assert.throws(() => readObject('{"x":["a","a"]}', { x: list('test', 2, 4) }), FormatError);
+  assert.throws(() => readObject('{"x":["min","max"]}', { x: list('索引', 2, 4) }), FormatError);
+  assert.deepEqual(readObject('{"x":["Max","小宇"]}', { x: list('人名', 2, 4) }), { x: ['Max', '小宇'] });
   assert.throws(() => readObject('[]', { hello: 'test' }), FormatError);
   assert.throws(() => readObject('{"x": "maybe"}', { x: { one: ['no', 'yes'] } }), FormatError);
   assert.deepEqual(readObject('{"ix": 1}', { ix: { one: ['0', '1'] } }), { ix: '1' });

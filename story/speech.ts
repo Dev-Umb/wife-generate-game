@@ -1,5 +1,6 @@
 import type { Command, Save, Scene } from './types.ts';
 import type { Model } from './model.ts';
+import { alternatePast } from './memory.ts';
 
 /** Do this before checking the prose and deriving any facts, so a stage
  * direction is never attributed to the speaker in their memories. */
@@ -108,12 +109,18 @@ export function replyRequest(c: Command) {
   const tail = quotes.at(-1) || c.text;
   const turnBack = /(?:^|[。！…])((?:那|换)?你呢[，,。？?].{1,36}[？?])$/.exec(tail);
   const end = turnBack?.[1] || tail;
+  if (alternatePast(tail) && /[?？]/.test(tail)) return { kind: 'question' as const, words: tail };
   if (
     !/[?？]/.test(end) ||
     /记得|来着|之前|上次|当时|以前|那天|原文|原话|怎么写|在哪儿写|说过|你猜|你还记不记/.test(end)
   )
     return;
   if (turnBack && tail.length > end.length) return { kind: 'question' as const, words: end };
+  const recipient = end.match(
+    /(?:^|[。！…])([^。！?？\n]{0,40}(?:递给|交给|送给|还给|付给|转交给|给了)谁[^。！?？\n]{0,6}[?？])$/
+  )?.[1];
+  if (recipient && !/应该|我该|以后|想要|打算|如果|假如|要是|明天|准备/.test(recipient))
+    return { kind: 'question' as const, words: recipient, recipient: true };
   if (quotes.length < 2) return;
   if (
     !/下次|下回|再说|算了|先不|先别|回头|等会儿|没带|暂且|不用了|不提|不聊|猜错|说错|猜对|说好了/.test(
@@ -129,6 +136,10 @@ export function replyDirection(request: NonNullable<ReturnType<typeof replyReque
     case 'repair':
       return '对方受到伤害，想听你道歉。用自己的话回应那份好意和刚才的伤害。你可以认错，也可以不认同并说明理由。不要反过来替对方道歉。不要顺带替人处理别的事，不把未来的计划当成现在。';
     case 'question':
+      if ('recipient' in request && request.recipient)
+        return '对方在核对刚才提及的交接。直接说清东西到底递给了谁，或说明此前只是玩笑、递错、没递成、没看清。分开传讯时不能真的递给对方。不知道就承认不清楚。别换成另一件东西或谁付的钱。';
+      if (alternatePast(request.words))
+        return '对方邀请你想象一段当年没有发生的人生。以“假如”“那样的话”或“也许”一类假设口吻说出具体画面。不能把它说成真实经历、约定或现在的行动。';
       return '对方已经搁下前一个话题，想听你回答最后的问题。直接说一个具体的内容或理由，可以明确拒答。不要再解释前半段的事。';
     case 'method':
       return '玩家认真向你请教。说一个你自己练习时具体怎么做、哪里有用或没用的细节。听清他想学的是什么。不要拿玩笑、态度、受伤的处理代替做法。尚未学会就如实说自己的尝试，不假装成功或冒充专家。';
@@ -137,7 +148,17 @@ export function replyDirection(request: NonNullable<ReturnType<typeof replyReque
   }
 }
 export function incompleteReply(c: Command, p: Scene) {
-  if (!replyRequest(c)) return '';
+  const request = replyRequest(c);
+  if (!request) return '';
+  if (
+    'recipient' in request &&
+    request.recipient &&
+    !/给|递|交|送|拿|接|收|错|谁|没人|没有|还没|没能|没看|没[人法]|不清|不知|没留意|玩笑|逗|说反|嘴快|不说|秘密|保密|手里/.test(
+      p.line
+    ) &&
+    p.line.length > 12
+  )
+    return '别岔开。答出「给了谁」，或直接说明没有交接、不愿说或无法确认。';
   return /(?:听(?:好|着|好了|吧)|听我说|记住了|我(?:就|这就)?告诉你|说给你听|你且听好|听清楚|我就说一次|好好听|竖起耳朵|认真点听)[了啊啦呀吧哦。！……\s]*$/.test(
     p.line
   )
@@ -176,7 +197,7 @@ export async function offerIssue(model: Model, c: Command, p: Scene, signal?: Ab
       temperature: 0.1,
       maxTokens: 100,
       instruction:
-        '从玩家的话里摘出他在邀请或请求对方做什么。再读回答。答应、用动作回应、拒绝、改约或明确不愿作答都可以。只有完全没有理睬这件事，自顾自说了别的内容，才算 ignored。没有真实邀请，subject 留空。',
+        '从玩家的话里摘出他在邀请或请求对方做什么。再读回答。答应、用动作实际参与、拒绝、改约或明确不愿作答都可以。reluctant 必须真的表达了为难或犹豫。只评价旁边的东西或打趣而未回应，选 ignored。没有真实邀请，subject 留空。',
       data: { 玩家最后的选择: c.text, 角色动作: p.action, 角色回答: p.line },
       fields: {
         subject: '从玩家的话摘出邀约原文，没邀请就留空',

@@ -163,6 +163,36 @@ test('the public indexer cannot see diaries, and a copied private day is rewritt
   assert.doesNotMatch(JSON.stringify(resumed), /错误计划/);
   assert.deepEqual(s, prior);
 });
+test('a standalone diary can repair a world conflict once without committing a rejected plan', async () => {
+  const s = fresh();
+  s.book.law = s.seed.rules = '居住区在地下，禁止到地表。';
+  append(s, command('talk', '去听听歌吧。'), proposal());
+  for (const correctable of [true, false]) {
+    let calls = 0;
+    const m = fake((t) => {
+      if (t.name === 'life') {
+        calls++;
+        if (calls < 3) return { ...journal, index: '', intent: '不应出现的计划' };
+        if (calls === 4 && correctable)
+          return {
+            ...journal,
+            personal: '我偷偷练了一次绕口令，刚说了一半就忍不住咯咯笑起来。',
+            index: '绕口令',
+            keys: ['练习', '绕口令'],
+          };
+        return { ...journal, personal: '我偷偷跑到地表看了一回星星。', index: '偷看夜空' };
+      }
+      if (t.name === 'limits')
+        return { world: calls === 4 && correctable ? 'ok' : 'excluded', conflict: '1' };
+    });
+    const r = await reflect(m, s);
+    assert.equal(calls, 4);
+    assert.equal(r.intent, s.goal);
+    assert.doesNotMatch(JSON.stringify(r), /偷看夜空|偷偷跑到|不应出现的计划/);
+    assert.equal(!!r.personal, correctable);
+    assert.match(JSON.stringify(m.requests.filter((t) => t.name === 'life').at(-1)!.data), /删除.*地表/);
+  }
+});
 test('an indexed long episode reopens its exact transcript; personal/private owners are distinct', () => {
   const s = fresh();
   append(s, command('talk', '蓝色海鸥叫小春，是我妹画的。'), proposal({ anchors: ['小春', '海鸥'] }));
@@ -462,6 +492,23 @@ test('a false claim of success is downgraded, and a finale must answer the goal'
   assert.equal(await readBack(m, s, command('act'), scene, []), '');
   assert.equal(scene.goalStatus, 'advanced');
   assert.match(await readBack(m, s, command('resolve'), proposal({ goalStatus: 'achieved' }), []), /愿望/);
+});
+test('a premature finding may point at its cited movement instead of duplicating a sentence', async () => {
+  const action = '她把放映机搬到窗台，等待夜幕降临。';
+  for (const effect of [action, '她正在等邻居送食物。']) {
+    const scene = proposal({ action, goalStatus: 'achieved', goalProof: action });
+    const m = fake(() => ({
+      effect,
+      movement: 'step',
+      source: '1',
+      verdict: 'premature',
+      past: '',
+      draft: '',
+      correction: '',
+    }));
+    await readBack(m, fresh(), command('continue'), scene, []);
+    assert.equal(scene.goalStatus, effect === action ? 'advanced' : 'achieved');
+  }
 });
 test('changing the subject never postpones her wish and a goal receipt has to be visible', () => {
   const s = fresh();

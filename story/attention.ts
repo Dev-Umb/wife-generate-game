@@ -1,5 +1,6 @@
 import { grams, norm, isMuted } from './memory.ts';
 import { weekOf, type Save, type Command } from './types.ts';
+import { isAddress } from './reference.ts';
 
 /** Keep an established way of addressing someone without turning it into
  * a prefix on every single reply. Never rewrite recorded quotations. */
@@ -34,6 +35,7 @@ export function restingTopics(s: Save, input = '') {
     input,
     ...recent.slice(-2).map((t) => t.text),
     closed ? '' : s.goal,
+    closed ? '' : s.criterion?.necessary,
     s.book.name,
     s.book.identity,
     s.book.world,
@@ -60,6 +62,7 @@ export function restingTopics(s: Save, input = '') {
   const keys = new Set(
     visible
       .flatMap((t) => t.scene.cues)
+      .filter((key) => !isAddress(s, norm(key)))
       .flatMap((key) => {
         const word = norm(key);
         return [word, ...grams(word, 3)];
@@ -75,6 +78,7 @@ export function restingTopics(s: Save, input = '') {
       w.length < 2 ||
       w.length > 12 ||
       ongoing.includes(w) ||
+      isAddress(s, w) ||
       /我|你|她|他们|谁|打算|决定|还是|有点|刚才|新的|对方|手中|赶紧|夜晚|清晨|明天|昨天|今天|放下|拿起|看着|走向|知道|时候|准备|突然|紧张|犹豫|开心|没有|自己|再次/.test(
         w
       )

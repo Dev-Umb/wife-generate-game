@@ -108,6 +108,7 @@ for (const title of ['座位的约定', '海鸥与冰红豆', '正中间的盲�
       assert.match(scene.line, /弟/);
     }
     if (title === '正中间的盲区') {
+      assert.doesNotMatch(scene.action + scene.line, /走向倒数第二排坐下|坐到倒数第二排/);
       assert.doesNotMatch(
         scene.action + scene.line,
         /等待开场|片头微光|准备开场|等开场|开演前|待会儿看|一会儿看/

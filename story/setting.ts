@@ -273,9 +273,18 @@ export function outOfFrame(s: Save, action: string) {
         )
       )
         continue;
+      // A direction alone isn't an arrival. The next clause can show
+      // that someone is already using a fixture at that other place.
+      const atDestination =
+        !after &&
+        name === place &&
+        /^[，。；]\s*(?:她|他|它)?(?:随即|立刻|径直|伸手|顺手)?(?:按响|按下|敲响|叩响|推开|刷卡|买票|投币|排队|进门|坐下|落座|买下)/u.test(
+          action.slice(action.indexOf(clause) + clause.length)
+        );
       const visits =
         /走向|冲向|奔向|跑向/.test(before) &&
-        (/^(?:去|找|打听|问|拿|取|买|卖|与|给|送|登|探望|敲|推开|坐下|替|借)/.test(after) ||
+        (atDestination ||
+          /^(?:去|找|打听|问|拿|取|买|卖|与|给|送|登|探望|敲|推开|坐下|替|借)/.test(after) ||
           (/对街|巷口|马路|街口|奔过|穿过|远处|赶往/.test(before) &&
             /敲|推开|钻|迈进|进去|踏进|买|卖|柜台|门铃|坐下|拉开/.test(
               action.slice(action.indexOf(clause) + clause.length)

@@ -30,6 +30,21 @@ test('the next wish is the character’s, not a task for the player or a gift to
   assert.equal((await conclude(m, s)).nextGoal, newGoal);
 });
 
+test('an explicit exclusion survives a chapter transition, including its title', async () => {
+  const s = structuredClone(ferry);
+  s.chapters = [];
+  s.seed.limits = '不要出现吸烟';
+  const m = fake((t) =>
+    t.name === 'chapter'
+      ? { ...chapter, nextGoal: '我想认识一下住在对面的人。', nextTitle: '一支香烟' }
+      : t.name === 'new_goal'
+        ? { nextGoal: '我想学会用口哨回应隔壁的小鸟。', nextTitle: '隔壁的哨声' }
+        : undefined
+  );
+  const result = await conclude(m, s);
+  assert.equal(result.nextTitle, '隔壁的哨声');
+  assert.match(JSON.stringify(m.requests.find((t) => t.name === 'new_goal')!.data), /排除了/);
+});
 test('a callback at the end has a scene and day, and cannot copy a private or suppressed line into next week', () => {
   const s = structuredClone(ferry);
   const ch = s.chapters[0],

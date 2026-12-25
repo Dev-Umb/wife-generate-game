@@ -9,6 +9,8 @@ import {
   currentInterests,
   repeatsResolution,
   skipsTime,
+  carryTimeCut,
+  timeIssue,
   passedWindow,
 } from '../story/timeline.ts';
 import { rememberTurn } from '../story/memory.ts';
@@ -247,6 +249,26 @@ test('the film title does not turn the closing credits into a missed opportunity
   assert.equal(skipsTime('这本漫画叫《直到世界结束》，要借给你吗？'), false);
   assert.equal(passedWindow('我听着《最后的我们》，等到末班车开走。'), true);
   assert.equal(passedWindow('我看到最后一位选手越过了终点。'), true);
+});
+
+test('the player can supply an explicit time cut but cannot establish who met a goal', () => {
+  const input = '我把饮料收好，坐到《夏天的最后一站》演职员表走完。';
+  const exit = '灯光亮起，她独自往门口走。';
+  const action = carryTimeCut(input, exit, '我还有事，先走了。');
+  assert.equal(action, '《夏天的最后一站》演职员表走完后，' + exit);
+  assert.equal(timeIssue(input, action, ''), '');
+  assert.equal(carryTimeCut('我留到拍卖会结束。', exit, ''), '拍卖会结束后，' + exit);
+  for (const hypothetical of [
+    '我说：“我坐到散场。”',
+    '如果能等到演出结束就好了。',
+    '我打算留到演出结束。',
+    '我等到她走完。',
+    '我把书看完。',
+    '我坐到散场好吗？',
+  ])
+    assert.equal(carryTimeCut(hypothetical, exit, ''), exit);
+  for (const early of ['灯光骤灭，电影开始了。', '她还在等开场。', '她说还没散场。', '散场后人走光了。'])
+    assert.equal(carryTimeCut(input, early, ''), early);
 });
 
 test('different acts can have unrelated sources even with a pronoun, not fabricated evidence', async () => {

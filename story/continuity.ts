@@ -5,6 +5,7 @@ import { solo } from './commands.ts';
 import { clockIssue } from './calendar.ts';
 import { settingIssue } from './setting.ts';
 import { wantsReply } from './solitude.ts';
+import { calledGuest, isAddress } from './reference.ts';
 import type { Scene, Save, Command, Turn } from './types.ts';
 
 export function similarity(a: string, b: string, n = 2) {
@@ -20,12 +21,36 @@ const observe =
   /(?:端详|观察|打量|察看|翻看|仔细看|检查|审视|研究|细看|凝视|摩挲|抚摸|盯着|目光|注视|发现|看着|辨认|解读|解释|分析|分辨)/;
 const followThrough =
   /送到|交给|转身离开|完成|换掉|决定|拒绝|装好|接通|放弃|丢掉|成功|离开了|递给|答应|修复了|拆除|摔碎|取消|卖出|交出|按下|启动|写下|收起|合上/;
-function examining(t: string) {
+// Picking up an object for a closer look can still stall. Receiving
+// something just offered by the player changes who is holding it.
+function tookOffer(player: string, action: string) {
+  if (
+    !player
+      .split(/[，。！？；\n]/)
+      .some(
+        (part) =>
+          /递给|交给|交到|递到|送给|递过去|塞给|递出|放到.{0,6}手/.test(part) &&
+          !/没|不|如果|要是|假如|打算|准备|能否|要不要|想把|试图/.test(part)
+      )
+  )
+    return false;
+  return action
+    .split(/[，。！？；\n]/)
+    .some(
+      (part) =>
+        /(?:接过|收下|签收|接下|收好了)(?!话|视线|目光|她的眼神|来)/.test(part) &&
+        !/没|不|尚未|并未|拒绝|要是|如果|试图|犹豫|准备|打算|正要|想要|似乎|差点|刚要|能否|要不要|过去|刚才|昨天/.test(
+          part
+        )
+    );
+}
+function examining(t: string, player = '') {
   // Glancing aside while sitting down or leaving is incidental. A scene
   // consisting only of another inspection still counts as an examination.
   return (
     observe.test(t) &&
     !followThrough.test(t) &&
+    !tookOffer(player, t) &&
     !/坐下|坐到|坐在.{0,7}身边|拖.{0,4}(?:椅|凳)|挪.{0,6}身边|放下.{0,5}(?:筷|勺|杯)|起身离开|付了钱|结了账|答应了/.test(
       t
     )
@@ -56,8 +81,7 @@ export const repeatFocus = (turns: Pick<Turn, 'scene'>[], s?: Save) => {
   if (tail.length < 3) return [];
   // The cast and the stage can legitimately stay the same for hours.
   // Do not mistake the protagonist's own name for a recurring puzzle.
-  const stable = s ? [s.book.name, s.seed.player, s.location] : [];
-  const keys = tail[0].scene.cues.filter((k) => !stable.includes(k));
+  const keys = tail[0].scene.cues.filter((k) => !s || (k !== s.location && !isAddress(s, k)));
   return [...new Set(keys.filter((k) => tail.every((t) => t.scene.cues.includes(k))))];
 };
 export function settlement(s: Save) {
@@ -306,6 +330,14 @@ export const changesSubject = (c: Command) =>
     c.text
   );
 export function stepsBack(c: Command) {
+  if (
+    c.kind === 'talk' &&
+    !/[？?]|不想|没有|不愿|舍不得|如果|要是|打算|决定明天|明天|下次/.test(c.text) &&
+    /(?:^|[，。！,])(?:我(?:就|先|决定|主动)?)?把[^，。！？]{0,16}(?:机会|时间|空间|舞台|场地|位置|话筒|决定权)(?:都|全|先|暂时|就)?(?:留给|让给|还给|交给)(?!了?(?:我|自己))|我(?:向后|往后|朝后)?(?:退开|退到一旁|退到旁边|退到一边).{0,16}(?:把|让|看|等)/.test(
+      c.text
+    )
+  )
+    return true;
   return (
     c.kind === 'talk' &&
     !/[?？]|别等|不想等|要不要|如果|等我|等你答案|等一下|等一等/.test(c.text) &&
@@ -317,7 +349,7 @@ export function stepsBack(c: Command) {
 export function pacing(s: Save, c: Command, tail: Turn[] = s.turns.slice(-4)) {
   const tired = repeatFocus(tail, s);
   const staticSet = tail.length === 4 && tail.every((t) => t.location === s.location);
-  const overExplained = tail.slice(-3).filter((t) => examining(t.scene.action)).length >= 2;
+  const overExplained = tail.slice(-3).filter((t) => examining(t.scene.action, t.text)).length >= 2;
   const intervention =
     ['divert', 'advance', 'continue', 'resolve', 'act'].includes(c.kind) ||
     (c.kind === 'talk' &&
@@ -377,6 +409,27 @@ export function reservationIssue(text: string, action: string, line: string) {
     /(?:倒数)?第[一二三四五六七八九十\d]+(?:排|列)?|[一二三四五六七八九十\d]+号|靠窗|靠门|正中间|最左|最右|最后一排|左边|右边|前排|后排/g
   );
   if (!position?.length) return '';
+  // An ordinal for an individual seat cannot also be a row identifier.
+  // This is especially easy to transpose when both numbers are identical.
+  const chair = assigned.match(/((?:倒数)?第[一二三四五六七八九十\d]+)(?:个|的)?(?:座位|位子|号座|席)/)?.[1];
+  if (
+    chair &&
+    !text.includes(chair + '排') &&
+    !text.includes(chair + '列') &&
+    [action, line].some((x) =>
+      x
+        .split(/[，。！？；,\n]/)
+        .some(
+          (part) =>
+            (part.includes(chair + '排') || part.includes(chair + '列')) &&
+            /坐|座|落座|就座|挤进|走向|预留|订|找位/.test(part) &&
+            !/不是|并非|不在|看向|经过|走过|路过|离开|起身|却|改坐|另找|临时|换到|没坐|旁边|以为|错把/.test(
+              part
+            )
+        )
+    )
+  )
+    return '不要把「' + assigned + '」的座号当成排号。可以不写座号，直接接着发生的事写。';
   // The narrator and the character both address the player as “you”.
   for (const part of [action, line].flatMap((v) => v.split(/[，。！？；,\n]/))) {
     if (
@@ -391,6 +444,31 @@ export function reservationIssue(text: string, action: string, line: string) {
       return '「' + assigned + '」是玩家给主角留的，不能写玩家坐在那里。只写主角自己的选择，可以没有坐。';
   }
   return '';
+}
+
+// In a message, reports about other people and plans for a later
+// rendezvous are legal. A direct handoff to the reader is not.
+function handoffByMessage(line: string) {
+  return line.split(/[。！？；\n]/).some((sentence) => {
+    const words = sentence.replace(/[“「『"][^”」』"\n]*[”」』"]/gu, '');
+    if (
+      /等(?:我|你|您|到)|回头|明[天早晚]|改天|下次|回来|到时候|见面|碰头|昨天|刚才|那天|上回|当时|如果|要是|假如|想象|真想|没法|不能|无法|不在|开玩笑/.test(
+        words
+      )
+    )
+      return false;
+    return (
+      /(?:我|正|再|快|手里|这边|^|[，,]).{0,18}(?:递给|塞给|递到|推到|塞到|送到)[你您](?:的)?(?:手里|手上|手边|掌心|面前|嘴边|怀里)/.test(
+        words
+      ) ||
+      /(?:递过去|递过来|递给[你您]|手里的|我这[杯碗份块支款个口]|这[杯碗份块支款个口]).{0,18}(?:张嘴|接住|接好了|拿稳|喝一口|尝尝|尝一口|咬一口)/.test(
+        words
+      ) ||
+      /(?:[你您]|快|来|请|^|[，,])(?:先|也|快)?(?:尝尝|试试|尝一口|吃一口|喝一口|接过|拿好)(?:我这|这[杯碗份块支口]|我手里)/.test(
+        words
+      )
+    );
+  });
 }
 
 /** Guardrail over visible prose AND the state delta. No literal plot beats here. */
@@ -484,6 +562,17 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
       return '双方只在发消息。看不到也听不到玩家那边的现场。只依据对方发来的文字回应。';
     // Distinguish a vocative ("妈，…") from talking about someone
     // ("我妈今天…"). A family role or nickname can be player-authored.
+    const recipient = scene.line.match(/^([^，,！!、：: ]+)[，,！!、：: ]\s*(.*)/);
+    if (
+      !quoting &&
+      recipient &&
+      calledGuest(s, scene.line) &&
+      /你|您|请|帮我|劳驾|麻烦|给我|收回去|拿走|过来|等我|快来|别再|不用了|听我说/.test(recipient[2]) &&
+      !/^(?:他|她|你问|你知道|人家|刚才|昨天|刚刚|那边|我和|我跟)/.test(recipient[2]) &&
+      ![s.seed.playerRole, s.seed.relation, s.book.relation].some((v) => v.includes(recipient[1])) &&
+      !s.turns.some((t) => !isMuted(s, t.id) && t.text.includes('叫我' + recipient[1]))
+    )
+      return '收件人是玩家「' + s.seed.player + '」，不是配角。别称呼别人，直接把事情说给玩家听。';
     const role = scene.line.match(
       /(?:^|[。！？…])\s*(姐姐?|哥哥?|妈妈?|爸爸?|妹妹|弟弟|外婆|奶奶|爷爷|外公)[，、。！]/
     )?.[1];
@@ -558,7 +647,8 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
       /牵起你|搂住你|握住你的手|走到你身旁|拍了拍你/.test(scene.line)
     ) {
       return '双方分开，只写她此刻发来的原话。旁白必须留空。';
-    }
+    } else if (handoffByMessage(scene.line))
+      return '双方分开，玩家无法当场接过或品尝东西。改为向远处的玩家报告你这边实际发生的事，或约个见面的时间。';
   }
   const tail = s.turns.filter((t) => !isMuted(s, t.id)).slice(-7);
   const recent = tail.slice(-3);
@@ -581,7 +671,7 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
     /(?:^|[，。！？])你(?:在|把|将|又|也|想|拿|走|伸|坐|说|低|放|点|抬)/.test(scene.action)
   )
     return '玩家并未选择行动，只描写角色，不给玩家安排行为';
-  if (examining(scene.action) && recent.filter((t) => examining(t.scene.action)).length >= 2)
+  if (examining(scene.action, c.text) && recent.filter((t) => examining(t.scene.action, t.text)).length >= 2)
     return '已经重复观察或解释。禁止再出现任何检查、发现、注视。让一个人做完一件事';
   const repeated = repeatFocus([...recent.slice(-2), { scene }], s);
   if (repeated.length >= 2 && !followThrough.test(scene.action) && c.kind !== 'talk')
@@ -605,6 +695,18 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
   if (recent.some((t) => chunks.some((k) => norm(t.scene.line).includes(k))))
     return '沿用了上次的整段说法，换一种表达，不要重复同一个梗';
   const playerWords = norm(c.text);
+  if (
+    dialogue.length >= 9 &&
+    !playerWords.includes(dialogue) &&
+    s.turns
+      .slice(-140)
+      .some(
+        (t) =>
+          !isMuted(s, t.id) &&
+          t.scene.line.split(/[。！？?!\n]/u).some((sentence) => norm(sentence) === dialogue)
+      )
+  )
+    return '前几天说过整句完全相同的话。别用同一句话给今天收尾。直接回应现在的处境。';
   const longQuotes = Array.from(grams(dialogue, 9)).filter((w) => !playerWords.includes(w));
   if (
     longQuotes.length &&
@@ -639,7 +741,7 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
   if (repeatedLines) return '对白已出现过。不要重演过去的反应';
   if (
     (c.kind === 'divert' || c.kind === 'resolve') &&
-    examining(scene.action) &&
+    examining(scene.action, c.text) &&
     !followThrough.test(scene.line)
   )
     return '重复观察或解读。直接给出一个不可撤回的选择或结果';

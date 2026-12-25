@@ -8,7 +8,7 @@ import { missingAnswer, testimony } from '../story/testimony.ts';
 import { sceneTask } from '../story/engine.ts';
 import { continuityIssue, groundGoal } from '../story/continuity.ts';
 import { agreements, changes, herPlans, mergePlaces, skipsTime } from '../story/timeline.ts';
-import { checkWish, coversDuration } from '../story/wish.ts';
+import { checkWish, coversDuration, paidExchange } from '../story/wish.ts';
 
 test('a moment of hesitation is not the end of a wish even if both author and judge overstate it', async () => {
   const s = fresh();
@@ -206,6 +206,37 @@ test('a visible result can settle a wish even when the narrator only marked prog
     component
   );
   assert.equal(component.goalStatus, 'advanced');
+});
+test('using a borrowed object cannot establish a purchase even if the writer and both readers agree', async () => {
+  const s = fresh();
+  s.goal = '攒够钱买下那辆旧车。';
+  const action = '她把车推到门口，调试车上的照明灯。';
+  const model = fake((t) =>
+    t.name === 'wish'
+      ? { result: 'fulfilled', requirement: '付款购入旧车', basis: '1' }
+      : { kind: 'complete', observed: action, missing: '' }
+  );
+  const p = proposal({ action, line: '总算到了。', goalStatus: 'achieved', goalProof: action });
+  await checkWish(model, s, command('continue'), p);
+  assert.equal(p.goalStatus, 'advanced');
+  assert.equal(p.goalProof, '');
+  for (const sentence of [
+    '她给旧车拍下了好多照片。',
+    '车是借的，明天才付钱。',
+    '等攒够了我就买下来。',
+    '她没买下那辆车。',
+    '车买下来了吗？',
+  ])
+    assert.equal(paidExchange(s.goal, sentence), false, sentence);
+  for (const sentence of [
+    '她付清了最后一笔尾款，店主递来钥匙。',
+    '我已经买下它了。',
+    '摊主点清现金，找零后交货。',
+  ])
+    assert.equal(paidExchange(s.goal, sentence), true, sentence);
+  assert.equal(paidExchange('让陌生人自愿掏钱再买一份。', '第二份我请客。'), false);
+  assert.equal(paidExchange('让陌生人自愿掏钱再买一份。', '顾客自己付了钱，又要了一份。'), true);
+  assert.equal(paidExchange('修好上周买下的旧车。', action), true);
 });
 test('an observed outcome may satisfy a criterion with different words, but an invented excerpt never does', async () => {
   const s = fresh();

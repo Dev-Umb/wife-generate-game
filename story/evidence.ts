@@ -10,6 +10,7 @@ import { conditionalOffer } from './constraints.ts';
 import { departures } from './setting.ts';
 import { effects, observed } from './effects.ts';
 import { replyRequest, replyDirection } from './speech.ts';
+import { isAddress } from './reference.ts';
 
 /** Distinguish what was shown from what was merely depicted. Never scan
  * an unshared solo note for the subject of the drawing. */
@@ -189,7 +190,7 @@ export function personalTopics(s: Save, c: Command) {
     )
       retired.push(suffix);
   }
-  return [...new Set(retired)].filter((w) => !s.location.includes(w)).slice(-20);
+  return [...new Set(retired)].filter((w) => !s.location.includes(w) && !isAddress(s, w)).slice(-20);
 }
 export function needsFacts(c: Command, evidence: Turn[], memories: Recalled[]) {
   return (
@@ -631,7 +632,20 @@ export async function readBack(
   const source = candidate.find((x) => x.id === check.source);
   const grounded = check.effect === undefined || (source && contains([source.text], check.effect));
   const missed = applyReading(s, c, scene, grounded ? check.movement : 'aside', check.source);
-  if (check.verdict === 'pass' || !contains([scene.action, scene.line], check.draft)) return missed;
+  // The critic sometimes uses the very same passage for its movement
+  // and its objection, leaving draft empty. A verbatim match with the
+  // actual goal receipt can downgrade a premature success, nothing else.
+  const stillInProgress =
+    check.verdict === 'premature' &&
+    !check.draft &&
+    check.movement === 'step' &&
+    scene.goalStatus === 'achieved' &&
+    grounded &&
+    !!check.effect &&
+    !!scene.goalProof &&
+    norm(check.effect) === norm(scene.goalProof);
+  if (check.verdict === 'pass' || (!stillInProgress && !contains([scene.action, scene.line], check.draft)))
+    return missed;
   if (help && check.verdict === 'ignored')
     return help.kind === 'question' || help.kind === 'repair'
       ? replyDirection(help)

@@ -14,6 +14,18 @@ import { dayTurns, lastVisits, onReturn, original } from '../story/memory.ts';
 import { play, sceneTask } from '../story/engine.ts';
 import { playerOptions } from '../story/options.ts';
 import { fake, proposal } from './fixtures.ts';
+import { continuityIssue } from '../story/continuity.ts';
+
+test('taking the offered tickets is a change even if she glances at them afterwards', () => {
+  const s = until(32),
+    c = input(32);
+  const check = (action: string, text = c.text) =>
+    continuityIssue(proposal({ action, line: '明天一起走。', change: action }), s, { ...c, text });
+  assert.equal(check('林雾接过船票，盯着远处的水面。'), '');
+  for (const action of ['林雾只盯着船票。', '林雾没有接过船票，继续盯着水面。', '她盯着船票，似乎要收下。'])
+    assert.match(check(action), /观察|解读/);
+  assert.match(check('林雾接过船票，盯着远处的水面。', '我打算把船票递给她。'), /观察|解读/);
+});
 
 test('a place on the map can cue a whole earlier encounter but never a call, a solo visit or a muted scene', () => {
   const s = until(11);

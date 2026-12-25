@@ -125,9 +125,19 @@ export function readObject<T extends object>(raw: string, fields: Fields<T>): T 
         out[k] = chars;
         continue;
       }
+      // Some local decoders echo the array schema as its two literal
+      // bounds. Don't pollute a diary index or discard a name like Max.
+      const echoed = val.includes('min') && val.includes('max');
       const words = [
         ...new Set<string>(
-          val.map(clean).filter((x) => x && !/^(?:list|array|options?|undefined|null|string)$/i.test(x))
+          val
+            .map(clean)
+            .filter(
+              (x) =>
+                x &&
+                !(echoed && /^(min|max)$/.test(x)) &&
+                !/^(?:list|array|options?|undefined|null|string)$/i.test(x)
+            )
         ),
       ].slice(0, spec.max);
       if (words.length < spec.min) throw new FormatError(k + ' 缺少不重复的内容');

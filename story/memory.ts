@@ -70,6 +70,14 @@ export function episodeText(s: Save, ep: Episode) {
     .map(original)
     .join('\n\n');
 }
+// A past that could have happened is a subject of conversation, not
+// an event or a new biography. Leave real conditional plans intact.
+export function alternatePast(text: string) {
+  return /(?:^|[“「『"，,。！\n：: ])(?:[你我]说[，,]?|那|试想一下[，,]?)?(?:(?:要是|要不是|倘若|若是|假如|假设|如果|万一)(?:当时|那天|那年|那晚|那次|那时候|当初|当年|昨天|从前|那会儿|第[一二三四五六七八九十\d]+天)|(?:当时|当初|那年|那天|当年)(?:要是|假如|假设|如果|若是)|(?:做个白日梦|假设|想象一下|设想一下).{0,40}(?:当时|当初|当年|那年|[没过了]))/.test(
+    text
+  );
+}
+
 // Keep assertions from mixed utterances, e.g. "My brother named her X.
 // Have you ever ...?" A question by itself cannot add a fact or a promise.
 export function statements(text: string) {
@@ -77,7 +85,9 @@ export function statements(text: string) {
     .map((t) => t.trim())
     .filter(
       (t) =>
-        t && !/[？?]$|(?:记得吗|叫什么|谁画|什么名字|行吗|好吗|对吗|是吗|可不可以|要不要)[。！]*$/.test(t)
+        t &&
+        !alternatePast(t) &&
+        !/[？?]$|(?:记得吗|叫什么|谁画|什么名字|行吗|好吗|对吗|是吗|可不可以|要不要)[。！]*$/.test(t)
     );
 }
 /** Preserve the player's exact spacing and punctuation in contiguous statements.

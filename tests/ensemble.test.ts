@@ -5,11 +5,13 @@ import { command, lastTurn } from '../story/types.ts';
 import { play } from '../story/engine.ts';
 import { addressedGuest } from '../story/cast.ts';
 import { localReplyIssue, soloHistory, wantsReply } from '../story/solitude.ts';
-import { farewellWords, travelInProse, meetsHere } from '../story/commands.ts';
-import { isMuted, playerView, recall, rememberTurn } from '../story/memory.ts';
-import { continuityIssue, reservationIssue } from '../story/continuity.ts';
+import { farewellWords, travelInProse, meetsHere, resolveTravel } from '../story/commands.ts';
+import { isMuted, playerView, recall, rememberTurn, statements, rememberPlayer } from '../story/memory.ts';
+import { continuityIssue, reservationIssue, stepsBack } from '../story/continuity.ts';
+import { asksForEvent } from '../story/recollection.ts';
+import { testimony } from '../story/testimony.ts';
 import { timeIssue } from '../story/timeline.ts';
-import { directOffer, offerIssue } from '../story/speech.ts';
+import { directOffer, offerIssue, replyRequest, replyDirection } from '../story/speech.ts';
 
 const talk = (text: string) => command('talk', text);
 
@@ -113,12 +115,76 @@ test('a private negotiation carries evidence only for this place and can produce
   assert.ok(localReplyIssue(s, input, fail));
   assert.ok(localReplyIssue(s, input, '他拿来一把椅子。'));
 });
+test('a shared journey and an invitation to go together do not change the same state', () => {
+  const s = fresh();
+  for (const trip of [
+    '我跟她一起走进厨房，递上纸条。',
+    '我和未央来到厨房。',
+    '我们俩一块儿去了厨房。',
+    '我跟着你到了厨房。',
+  ])
+    assert.equal(travelInProse(s, talk(trip)), '厨房', trip);
+  for (const stay of [
+    '我约她一起去厨房。',
+    '我跟她说明天去厨房。',
+    '我跟她一起去厨房好吗？',
+    '我们一起来谈谈去厨房。',
+    '你和未央到了厨房。',
+  ])
+    assert.equal(travelInProse(s, talk(stay)), undefined, stay);
+});
+test('hypothetical lives use dialogue and do not add player facts or rewrite history', () => {
+  const s = fresh();
+  for (const words of [
+    '我翻开地图。“要是当时我跟你上船了，后来会怎么样？”',
+    '如果那天我没有离开，咱俩会住在哪里？',
+    '假设我嫁给了小郑。我们现在会是什么样？',
+  ]) {
+    const c = talk(words);
+    assert.equal(asksForEvent(s, c), false, words);
+    assert.deepEqual(testimony(s, c).exact, []);
+    assert.match(replyDirection(replyRequest(c)!), /假设/);
+  }
+  const sentence = '我在港口开了一家小店。';
+  assert.deepEqual(statements(sentence + '假如那年我去了首都，可能就结婚了。'), [sentence]);
+  assert.deepEqual(statements('如果你愿意，我明早带伞来。'), ['如果你愿意，我明早带伞来。']);
+  append(s, talk('假设我嫁给了小郑。'), proposal({ anchors: ['小郑'] }));
+  rememberPlayer(s, lastTurn(s));
+  assert.ok(!s.episodes.some((e) => e.owner === 'about'));
+});
+test('stepping aside hands the initiative to the character without forcing a result', () => {
+  assert.ok(stepsBack(talk('我退到书摊之后，把说话的机会留给她和老人。')));
+  assert.ok(!stepsBack(talk('你要把机会让给她吗？')));
+  assert.ok(!stepsBack(talk('我把机会留给自己。')));
+});
+test('an unfamiliar activity must be grounded after the known place, never inferred from dialogue or a future plan', async () => {
+  const s = fresh();
+  const model = fake((t) => (t.name === 'arrival' ? { destination: 'here', activity: '烘布景' } : undefined));
+  for (const words of [
+    '我到舞台隔壁的仓库烘布景。',
+    '我准备到舞台烘布景。',
+    '你去舞台烘布景。',
+    '我问：“去舞台烘布景吗？”',
+    '明天我到舞台烘布景。',
+  ]) {
+    assert.equal(await resolveTravel(s, talk(words), model), undefined, words);
+  }
+  assert.equal(model.requests.length, 0);
+  assert.equal(await resolveTravel(s, talk('我收好衣服，去舞台烘布景。“私人谈话。”'), model), '舞台');
+  assert.equal(model.requests.length, 1);
+  assert.doesNotMatch(JSON.stringify(model.requests), /私人谈话|收好衣服/);
+  assert.equal(await resolveTravel(s, talk('我到舞台晾衬衫。'), model), undefined);
+});
 test('a named trip can start with a carried object or a short time jump', () => {
   const s = fresh();
   s.remote = true;
   assert.equal(travelInProse(s, talk('我带上租约去了排练室。')), '排练室');
   assert.equal(travelInProse(s, talk('我带上租约想要去排练室。')), undefined);
   assert.ok(meetsHere(s, talk('十分钟后我在前厅和未央碰面。')));
+  const visit = talk('我买了一袋面包，到排练室跟未央碰头。拣一个递给她。“要一起散步吗？”');
+  assert.equal(travelInProse(s, visit), '排练室');
+  assert.ok(meetsHere(s, visit, travelInProse(s, visit)));
+  assert.equal(travelInProse(s, talk('我买了面包，她一早出门，到排练室跟你碰头。')), undefined);
   assert.ok(!meetsHere(s, talk('十分钟后我在前厅和未央碰面好吗？')));
   assert.ok(!meetsHere(s, talk('半小时后我打算在前厅和未央碰面。')));
 });
@@ -153,10 +219,32 @@ test('a reserved place cannot be occupied by the player holding it for someone e
   assert.ok(reservationIssue(text, '灯光骤灭，银幕亮起。你安坐第二排倒数第二位，直到片尾。', ''));
   assert.equal(reservationIssue(text, '灯亮后，你坐在第二排，未央坐在倒数第二个座位。', ''), '');
   assert.equal(reservationIssue(text, '你坐在倒数第二个座位旁边。', ''), '');
+  assert.match(reservationIssue(text, '散场后她走向倒数第二排坐下。', ''), /座号/);
+  assert.equal(reservationIssue(text, '散场后她已经离开倒数第二排。', ''), '');
+  assert.equal(reservationIssue('我给你留了倒数第二排第二个座位。', '她走向倒数第二排坐下。', ''), '');
   assert.ok(reservationIssue('我帮你留了靠窗的位置。', '', '你坐在靠窗的地方。'));
   assert.equal(reservationIssue('我没有替你留靠窗的位置。', '', '你坐在靠窗的地方。'), '');
   assert.ok(timeIssue(text, '灯光骤灭，银幕亮起。片尾字幕很长。', '灯暗了，别乱动，好好看完整部片子。'));
   assert.equal(timeIssue(text, '片尾字幕走完，未央站了起来。', '我还是没能好好看完整场。'), '');
+});
+test('a private message cannot hand over a real object or offer an immediate taste', () => {
+  const s = fresh();
+  s.remote = true;
+  const check = (line: string) => continuityIssue(proposal({ action: '', line }), s, command('advance'));
+  for (const message of [
+    '我把试吃块拌进了热可可的搅拌棒里递过去，路先生，您尝尝这口咸甜。',
+    '来，尝尝我这一碗。',
+    '我把刚捡的小猫塞到你怀里了，暖和吧。',
+  ])
+    assert.match(check(message), /双方分开/, message);
+  for (const message of [
+    '我刚刚递给了那个小孩，他尝了一口。',
+    '等你回来，尝尝我这一碗。',
+    '那天我把钥匙塞到你手里了。',
+    '我跟他说「来，尝尝我这一碗」，他笑了。',
+    '要不要来试试这个游戏？',
+  ])
+    assert.equal(check(message), '', message);
 });
 test('rephrasing the same prop retrieval does not advance a scene, returning it first does', () => {
   const s = fresh(),

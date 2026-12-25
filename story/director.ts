@@ -499,79 +499,85 @@ export async function reflect(
     已经办完: now.已经发生不可再次交付或收费.filter((x) => unrelated(String(x[2]))).slice(-2),
   };
   let issue = '';
-  for (let attempt = 0; attempt < 3; attempt++) {
-    // On the last try, separate the diary entirely from work, prior prose
+  let repairWorld = false;
+  for (let attempt = 0; attempt < (repairWorld ? 4 : 3); attempt++) {
+    // On the standalone pass, separate the diary from work, prior prose
     // and tomorrow's plan. Repeating their vocabulary can turn private life
     // into a second copy of the day shift. Never reuse a rejected plan.
-    const entry: PrivateDay =
-      attempt === 2
-        ? {
-            ...(await generate<Pick<PrivateDay, 'personal' | 'index' | 'keys'>>(
-              model,
-              {
-                name: 'life',
-                instruction:
-                  '你是故事里的人，刚过完自己的一天。写一篇只有自己读的微型日记。只写独处时的一次小选择，写从前的你会怎么做，今天你偏偏怎么做了。小到不值得拿去告诉朋友也行。选一个跟物件、整理、购物和工作无关的角度。不要把聊天的对象写进来，不涉及工作进展或他人许可。不复述要求，服从世界规则及禁区。',
-                data: {
-                  你的名字: s.book.name,
-                  种族: s.seed.race,
-                  生活里的兴趣: currentInterests(s),
-                  基调: s.seed.tone,
-                  世界: [s.seed.world || s.book.world, s.book.law, s.seed.rules, s.seed.limits],
-                  界限: now.明确不可公开,
-                  第几日: s.day,
-                  改稿要求: issue,
-                },
-                fields: {
-                  personal:
-                    '第一人称日记，30至60字。写没人看见时一个与往常不同的小举动。不要提职业、物品和修理。',
-                  index: '今天的小事，12字内',
-                  keys: list('原文中的独特线索', 2, 4),
-                },
-                temperature: 0.88,
-                maxTokens: 250,
-              },
-              signal
-            )),
-            intent: goal || s.book.interests || '',
-            friction: '',
-            pressure: '',
-          }
-        : await generate<PrivateDay>(
+    const standalone = attempt >= 2;
+    const entry: PrivateDay = standalone
+      ? {
+          ...(await generate<Pick<PrivateDay, 'personal' | 'index' | 'keys'>>(
             model,
             {
               name: 'life',
               instruction:
-                director +
-                `
-先写明天的计划。围绕明天的目标，提出一件只有她能选择并主动做到的事，直接回应阻力。记得她做过的尝试，失败后要改主意或换办法，不再重做准备。没有目标才转向生活里的其他愿望。已有的承诺必须尊重。即使玩家不来，她也有自己的行程。不移动玩家、不假定会见面，计划尚未发生。遵守禁区，不能把排除的题材当成阻力。
-最后另写今天的个人日记，计划与日记讲两件事。独处时玩家不在场。她的人生还关心什么？用她的口吻写一件今天已经发生的私事，具体到让人一看就知道是她。避开职业、主线和主角两人相处的场景。可以写她挣扎后做了的小决定、独特的癖好、与某位旧识的变化，选一个角度。不要每次都写吃喝、买东西、清理东西和观景。日记不能替主线作结、获得许可、实现或放弃愿望。别照搬工作时的语气口癖，不要中英文混杂。`,
+                '你是故事里的人，刚过完自己的一天。写一篇只有自己读的微型日记。只写独处时的一次小选择，写从前的你会怎么做，今天你偏偏怎么做了。小到不值得拿去告诉朋友也行。选一个跟物件、整理、购物和工作无关的角度。不要把聊天的对象写进来，不涉及工作进展或他人许可。不复述要求，服从世界规则及禁区。',
               data: {
-                ...profile,
-                次日碰面地点: route?.context,
-                只供写日记的往事若有后续只写新变化:
-                  !attempt && thread ? [thread.day, thread.body] : undefined,
-                改稿要求: issue || undefined,
-                切入点: attempt ? '找一个她一直在回避但今天真的做到了的小事，与衣食和工作无关。' : undefined,
+                你的名字: s.book.name,
+                种族: s.seed.race,
+                生活里的兴趣: currentInterests(s),
+                基调: s.seed.tone,
+                世界: [s.seed.world || s.book.world, s.book.law, s.seed.rules, s.seed.limits],
+                界限: now.明确不可公开,
+                第几日: s.day,
+                改稿要求: issue,
+                ...(repairWorld
+                  ? {
+                      只写自己的反应:
+                        '地点和环境留白。只写一件你独自尝试的小事和内心的真实反应，不描写风景、设施或他人的行动。',
+                    }
+                  : {}),
               },
               fields: {
-                intent: daysOff
-                  ? '不做工作或相似事情。她明天想主动改变一段怎样的关系，或者跨过什么个人难关？写出能做到的具体行为，30字内'
-                  : '明天她基于最新进展、为实现愿望决定亲自做的新行动，30字内',
-                friction: '会碰到的现实限制或有代价的选择，30字内',
-                pressure: '来自配角或环境的一点新机会，30字内。不要重启已经结束的事',
-                nextTime: { one: times },
-                ...(route ? { nextPlace: { one: [...route.candidates, ''] } } : {}),
                 personal:
-                  '第一人称，只用50至75字写一件与工作和主线无关的小事。像偷偷写给自己看的，留一处有点丢脸或可爱的细节。不讲道理。',
-                index: '用具体人名、动作和结果为日记起短标题，不解释含义，15字内',
-                keys: list('她的私事索引词，含细节与关联词', 3, 5),
+                  '第一人称日记，30至60字。写没人看见时一个与往常不同的小举动。不要提职业、物品和修理。',
+                index: '今天的小事，12字内',
+                keys: list('原文中的独特线索', 2, 4),
               },
-              temperature: 0.78 + attempt * 0.1,
-              maxTokens: 600,
+              temperature: repairWorld ? 0.5 : 0.88,
+              maxTokens: 250,
             },
             signal
-          );
+          )),
+          intent: goal || s.book.interests || '',
+          friction: '',
+          pressure: '',
+        }
+      : await generate<PrivateDay>(
+          model,
+          {
+            name: 'life',
+            instruction:
+              director +
+              `
+先写明天的计划。围绕明天的目标，提出一件只有她能选择并主动做到的事，直接回应阻力。记得她做过的尝试，失败后要改主意或换办法，不再重做准备。没有目标才转向生活里的其他愿望。已有的承诺必须尊重。即使玩家不来，她也有自己的行程。不移动玩家、不假定会见面，计划尚未发生。遵守禁区，不能把排除的题材当成阻力。
+最后另写今天的个人日记，计划与日记讲两件事。独处时玩家不在场。她的人生还关心什么？用她的口吻写一件今天已经发生的私事，具体到让人一看就知道是她。避开职业、主线和主角两人相处的场景。可以写她挣扎后做了的小决定、独特的癖好、与某位旧识的变化，选一个角度。不要每次都写吃喝、买东西、清理东西和观景。日记不能替主线作结、获得许可、实现或放弃愿望。别照搬工作时的语气口癖，不要中英文混杂。`,
+            data: {
+              ...profile,
+              次日碰面地点: route?.context,
+              只供写日记的往事若有后续只写新变化: !attempt && thread ? [thread.day, thread.body] : undefined,
+              改稿要求: issue || undefined,
+              切入点: attempt ? '找一个她一直在回避但今天真的做到了的小事，与衣食和工作无关。' : undefined,
+            },
+            fields: {
+              intent: daysOff
+                ? '不做工作或相似事情。她明天想主动改变一段怎样的关系，或者跨过什么个人难关？写出能做到的具体行为，30字内'
+                : '明天她基于最新进展、为实现愿望决定亲自做的新行动，30字内',
+              friction: '会碰到的现实限制或有代价的选择，30字内',
+              pressure: '来自配角或环境的一点新机会，30字内。不要重启已经结束的事',
+              nextTime: { one: times },
+              ...(route ? { nextPlace: { one: [...route.candidates, ''] } } : {}),
+              personal:
+                '第一人称，只用50至75字写一件与工作和主线无关的小事。像偷偷写给自己看的，留一处有点丢脸或可爱的细节。不讲道理。',
+              index: '用具体人名、动作和结果为日记起短标题，不解释含义，15字内',
+              keys: list('她的私事索引词，含细节与关联词', 3, 5),
+            },
+            temperature: 0.78 + attempt * 0.1,
+            maxTokens: 600,
+          },
+          signal
+        );
     if (!entry.personal || (!entry.intent && attempt < 2) || !entry.index)
       issue = '日记和明天的行动必须完整。';
     else if (copiedDiary(entry.personal, entry.index, own))
@@ -581,7 +587,7 @@ export async function reflect(
       (entry.personal.match(/[a-z]{5,}/gi) || []).some((w) => !JSON.stringify(profile).includes(w))
     )
       issue = '个人日记请只写自然的中文。';
-    else if (!unrelated(entry.personal + entry.intent + entry.pressure + entry.index))
+    else if (!unrelated(entry.personal + entry.index + (standalone ? '' : entry.intent + entry.pressure)))
       issue = '不要围绕已经反复出现的小东西、对方的私人物品或工作做文章。换个环境，写一件完全属于自己的事。';
     else if (diaryResolves(s.goal, entry.personal + ' ' + entry.index))
       issue = '主线结果留给下一幕，个人日记只写工作以外的生活。';
@@ -589,12 +595,18 @@ export async function reflect(
       // Future intentions can be conditional. Never ask the judge to
       // treat a future plan, a worry or an opportunity as a completed act.
       // They still must respect explicit exclusions and delegation rules.
-      const future = [entry.intent, entry.friction, entry.pressure].join('。');
+      // A standalone entry inherits the original goal as a planning hint.
+      // There is no generated future to vet or count as a new decision.
+      const future = standalone ? '' : [entry.intent, entry.friction, entry.pressure].join('。');
       issue =
-        repeatsResolution(s, [entry.intent, entry.friction, entry.pressure, entry.personal].join('。')) ||
+        repeatsResolution(s, [future, entry.personal].join('。')) ||
         excludedTopic(s.seed.limits, future) ||
-        proxyRequest(s.seed, s.book, future) ||
-        (await limitsIssue(model, s.seed, s.book, [entry.personal], signal, s));
+        proxyRequest(s.seed, s.book, future);
+      if (issue) continue;
+      issue = await limitsIssue(model, s.seed, s.book, [entry.personal], signal, s);
+      // One correction for a world conflict first discovered in the
+      // standalone draft. A repeated diary never extends this budget.
+      if (issue && attempt === 2) repairWorld = true;
       if (issue) continue;
       return {
         ...index,
@@ -717,13 +729,19 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
           '这一项只属于' +
           s.book.name +
           '本人。必须从“我想”开始。说到其他人请用姓名。留给我一个能靠我自己行动的新追求，不把我对玩家的要求写成我的任务。不能给自己送谢礼，禁止沿用旧目标的手段、工作内容或器物，30字内',
-        nextTitle: '下一章的篇名，8字内',
+        nextTitle:
+          '下一章的篇名，8字内。用人物的具体心事，不要添加可能与世界规则相悖的景物、天气、光照或新事件。',
       },
     },
     signal
   );
   if (!finale.outcome || !finale.nextGoal) throw new FormatError('尾声不完整，请重试');
-  if (wrongProtagonist(s, finale.nextGoal)) {
+  const sequelIssue = (goal: string, title: string) =>
+    excludedTopic(s.seed.limits, [title, goal].join('。')) ||
+    proxyRequest(s.seed, s.book, goal) ||
+    (wrongProtagonist(s, goal) ? '愿望必须属于主角本人。' : '');
+  const issue = sequelIssue(finale.nextGoal, finale.nextTitle);
+  if (issue) {
     const revised = await generate<Pick<Chapter, 'nextTitle' | 'nextGoal'>>(
       model,
       {
@@ -737,21 +755,22 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
           已经结束的心愿: s.goal,
           最后一幕: [final.action, final.line],
           约定: agreements(s),
+          需要改正: issue,
         },
         fields: {
           nextGoal:
             '你就是' +
             s.book.name +
             '。以“我想”开头，想靠自己做到什么？写他人一律用具体称呼或姓名，不用代词。30字内',
-          nextTitle: '新篇名，八字以内',
+          nextTitle: '新篇名，八字以内。遵守世界规则和禁区。',
         },
         temperature: 0.65,
         maxTokens: 170,
       },
       signal
     );
-    if (!revised.nextGoal || wrongProtagonist(s, revised.nextGoal))
-      throw new FormatError('新章的愿望还分不清是谁的，请再试一次。');
+    const remaining = sequelIssue(revised.nextGoal, revised.nextTitle || finale.nextTitle);
+    if (!revised.nextGoal || remaining) throw new FormatError('新章愿望需要重写。' + remaining);
     finale.nextGoal = revised.nextGoal;
     finale.nextTitle = revised.nextTitle || finale.nextTitle;
   }

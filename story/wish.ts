@@ -14,10 +14,10 @@ export async function clarifyGoal(model: Model, s: Save, signal?: AbortSignal) {
       temperature: 0.1,
       maxTokens: 180,
       instruction:
-        '只分析这个人想做的事需要什么证据。区分最后的效果和之前的过程。别加愿望之外的条件，别编造故事、人物、时间、方法或结局。具体写出用什么现象能判断她做到了、怎样还不算。主语与愿望相同。',
+        '只分析这个人想做的事需要什么证据。区分最后的效果和之前的过程。愿望如果有几个必须一起成立的条件，保留每一个，尤其是最后要办成的事。别加愿望之外的条件，别编造故事、人物、时间、方法或结局。具体写出用什么现象能判断她做到了、怎样还不算。主语与愿望相同。',
       data: { 她的愿望: s.goal },
       fields: {
-        necessary: '亲自达成愿望必须能在正文中看出的最终结果，35字内',
+        necessary: '亲自达成愿望必须能在正文中看出的全部最终结果，55字内',
         insufficient: '容易误认成功的一个中间现象或旁人的行为，30字内',
       },
     },
@@ -126,6 +126,32 @@ export function reachesDestination(goal: string, text: string) {
   return !freely;
 }
 
+/** Possession cannot distinguish a purchase from a loan or gift.
+ * A veto only. Identity, object, quantity and any further conditions
+ * still have to pass the independent readings below. */
+export function paidExchange(goal: string, text: string) {
+  const purchase = goal
+    .split(/[，。；！？\n]/)
+    .some(
+      (part) =>
+        /攒.{0,12}(?:钱|款).{0,5}买|(?:付费|自费|付钱|花钱|掏钱|出钱|付款|支付|自掏腰包).{0,8}(?:购买|买|订|再来)|(?:卖出|卖掉|售出|买下|买到|购得|购入|买回)(?!来?的)/.test(
+          part
+        ) &&
+        !/不想|不(?:再|用|必|许|准|能|肯|打算)?(?:买|卖|花钱|付钱|出钱)|不要|没有|没能|拒绝|避免|阻止|不算|买不起|希望没人|别让/.test(
+          part
+        )
+    );
+  if (!purchase) return true;
+  const sale = /(?:买|卖|售)(?:了|走|下|到|出|掉|回|光|单|完)|购(?:入|得)|成交|掏钱(?:买|再来)/;
+  const payment =
+    /付清|(?:付|结)(?:完|了|过)(?:款|钱|账|尾款|货款|全款|.{0,6}(?:块|元|币))|已(?:经)?(?:付|买|卖)|付款(?:完成|成功|到账|后)|收(?:下|到|了|过).{0,5}(?:钱|款|现金|硬币|钞票)|(?:钱|款).{0,3}(?:收下|到账|付清|结清)|结了?账|花了.{0,6}(?:元|块|钱)|扫码支付成功|找零|(?:钱|硬币|钞票).{0,8}(?:递|交|推|放|塞)(?:进|到|给|上)/;
+  const pending =
+    /[？?]|(?:并未|没|不|别|未曾|还未|尚未|拒绝|打算|准备|等到|等我|等攒|等钱|等着|要是|如果|假如|下次|明天|改天|差点|差一点|想|计划|承诺|答应|愿意|就要|正要|打定主意).{0,10}(?:买|卖|付|交钱|购|结账|花|掏钱|成交)/;
+  return text
+    .split(/[，,。！；\n]/)
+    .some((part) => !pending.test(part) && (sale.test(part) || payment.test(part)));
+}
+
 /** A single shared word can refer to a component or merely to the end
  * of an event. For a proposed success only, ask a fresh reader to find
  * the observable effect, without showing the other two verdicts. */
@@ -136,6 +162,7 @@ async function resultSentence(
   basis: string,
   signal?: AbortSignal
 ) {
+  if (!paidExchange(s.goal, passages.map((t) => t.原文).join('。'))) return;
   const check = await model.ask<{ observed: string; missing: string; kind: string }>(
     {
       name: 'outcome',

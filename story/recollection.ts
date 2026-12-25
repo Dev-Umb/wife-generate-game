@@ -1,11 +1,22 @@
-import { countedObjects, declarativeText, grams, isMuted, norm, recall, recollectionDay } from './memory.ts';
+import {
+  alternatePast,
+  countedObjects,
+  declarativeText,
+  grams,
+  isMuted,
+  norm,
+  recall,
+  recollectionDay,
+} from './memory.ts';
 import { FormatError, type Model } from './model.ts';
 import { timeOf, type Command, type Emotion, type Save, type Turn } from './types.ts';
 import { disputesScene, matchesSubject, namingSubject } from './testimony.ts';
 import { disclosure } from './episodes.ts';
 
 const asksPastGuess = (text: string) =>
-  /(?:当时|那次|那回|当初|上次|之前|那晚|刚才).{0,5}猜(?:的|过|了|成|是)/.test(text);
+  /(?:当时|那次|那回|当初|上次|之前|那晚|刚才).{0,5}猜(?:的|过|了|成|是)|你(?:当时|那时|那次|那晚|那天|上次|最初)[^。？！]{0,20}猜(?:我|的|过|了|成|是)/.test(
+    text
+  );
 
 /** Reserve the small answer context for questions about joint experience.
  * “昨天我去了海边。今天去不去？” still needs an actual decision. */
@@ -13,6 +24,7 @@ export function asksForEvent(s: Save, c: Command) {
   const formerGuess = asksPastGuess(c.text);
   if (
     c.kind !== 'talk' ||
+    alternatePast(c.text) ||
     disputesScene(c.text) ||
     (!formerGuess && /你猜|猜猜/.test(c.text)) ||
     /以后想|假设|要不要|可不可以|愿意吗|更正|先别说|别告诉|怎么办|该怎么|你会怎么|怎么才能|怎么才好|怎么做才|怎么用|怎么去|要怎么|假如|如果明天/.test(
@@ -50,7 +62,9 @@ export function asksForEvent(s: Save, c: Command) {
 }
 
 function narrator(q: string) {
-  if (asksPastGuess(q) && /你.{0,5}猜/.test(q) && !/[?？].+[?？]/.test(q)) return '你';
+  // A request for both a guess and its later disclosure needs the two
+  // voices. The second question's "I told you" can't hide the first.
+  if (asksPastGuess(q) && /你.{0,25}猜/.test(q)) return /[?？].+[?？]/.test(q) ? undefined : '你';
   const refs = [
     ...q.matchAll(
       /([我你])(?:当时|刚才|那天|上次|以前|之前|自己|亲口)?(?:为什么|为啥)?(?:说|答应|提到|告诉|讲过|许诺|写过)/g
@@ -150,7 +164,7 @@ function questionPools(s: Save, q: string) {
   if (parts.length < 2) return [rankedMoments(s, q)];
   const pair = parts.slice(-2);
   const firstDate = recollectionDay(s, pair[0]);
-  return pair.map((part, i) =>
+  const pools = pair.map((part, i) =>
     rankedMoments(
       s,
       part,
@@ -158,6 +172,27 @@ function questionPools(s: Save, q: string) {
         (i === 1 && !/后来|其实|实际上|最终|最后|之后|另一天/.test(part) ? firstDate : undefined)
     )
   );
+  // “And what did I tell you it actually was?” may carry no noun at
+  // all. Link a real prior guess to its next *visible* player response.
+  // Never walk through a suppressed entry to derive an answer.
+  if (guessAndAnswer(pair)) {
+    const date = recollectionDay(s, pair[1]);
+    const replies = pools[0].flatMap((t) => {
+      if (!/我.{0,4}猜/.test(t.scene.line)) return [];
+      const next = s.turns[s.turns.indexOf(t) + 1];
+      if (
+        !next ||
+        isMuted(s, next.id) ||
+        (date !== undefined && next.day !== date) ||
+        !declarativeText(next.text) ||
+        /不告诉|再猜|保密/.test(next.text)
+      )
+        return [];
+      return [next];
+    });
+    pools[1] = [...new Set([...replies, ...pools[1]])].slice(0, 9);
+  }
+  return pools;
 }
 
 function together(pools: Turn[][]) {
@@ -189,6 +224,51 @@ interface Answer {
   title: string;
   mood: Emotion;
 }
+
+function guessAndAnswer(questions: string[]) {
+  return (
+    questions.length === 2 &&
+    asksPastGuess(questions[0]) &&
+    /后来|答案|谜底|告诉|其实|揭晓/.test(questions[1])
+  );
+}
+
+// A model can locate both spans but answer only the first question.
+// For a direct exchange we can read back the two actual sentences in
+// the addressee's voice. Never take a prize, a new guess or a later
+// aside as the disclosure. Cross-day reveals use the regular verifier.
+function readExchange(s: Save, pools: Turn[][], pool: Turn[], questions: string[], a: Answer) {
+  if (!guessAndAnswer(questions) || !/(?:谜底|答案|我.{0,5}告诉)/.test(questions[1])) return;
+  const [guess, truth] = [a.quote, a.extra].map(norm);
+  if (guess.length < 2 || truth.length < 3 || guess === truth) return;
+  const pairs = pools[0].flatMap((t) => {
+    const next = s.turns[s.turns.indexOf(t) + 1];
+    if (!next || t.day !== next.day || !pools[1].includes(next) || !pool.includes(t) || !pool.includes(next))
+      return [];
+    if (isMuted(s, t.id) || isMuted(s, next.id) || !t.text.includes('猜')) return [];
+    const locate = (key: string, turn: Turn) => key === '0' || pool[Number(key) - 1] === turn;
+    if (!locate(a.first, t) || !locate(a.second, next)) return [];
+    const sentences = (v: string) => v.match(/[^。！!？?\n“”「」]+[。！!？?]?/gu) ?? [];
+    const first = sentences(t.scene.line).find((v) => /我.{0,4}猜/.test(v) && norm(v).includes(guess));
+    const revealed = parts(next, '我').当时你告诉我的事;
+    if (
+      !first ||
+      !/猜错|猜对|猜中|没猜|错得|不对|其实|答案是|谜底|揭晓/.test(revealed) ||
+      /再猜|别猜|暂时保密|还不说|不告诉|不揭晓/.test(revealed)
+    )
+      return [];
+    const second = sentences(revealed).find((v) => norm(v).includes(truth));
+    if (!second || /[?？]|猜错|猜对|猜中|没猜中|奖品|作为奖励|恭喜|归你|归我|轮到/.test(second)) return [];
+    if (!/^(?:你|那|这|其实|答案|谜底|原来|是)/.test(second.trim())) return [];
+    const line = [first, second].map((v) => v.trim().replace(/([^。？！…!?])$/u, '$1。')).join('');
+    if (line.length > 110) return [];
+    return [
+      { reply: { line, title: a.title, mood: a.mood }, ids: [t.id, next.id], cues: [a.quote, a.extra] },
+    ];
+  });
+  if (pairs.length === 1) return pairs[0];
+}
+
 async function inCharacter(
   model: Model,
   s: Save,
@@ -263,7 +343,11 @@ async function inCharacter(
 // Exclude the action and rhetorical lead-in when the quoted question is
 // self-contained. Use the original full turn for ranking and date filters.
 export function focusedQuestion(text: string) {
-  const quote = (text.match(/[“「『"]([^”」』"\n]*[?？])[”」』"](?:[^“「『"?？]*)$/u)?.[1] ?? text).replace(
+  const quote = (
+    text.match(
+      /[“「『"]([^”」』"\n]*[?？])(?:我(?:也想|想|好|打算|记得|也要)[^”」』"?？\n]*)?[”」』"](?:[^“「『"?？]*)$/u
+    )?.[1] ?? text
+  ).replace(
     /^(?:咦|欸|啊|嗯|怎么了|怎么啦|在干嘛|干什么|藏什么|藏什么呢|看什么|什么|真的吗|真的啊)[?？](?=[^?？]*(?:说过|记得|来着|当时|上次|还记不|之前))/,
     ''
   );
@@ -328,11 +412,31 @@ async function resolvesAmbiguity(
   const exact = norm(result.evidence);
   if (result.relation !== 'answers' || exact.length < 2) return false;
   const parts = Object.values(witness).filter((x): x is string => !!x);
-  return parts.some(
+  const same = parts.some(
     (p) =>
       norm(p).includes(exact) &&
       (norm(p).includes(norm(quote)) || norm(playerAsAddressed(p)).includes(norm(quote)))
   );
+  if (same || speaker) return same;
+  // In a single witnessed action the player can introduce an object and
+  // the narrator can describe it with a different determiner. Both
+  // readers must independently cite the same noun in that same turn.
+  // Never generalise numbers, negations, names, or speakers.
+  if (
+    !/什么|哪个|哪样|哪件/.test(focusedQuestion(c.text)) ||
+    /谁|多少|几[只条个张件]|名字|原话|为什么|怎么|哪天|[没不]/.test(exact + quote + focusedQuestion(c.text))
+  )
+    return false;
+  const object = /^一([只张件个条本支把盏枚])([\p{Script=Han}]{2,12})$/u.exec(exact);
+  if (!object) return false;
+  const [, unit, noun] = object;
+  const anchor = norm(quote);
+  const matches = [...grams(anchor)].some((w) => noun.includes(w)) || anchor.endsWith('一' + unit);
+  if (!matches || !t.scene.cues.some((x) => norm(x) === noun)) return false;
+  // The index helps locate the noun. Only a verbatim, witnessed
+  // reference can supply the reply; don't propagate an inferred count.
+  const mention = ['那', '这'].map((d) => d + unit + noun).find((v) => t.scene.action.includes(v));
+  return mention ? { mention } : false;
 }
 
 /** Each supported part of the answer must point to an actual speaker's
@@ -451,6 +555,10 @@ async function readMoments(
         },
         signal
       );
+      if (two && (!a.line || a.first === '0' || a.second === '0' || !norm(a.line).includes(norm(a.extra)))) {
+        const exchange = readExchange(s, pools, pool, questions, a);
+        if (exchange) return exchange;
+      }
       const evidence = (key: string, excerpt: string) => {
         const quote = norm(excerpt);
         if (quote.length < 2) return;
@@ -482,8 +590,10 @@ async function readMoments(
       }
       const first = evidence(a.first, a.quote),
         second = two ? evidence(a.second, a.extra) : undefined;
+      const verified =
+        a.first !== '0' || (first && (await resolvesAmbiguity(model, s, c, first, a.quote, 1, signal)));
       if (
-        (a.first === '0' && (!first || !(await resolvesAmbiguity(model, s, c, first, a.quote, 1, signal)))) ||
+        !verified ||
         (two &&
           a.second === '0' &&
           (!second || !(await resolvesAmbiguity(model, s, c, second, a.extra, 2, signal))))
@@ -504,6 +614,11 @@ async function readMoments(
       ) {
         fix = '逐字复制每个答案的原文，不要靠印象。回答里必须包含各自的关键词。不能省略、搪塞或添别的话。';
         continue;
+      }
+      if (typeof verified === 'object') {
+        if (two) return;
+        a.line = verified.mention + '。';
+        a.quote = verified.mention;
       }
       let cited = [...new Set(second ? [first, second] : [first])];
       if (
@@ -548,6 +663,23 @@ async function readMoments(
           a.line = short.trim();
       }
       const body = [first, second].flatMap((t) => (t ? Object.values(parts(t, speaker)) : [])).join(' ');
+      // Short object answers are often followed by speculation about
+      // where a second object went. No second question, no extra claim.
+      const brief = focusedQuestion(c.text);
+      if (
+        !two &&
+        !speaker &&
+        /什么|哪个|哪件|哪样/.test(brief) &&
+        !/为什么|怎么|原话|原文|完整|理由|原因|还有|分别|哪几|几样|几种|后来呢/.test(brief)
+      ) {
+        const sentence = a.line.match(/^[^。！!？?\n]+[。！!]/u)?.[0];
+        if (
+          sentence &&
+          sentence.length < a.line.length &&
+          [...grams(norm(a.quote))].some((w) => norm(sentence).includes(w))
+        )
+          a.line = sentence;
+      }
       const intrusion = pool
         .filter((t) => t !== first && t !== second)
         .flatMap((t) => [...t.scene.cues, ...(t.scene.anchors ?? [])])

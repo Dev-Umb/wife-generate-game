@@ -55,6 +55,16 @@ interface ShelfProps {
 // Fixed local archives only. The query string cannot supply a file or URL.
 const readings = [
   {
+    key: 'summer',
+    cover: '/art/cover-summer.webp',
+    title: '第二份，算夏天的',
+    chapter: '尾车雪落无声',
+    label: '翻开温檐与路砚的实玩',
+    caption: '温檐 × 路砚　·　45 幕',
+    detail: '极夜里，车上按分钟卖太阳。分手四年，前任说，抱一下不算试吃，得另收费。',
+    file: new URL('../docs/playthrough/summer.afterseven.json', import.meta.url),
+  },
+  {
     key: 'bicycle',
     cover: '/art/cover-bicycle.webp',
     title: '魔王大人，请靠右',
@@ -73,6 +83,16 @@ const readings = [
     caption: '钟弥 × 杜弦　·　41 幕',
     detail: '屋顶的魔术师只想要陌生观众的赏钱。偏偏停下来看她的，是三年前一起等车的那个人。',
     file: new URL('../docs/playthrough/applause.afterseven.json', import.meta.url),
+  },
+  {
+    key: 'actor',
+    cover: '/art/cover-actor.webp',
+    title: '江满今天不领盒饭',
+    chapter: '排练室的灰尘',
+    label: '翻开江满与程栗的实玩',
+    caption: '江满 × 程栗　·　56 幕',
+    detail: '花圈送到了盒饭店。挽联上那位本人还在吃饭，他想演一次能活到谢幕的角色。',
+    file: new URL('../docs/playthrough/actor.afterseven.json', import.meta.url),
   },
   {
     key: 'week',

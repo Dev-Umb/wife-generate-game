@@ -1,4 +1,5 @@
 import {
+  alternatePast,
   declarativeText,
   grams,
   hiddenSources,
@@ -30,6 +31,8 @@ export interface Testimony {
   seat?: { person: '你' | '我'; place: string };
   weekday?: { original: string; now: string };
   attendance?: { goal: string; offerId: string };
+  /** One unambiguous, already-spoken response to a dated invitation. */
+  appointmentReply?: 'literal' | 'relative';
 }
 // Assign explicit recollections to the original speaker. A plan spoken on D2
 // for "tomorrow" stays a D2 quote, not a new promise every morning.
@@ -126,12 +129,18 @@ export function disputesScene(q: string) {
   );
 }
 
+// Rebase only a date immediately tied to a clock reading. A person's
+// name, a place or a second sentence may also start with the same word.
+const tomorrowAt =
+  /明([日天早晚晨])(?=(?:早上|上午|中午|下午|晚上|凌晨|傍晚|清晨)?[、，,：:\s]*[一二两三四五六七八九十\d]{1,3}(?:点|[:：]\d{1,2}))/;
+
 export function testimony(s: Save, c: Command): Testimony {
   const query = c.text;
   const empty: Testimony = { quotes: [], exact: [] };
   const requested = recollectionDay(s, query);
   if (
     !interrogative.test(query) ||
+    alternatePast(query) ||
     disputesScene(query) ||
     (requested === undefined &&
       !previous.test(query) &&
@@ -190,6 +199,50 @@ export function testimony(s: Save, c: Command): Testimony {
     (/什么时候/.test(query) && /约|定在|见面|碰头|出发|开场|几点|开门|到场|下班|上班/.test(query));
   const day = requested ?? 0;
   if (requested !== undefined && (requested < 1 || requested > s.day)) return empty;
+  // The reply itself needn't contain quotation marks. Link the request
+  // to its answer, not to the first matching number anywhere that day.
+  const literal = /原话|逐字|一字不差|原句/.test(query) && /约好|约会|约定|见面|邀约|碰头/.test(query);
+  const waiting = when && /谁.{0,4}等.{0,3}谁/.test(query);
+  if (
+    day &&
+    (literal || waiting) &&
+    !player &&
+    !seating &&
+    !/改约|重约|更正|改口|撤回|换个时间/.test(query)
+  ) {
+    const places = s.places.filter((p) => query.includes(p));
+    const candidates = s.turns.filter((t) => {
+      if (t.day !== day || isMuted(s, t.id) || !t.scene.line || t.scene.line.length > 90) return false;
+      const text = t.scene.line;
+      if (
+        places.length &&
+        !places.some((p) => (!t.remote && t.location === p) || t.text.includes(p) || text.includes(p))
+      )
+        return false;
+      if (
+        !/约(?:个|一次|一回)?会|一起|请你|见面|邀|约好|碰头|等我|我等|陪我|跟我|几点见|点.{0,12}见/.test(
+          t.text
+        )
+      )
+        return false;
+      if (waiting && !/(?:我等你|你等我)/.test(text)) return false;
+      return (
+        /(?:早|晚|午|[一二两三四五六七八九十\d]+点|[:：]\d\d|[周星期][一二三四五六日天])/.test(text) &&
+        /等你|等我|见|点|来|到|赴约|[不没]去/.test(text)
+      );
+    });
+    if (candidates.length === 1) {
+      const t = candidates[0];
+      const line = t.scene.line;
+      const clock = literalCues(line).filter((x) => /点|分/.test(x));
+      if (literal || (s.day === day + 1 && clock.length && tomorrowAt.test(line)))
+        return {
+          quotes: [quoteSource(t, '角色', line)],
+          exact: literal ? [line] : clock,
+          appointmentReply: literal ? 'literal' : 'relative',
+        };
+    }
+  }
   const quote = verbatim(s, query, day, player === role ? undefined : player ? '玩家' : '角色');
   if (quote) return quote;
   if (
@@ -439,6 +492,16 @@ export async function recallLine(
   w: Testimony,
   signal?: AbortSignal
 ): Promise<Reply | undefined> {
+  if (c.kind === 'talk' && w.appointmentReply) {
+    const source = s.turns.find((t) => t.id === w.quotes[0]?.turn && !isMuted(s, t.id));
+    if (!source || source.scene.line !== w.quotes[0].text) return;
+    const { title, mood, line } = source.scene;
+    return {
+      title,
+      mood,
+      line: w.appointmentReply === 'literal' ? line : line.replace(tomorrowAt, '今$1'),
+    };
+  }
   if (
     c.kind !== 'talk' ||
     (!w.exact.length && !w.relation) ||

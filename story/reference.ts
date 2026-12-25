@@ -2,6 +2,44 @@ import type { Model, Task } from './model.ts';
 import { isMuted, privateTurn } from './memory.ts';
 import { references, type Save, type Seed, type Command } from './types.ts';
 
+const title =
+  /^(?:老板|店长|师傅|师父|老师|医生|主任|经理|先生|小姐|女士|同学|队长|师兄|师姐|前辈|学长|学姐|殿下|大人|奶奶|爷爷|阿姨|叔叔|伯伯|哥|姐)$/;
+/** A shortened name with a title is safe only when it identifies a
+ * single member of the cast. A common surname alone does not suffice. */
+export function calledGuest(s: Save, part: string) {
+  const head = part.trim().match(/^([^，,！!、：: ]+)[，,！!、：: ]/)?.[1];
+  if (!head) return;
+  const people = [
+    s.seed.player,
+    s.book.name,
+    ...s.book.cast.map((b) => b.trim().split(/[，,：:（(。；、\s]/)[0]),
+  ].filter(Boolean);
+  const direct = people.filter((name) => name === head);
+  const matches = direct.length
+    ? direct
+    : people.filter((name) =>
+        [name, name.slice(0, 1), name.slice(0, 2)].some(
+          (stem) => head.startsWith(stem) && title.test(head.slice(stem.length))
+        )
+      );
+  if (matches.length === 1 && ![s.seed.player, s.book.name].includes(matches[0])) return matches[0];
+}
+
+// A form of address is part of a voice, not a plot thread. Check the
+// whole cue, so “陈老师的猫” can still yield a recurring object.
+export function isAddress(s: Save, word: string) {
+  if (!word || title.test(word)) return true;
+  return [s.seed.player, s.book.name, ...s.book.cast.map((b) => b.split(/[，,：:（(。；、\s]/)[0])].some(
+    (name) => {
+      if (!name) return false;
+      if (name === word) return true;
+      return [name, name.slice(0, 1), name.slice(0, 2)].some(
+        (stem) => word.startsWith(stem) && title.test(word.slice(stem.length))
+      );
+    }
+  );
+}
+
 // Pass the preference as a writing constraint. Never rewrite player text,
 // supporting characters, a previous line, or a verbatim schema choice.
 export function inVoice(model: Model, seed: Seed): Model {
