@@ -88,6 +88,37 @@ test('a known promise holds the meeting place, but not a cancelled one or a priv
   assert.ok(!JSON.stringify(far.requests.find((t) => t.name === 'life')!.fields).includes('nextPlace'));
 });
 
+test('a recurring interest is not repeated to the isolated diary writer after two rejections', async () => {
+  const s = initial();
+  s.day = 2;
+  s.seed.persona = '喜欢俏皮话，收集摔跤比赛的旧海报。';
+  s.book.interests = '业余摔跤迷。和邻居小满闹了一点别扭。';
+  const same = '把旧海报重新贴上墙，小满陪我看了一场珍藏多年的摔跤比赛。';
+  s.episodes.push({
+    day: 1,
+    id: 'self:1',
+    owner: 'character',
+    title: '旧海报',
+    source: [],
+    body: same,
+    cues: ['小满'],
+  });
+  const different = '排队时忽然想把那句俏皮话憋回去。忍了一路，回家一张嘴，自己先笑得直不起腰。';
+  const model = fake((t) =>
+    t.name === 'life'
+      ? { ...journal, index: '没讲完的笑话', personal: 'intent' in t.fields ? same : different }
+      : undefined
+  );
+  const written = await reflect(model, s);
+  const requests = model.requests.filter((t) => t.name === 'life');
+  assert.equal(requests.length, 3);
+  assert.match(JSON.stringify(requests[0].data), /业余摔跤迷/);
+  assert.doesNotMatch(JSON.stringify(requests[2].data), /小满|摔跤|旧海报/);
+  assert.match(JSON.stringify(requests[2].data), /俏皮话/);
+  assert.equal(written.personal, different);
+  assert.equal(s.book.interests, '业余摔跤迷。和邻居小满闹了一点别扭。');
+});
+
 test('following her agenda survives discarded diaries without inheriting a rejected plan', async () => {
   const s = initial();
   const model = fake((task) =>

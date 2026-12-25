@@ -385,6 +385,19 @@ export function copiedDiary(text: string, title: string, previous: Episode[]) {
   return [...echoes.values()].filter((count) => count >= 2).length >= 2;
 }
 
+/** A character can like one thing for years. After two rejected
+ * drafts, give the private writer a different part of her personality
+ * to write from. Don't feed it the very props and names it kept copying.
+ * This never changes the profile or the next day's agenda. */
+function freshTraits(s: Save, previous: Episode[]) {
+  const seen = new Set(previous.filter((e) => e.day > 0).flatMap((e) => [...grams(e.body || '')]));
+  return [s.seed.persona, s.book.voice]
+    .filter(Boolean)
+    .flatMap((v) => v.split(/[，。！；、\n]/u))
+    .filter((clause) => clause.length >= 3 && ![...grams(clause)].some((w) => seen.has(w)))
+    .slice(0, 2);
+}
+
 /** A shared verb or a common destination is insufficient to identify
  * the goal. Check for multiple clues or a repeated completion phrase. */
 export function diaryResolves(goal: string, diary: string) {
@@ -572,11 +585,11 @@ export async function reflect(
             {
               name: 'life',
               instruction:
-                '你是故事里的人，刚过完自己的一天。写一篇只有自己读的微型日记。只写独处时的一次小选择，写从前的你会怎么做，今天你偏偏怎么做了。小到不值得拿去告诉朋友也行。选一个跟物件、整理、购物和工作无关的角度。不要把聊天的对象写进来，不涉及工作进展或他人许可。不复述要求，服从世界规则及禁区。',
+                '刚过完一天，写一篇只有自己读的日记。想一件别人不知道的生活小事。独处时，一个念头怎么让你临时改了主意？写出这个决定的具体后果。允许发现自己新的一面。从动作和心情写，不从物品写。只写自己，不写别人的行为，不涉及工作、购物、收藏和他人许可。不要复述要求，服从世界规则及禁区。',
               data: {
                 你的名字: s.book.name,
                 种族: s.seed.race,
-                生活里的兴趣: currentInterests(s),
+                平时的性子和口吻: freshTraits(s, own),
                 基调: s.seed.tone,
                 世界: [s.seed.world || s.book.world, s.book.law, s.seed.rules, s.seed.limits],
                 界限: now.明确不可公开,
