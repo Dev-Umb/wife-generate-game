@@ -7,6 +7,7 @@ import { solo, travelInProse } from './commands.ts';
 import { stage, departures } from './setting.ts';
 import type { Model } from './model.ts';
 import { finalWindow, stageRequest } from './payoff.ts';
+import { changedCircumstance } from './effects.ts';
 import { witnesses } from './constraints.ts';
 
 /**
@@ -28,10 +29,11 @@ export function turningPoints(s: Save) {
 /** The scene budget is a request for a choice, never an appointment for
  * a particular plot event. Deliberate digressions and quiet time win. */
 export function initiative(s: Save, c: Command) {
-  if (solo(s, c) || changesSubject(c) || skipsTime(c.text) || settlement(s)) return false;
+  if (solo(s, c) || changesSubject(c) || skipsTime(c.text) || settlement(s) || changedCircumstance(s, c))
+    return false;
   if (finalWindow(s, c) || stageRequest(s, c)) return false;
-  if (['act', 'continue', 'resolve'].includes(c.kind) || stepsBack(c)) return true;
   if (arrivalBeat(s, c)) return false;
+  if (['act', 'continue', 'resolve'].includes(c.kind) || stepsBack(c)) return true;
   const last = turningPoints(s).at(-1);
   const stagnant = s.day - (last?.day ?? s.day - dayOf(s.day) + 1) >= 2;
   if (c.kind === 'advance') return !c.text || stagnant || dayOf(s.day) >= 6;
@@ -44,6 +46,8 @@ export function initiative(s: Save, c: Command) {
 /** Give a player-authored arrival its own scene, even late in the week.
  * She has a plan from last night, but the first line needn't advance it. */
 export function arrivalBeat(s: Save, c: Command) {
+  // An earlier promise may take precedence at the chosen starting place.
+  if (c.kind === 'continue' && c.destination && !s.remote) return true;
   return c.kind === 'advance' && !!c.text && !s.remote && !!travelInProse(s, c);
 }
 
@@ -116,6 +120,7 @@ export async function reconsider(model: Model, s: Save, c: Command, p: Scene, si
         现在与此前相比:
           '结合现场、时段和明确的条件来看。争取机会并得到答复、明确退出导致错过、从失败中另作选择都能改变处境。仅向目的地移动或含糊地说算了不算。',
         内心矛盾: s.day <= 7 ? s.book.conflict : undefined,
+        分类: 'choice 本人已接受代价做出取舍，包括决定停止尝试或妥协；setback 已遭遇具体挫折；step 创造了新条件；aside 只有情绪、比喻或打算，局面没有变化，此时source选0、change留空。',
         本幕: candidates,
       },
       fields: {
@@ -126,7 +131,22 @@ export async function reconsider(model: Model, s: Save, c: Command, p: Scene, si
     },
     signal
   );
-  return applyReading(s, c, p, r.change ? r.movement : 'aside', r.source);
+  // A tradeoff is often narrated as an indirect refusal. If the reader
+  // identified both its consequence and the actual first-person tradeoff,
+  // preserve it as a turn in the story, not as proof of permanent closure.
+  const quote = candidates.find((x) => x.id === r.source && x.speaker === '角色本人')?.text;
+  const tradeoff =
+    quote &&
+    !/[?？]|要不要|要不然|或许|也许|要是|如果|改天|明天/.test(quote) &&
+    /与其.{2,44}不如|宁可.{1,44}也不|宁愿.{1,44}也不/.test(quote) &&
+    /妥协|取舍|决定|选择|接受|放弃|舍弃|换取|作罢/.test(r.change);
+  return applyReading(
+    s,
+    c,
+    p,
+    r.change ? (r.movement === 'aside' && tradeoff ? 'choice' : r.movement) : 'aside',
+    r.source
+  );
 }
 
 /** Dramatic choices need a much smaller context than a normal conversation.

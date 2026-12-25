@@ -86,6 +86,13 @@ test('morning delivery, explicit afternoon return and a conditional future do no
   assert.ok(clockIssue(2, cloud.turns[4].scene.action));
   assert.equal(clockIssue(0, cloud.turns[4].scene.action), '');
   assert.equal(clockIssue(2, '她想起了清晨的那次散步。'), '');
+  assert.equal(clockIssue(2, '投影仪在幕布上放映昨夜的星空。'), '');
+  const fiction = fresh();
+  const sentence = '一束晨光从小瓶中流出。';
+  assert.ok(clockIssue(4, sentence, fiction));
+  fiction.seed.world = '这座城的物件能储存阳光';
+  assert.equal(clockIssue(4, sentence, fiction), '');
+  assert.ok(clockIssue(4, '窗外的晨光洒在石板路上。', fiction));
   const m = fake((t) => (t.name === 'scene' ? { ...uniqueScene(5), action: '' } : undefined));
   const morning = await play(at(4), cloud.turns[4], m);
   assert.equal(morning.period, 0);
@@ -159,4 +166,51 @@ test('the controller re-reads difficult choices, but never treats a new prop as 
   const after = await play(s, command('act'), m);
   assert.equal(lastTurn(after).attempts, 2);
   assert.equal(turningPoints(after).at(-1)?.quote, '迟棠划掉了信纸上承诺留在城里的那一行。');
+});
+
+test('a final rewrite keeps the last scene and the player’s choice, never the critic’s invented outcome', async () => {
+  const s = at(28),
+    c = command('resolve', cloud.turns[28].text);
+  const last = lastTurn(s).scene.action;
+  let i = 0;
+  const model = fake((t) => {
+    if (t.name === 'scene') {
+      const data = JSON.stringify(t.data);
+      assert.doesNotMatch(data, /投进了另一座浮岛/);
+      if (++i < 3)
+        return proposal({
+          title: '重新踏上露台',
+          action: '迟棠在露台上拍了两下手。',
+          line: '等会再吃。',
+          goalStatus: 'open',
+          item: '',
+        });
+      assert.ok(data.includes(c.text));
+      assert.ok(data.includes(last));
+      assert.ok(!data.includes('角色眼前的选择'));
+      assert.deepEqual((t.fields as { action: object }).action, { one: [''] });
+      return proposal({
+        title: '末班车',
+        action: '',
+        line: '半个可不够，我要最烫的那个。',
+        goalStatus: 'open',
+        item: '',
+      });
+    }
+    if (t.name === 'review' && i < 3)
+      return {
+        verdict: 'contradiction',
+        past: last,
+        draft: '迟棠在露台上拍了两下手。',
+        correction: '她已经投进了另一座浮岛',
+        movement: 'aside',
+        source: '0',
+      };
+  });
+  const after = await play(s, c, model);
+  assert.equal(lastTurn(after).attempts, 3);
+  assert.equal(lastTurn(after).scene.title, '末班车');
+  assert.equal(after.chapters[0].outcome, lastTurn(after).scene.line);
+  assert.equal(restoreArchive(archiveText(after)).chapters[0].outcome, lastTurn(after).scene.line);
+  assert.equal(after.chapters.length, 1);
 });

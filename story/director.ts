@@ -2,6 +2,7 @@ import { list, FormatError, type Model, type Task } from './model.ts';
 import { dayTurns, grams, isMuted, norm, original, formerChapters } from './memory.ts';
 import { settlement, similarity } from './continuity.ts';
 import { turningPoints } from './arc.ts';
+import { effectContext } from './effects.ts';
 import {
   agreements,
   changes,
@@ -25,6 +26,7 @@ import {
   type Save,
   type Seed,
   type Episode,
+  type Turn,
   type Reflection,
   type Chapter,
 } from './types.ts';
@@ -94,6 +96,7 @@ export async function createBook(model: Model, seed: Seed, signal?: AbortSignal)
     signal
   );
   if (seed.name.trim()) book.name = seed.name.trim();
+  if (seed.persona.trim()) book.voice = seed.persona.trim();
   if (seed.interests?.trim()) book.interests = seed.interests.trim();
   if (seed.desire.trim()) book.goal = seed.desire.trim();
   if (seed.appearance.trim()) book.look = seed.appearance.trim();
@@ -101,9 +104,12 @@ export async function createBook(model: Model, seed: Seed, signal?: AbortSignal)
   if (seed.relation.trim()) book.relation = seed.relation.trim();
   if (seed.startTime && times.includes(seed.startTime)) book.startTime = seed.startTime;
   book.places = mergePlaces([seed.start, ...seed.places.split(/[、，,；;\n]/)], book.places);
-  book.cast = book.cast.filter(
-    (c) => !c.startsWith(book.name) && (!seed.player || !c.startsWith(seed.player))
-  );
+  book.cast = seed.cast.trim()
+    ? seed.cast
+        .split('\n')
+        .map((t) => t.trim())
+        .filter(Boolean)
+    : book.cast.filter((c) => !c.startsWith(book.name) && (!seed.player || !c.startsWith(seed.player)));
   if (!seed.start)
     book.places.sort((a, b) => Number(book.first.includes(b)) - Number(book.first.includes(a)));
   if (!book.name || !book.goal || !book.world || !book.title || !book.first)
@@ -113,7 +119,7 @@ export async function createBook(model: Model, seed: Seed, signal?: AbortSignal)
   for (let i = 0; i < 3; i++) {
     const editable = {
       first: book.first,
-      premise: book.premise,
+      premise: seed.premise.trim() ? '' : book.premise,
       secret: book.secret,
       past: book.past,
       interests: book.interests || '',
@@ -153,6 +159,9 @@ export async function createBook(model: Model, seed: Seed, signal?: AbortSignal)
     Object.assign(book, replacement);
     if (seed.interests?.trim()) book.interests = seed.interests.trim();
   }
+  // The author's frame can intentionally leave a question unanswered.
+  // Generated first actions and private history must not rewrite it.
+  if (seed.premise.trim()) book.premise = seed.premise.trim();
   return book;
 }
 
@@ -278,7 +287,7 @@ async function indexDay(model: Model, s: Save, signal?: AbortSignal): Promise<In
         cues: list('共同记忆搜索词，可含人物、物件、承诺、话题、别称', 3, 6),
         evidence: '原样摘录今天玩家亲口说的、可能改变双方相处方式的一小句。玩家没有发言或缺乏证据则空',
         stance:
-          '只根据这句证据写角色以后想怎样与玩家相处，具体举止或语气，不给玩家贴标签，不推断同意或感情。30字内，无证据留空',
+          '仅在玩家明确表达了偏好、请求或边界时写一个角色会相应调整的具体举止。闲聊、回忆、问候、动作、道具均留空。不要贴标签、揣测感情或推断同意。30字内。',
       },
     },
     signal
@@ -414,6 +423,7 @@ export async function reflect(model: Model, s: Save, signal?: AbortSignal): Prom
     ],
     工作以外的生活: currentInterests(s),
     已经改变的处境以原文为准: lifeEvents(s, index.consequence),
+    不能倒退的变化: effectContext(s),
     目标已有结果: daysOff
       ? '原来最费心的事情已经告一段落。把多出来的时间花在平常顾不到的一段关系或兴趣上，主动改变和别人相处的方式。不要换一种材料做原来的事。'
       : undefined,
@@ -558,7 +568,55 @@ export async function reflect(model: Model, s: Save, signal?: AbortSignal): Prom
   };
 }
 
+// The coda may call back to another day without inventing dialogue or
+// printing the answer to an unrelated memory quiz as a parting word.
+function callbacks(s: Save, visible: Turn[]) {
+  const last = visible.at(-1)!;
+  const tokens = (value: string) => {
+    const text = [s.book.name, s.seed.player]
+      .filter(Boolean)
+      .reduce((v, key) => v.replaceAll(key, ' '), value);
+    return [...grams(text)].filter(
+      (g) =>
+        !/^[你我她他它的在了着那这]/.test(g) && !/[的了着是上下]$|轻轻|指尖|转身|手里|慢慢|身边|抬头/.test(g)
+    );
+  };
+  const answer = new Set(tokens([last.scene.action, last.scene.line, last.text].join('\n')));
+  const mentioned = new Set(tokens(s.goal));
+  const result = settlement(s);
+  const prior = visible.filter((t) => t.day < last.day && t.id !== result?.id);
+  return prior
+    .flatMap((t) => {
+      if (/还记得|记不记得|叫什[么麽]|哪一天|是谁|谁.{0,6}(?:取|起|画)的|原话|几个字|来着[？?]/.test(t.text))
+        return [];
+      const line = t.scene.line;
+      const action = t.scene.pivot?.quote;
+      return [...new Set([line, action])].flatMap((quote) => {
+        if (
+          !quote ||
+          quote.length < 8 ||
+          quote.length > 95 ||
+          (!line.includes(quote) && !t.scene.action.includes(quote)) ||
+          last.scene.line.includes(quote) ||
+          last.scene.action.includes(quote)
+        )
+          return [];
+        const words = tokens(quote);
+        const common = words.filter((x) => answer.has(x)).length;
+        const thematic = words.filter((x) => mentioned.has(x)).length;
+        if (!common && (!thematic || !t.scene.pivot)) return [];
+        return [{ day: t.day, quote, weight: common * 3 + Math.min(2, thematic) + (line === quote ? 1 : 0) }];
+      });
+    })
+    .sort((a, b) => b.weight - a.weight)
+    .slice(0, 6)
+    .map(({ day, quote }, i) => ({ id: String(i + 1), day, quote }));
+}
+
 export async function conclude(model: Model, s: Save, signal?: AbortSignal): Promise<Chapter> {
+  const turns = s.turns.filter((t) => weekOf(t.day) === weekOf(s.day) && !isMuted(s, t.id));
+  const final = turns.at(-1)!.scene;
+  const earlier = callbacks(s, turns);
   const finale = await generate<Omit<Chapter, 'week'>>(
     model,
     {
@@ -567,11 +625,23 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
         director +
         `
 为刚刚真实发生的这一章写尾声。按证据总结她的目标落在何处，允许失败、折中、放下，绝不虚构圆满、共同出席或玩家承诺。
-给下一章构想一个由此生长、行动和追求均不同的新愿望。绝不换个物件做同一件事。她在工作之外也有喜好与人际关系，想象她在闲暇时会想干什么。给余韵，不做预告片，不硬埋阴谋。`,
+给下一章构想一个由此生长、行动和追求均不同的新愿望。优先考虑这周她主动提出但尚未赴的约、想做却没敢做的事，或者最后一句话给她的触动。这些经历比角色职业和口头禅更重要。绝不换个物件做同一件事。给余韵，不做预告片，不硬埋阴谋。`,
       data: {
         ...canon(s),
         这一周: history(s),
+        下一周仍然重要的约定: s.threads
+          .filter(
+            (t) =>
+              t.state === 'open' &&
+              !isMuted(s, t.source) &&
+              /下周|下个星期|下星期|改天|明天|下个礼拜/.test(t.text)
+          )
+          .slice(-3)
+          .map((t) => t.text),
         最后一天: dayTurns(s).map(original).slice(-10),
+        片尾回忆: earlier,
+        选择回忆:
+          'after 选一条能让读者看懂最后决定从何而来的原句编号。仅共享物件、回答问题或已推翻的计划都不选。没有呼应就选0，让结尾停在当下。',
         下一章的方向: currentInterests(s)
           ? [
               '她曾经在意的这两件事中，哪一件最受本周经历影响？不要把原来的做法套在新事物上。除非玩家有明确约定，考虑一次不同性质的人际变化。',
@@ -582,8 +652,7 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
       fields: {
         title: '本章结局名，8字内',
         outcome: '从最后一幕原样摘录演出结果的完整原句',
-        after:
-          '从更早几天的原文中摘录一处与结尾遥相呼应的对白或细节，不选择已被推翻的计划、条件或传闻。不能改写，没有可留空',
+        after: { one: ['0', ...earlier.map((x) => x.id)] },
         echo: '原样摘录能代表两人经历的一个物件、习惯或约定，15字内',
         nextGoal:
           '这一项只属于' +
@@ -595,8 +664,6 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
     signal
   );
   if (!finale.outcome || !finale.nextGoal) throw new FormatError('尾声不完整，请重试');
-  const turns = s.turns.filter((t) => weekOf(t.day) === weekOf(s.day) && !isMuted(s, t.id));
-  const final = turns.at(-1)!.scene;
   if (wrongProtagonist(s, finale.nextGoal)) {
     const revised = await generate<Pick<Chapter, 'nextTitle' | 'nextGoal'>>(
       model,
@@ -626,7 +693,7 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
   const visible = turns.map((t) => [t.scene.action, t.scene.line].join('\n')).join('\n');
   if (finale.outcome.length < 8 || !(final.action + '\n' + final.line).includes(finale.outcome))
     finale.outcome = final.action || final.line;
-  if (!visible.includes(finale.after) || finale.after === finale.outcome) finale.after = final.line;
+  finale.after = earlier.find((t) => t.id === finale.after)?.quote || '';
   if (!visible.includes(finale.echo)) finale.echo = final.cues.find((k) => visible.includes(k)) || '';
   return { ...finale, week: weekOf(s.day) };
 }

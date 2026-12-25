@@ -109,7 +109,14 @@ function SeedEditor({ seed, setSeed }: { seed: Seed; setSeed: (s: Seed) => void 
               ))}
             </select>
           </label>
-          {field('cast', '配角与势力', '名字、来历、立场和各自的诉求', 2)}
+          {field(
+            'cast',
+            '配角与势力',
+            '每行一人，填写名字、来历、立场和诉求。留白由模型创作。',
+            2,
+            undefined,
+            680
+          )}
           {field('tone', '文风与氛围', '清淡的日常、轻喜剧或公路片…')}
           {field('limits', '不想出现的内容', '希望避开的情节和相处界限')}
         </>

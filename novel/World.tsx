@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { turningPoints } from '../story/arc.ts';
+import { effects } from '../story/effects.ts';
 import { lastVisits, original } from '../story/memory.ts';
 import {
   ArrowUpRight,
@@ -46,6 +47,7 @@ export function World({ s, tab, close, send, amend, sketch }: Props) {
   const { run } = useGame();
   const locked = isClosed(s);
   const visits = React.useMemo(() => lastVisits(s), [s]);
+  const changes = React.useMemo(() => effects(s).slice(-6).reverse(), [s]);
   const b = s.book;
   const last = lastTurn(s);
   const decided = settlement(s);
@@ -261,6 +263,23 @@ export function World({ s, tab, close, send, amend, sketch }: Props) {
                 )
             )}
           </dl>
+          {changes.length > 0 && (
+            <section aria-label="现场变化">
+              <h3>现场变化</h3>
+              {changes.map((change) => {
+                const source = s.turns.find((t) => t.id === change.id);
+                if (!source) return null;
+                return (
+                  <details className="visit" key={change.key}>
+                    <summary>
+                      第 {change.day} 日　{change.location}　·　{change.key}　{change.evidence}
+                    </summary>
+                    <p>{original(source)}</p>
+                  </details>
+                );
+              })}
+            </section>
+          )}
         </>
       )}
       {page === 'items' && (

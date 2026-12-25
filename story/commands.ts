@@ -8,7 +8,7 @@ export function parting(c: Command) {
   if (!['talk', 'advance'].includes(c.kind)) return false;
   const text = c.text.replace(/[“「『‘"]([^”」』’"\n]*)[”」』’"]/g, '');
   if (/如果|假如|明天|不想|不去|没有|并没|还没|以后|[?？]/.test(text)) return false;
-  return /我(?:和|跟|向)她(?:道了别|告别|说了再见)|我(?:自己|独自|一个人)(?:去|走到|前往|来到|回到|去了)|我们(?:分了手|各自离开|分头行动)/.test(
+  return /我(?:和|跟|向)她(?:道了别|告别|说了再见)|我(?:自己|独自|一个人)(?:去|走到|前往|来到|回到|去了|(?:上下楼|下楼|上楼)?回家)|我们(?:分了手|各自离开|分头行动)/.test(
     text
   );
 }
@@ -25,6 +25,19 @@ export function solo(s: Save, c: Command) {
   if (!s.remote) return false;
   if (c.kind === 'quiet' || c.alone) return true;
   return ['move', 'use', 'divert'].includes(c.kind) && !messaging(c);
+}
+
+const residence = /(?:住处|住所|套间|小屋|公寓|房间|住宅|家|卧室|出租屋|租屋|家门口|宿舍|阁楼|客房)$/;
+function homeOf(s: Save, person: string) {
+  const choices = s.places.filter((p) => p.startsWith(person) && residence.test(p));
+  if (choices.length === 1) return choices[0];
+}
+export function atDoor(s: Save, c: Command) {
+  if (!s.book.name) return false;
+  const words = c.text.replace(/[“「『‘"]([^”」』’"\n]*)[”」』’"]/g, ' ');
+  return (
+    words.includes(s.book.name + '家') && /敲(?:响|开|了|了敲)?[^，。]{1,18}门|门槛外|站在.+门口/.test(words)
+  );
 }
 
 /** Resolve only explicit player movement. The last move wins, but a short
@@ -45,9 +58,32 @@ export function travelInProse(s: Save, c: Command) {
       const movement = fragment
         .trim()
         .replace(
+          /^(?:天亮(?:后|时)?|一大早|日出(?:前|后|时)?|吃过早饭|天刚亮|今晨|头一次|第一次|一觉醒来)/,
+          ''
+        )
+        .replace(
           /^(我(?:们)?(?:又|已经|就|正)?)(?:扛|拎|背|拿|提|带|拉|领|推|抱|捧|骑|开|撑|揣|牵)着(?![^，。？?]*(?:想|要|打算|希望|本该|准备|不|没))[^，。？?]{1,12}?(?=前往|走进|走到|来到|抵达|回到|赶到|去了)/u,
           '$1'
         );
+      if (
+        atDoor(s, c) &&
+        movement.includes(s.book.name + '家') &&
+        /^(?:我)?(?:敲(?:开|响|了敲|了)?|站在|到|走到|来到)/.test(movement)
+      ) {
+        const home = homeOf(s, s.book.name);
+        if (home) found = home;
+        continue;
+      }
+      // Private journeys can end somewhere outside the starting map.
+      // A new place will still be checked by the ordinary travel guard.
+      if (
+        (solo(s, c) || c.alone) &&
+        /^(?:我)?(?:自己|独自|一个人)?(?:下楼|上楼|转身|径直|直接)?回(?:到自己)?家(?:了|里)?$/.test(movement)
+      ) {
+        const player = s.seed.player || '我';
+        found = homeOf(s, player) || player + '的住处';
+        continue;
+      }
       const move = movement.match(
         /^(?:(?:今天|今早|今晚|清早|清晨|早晨|早上|上午|午前|中午|午后|下午|傍晚|薄暮|晚上|夜里|夜晚|深夜|现在|这会儿|轮到|然后|于是|随后|已经|就|先|还|直接|改|独自|自己|一个人|一早|正|我(?:们)?))*?(?:前往|走进|走到|来到|抵达|到了|回到|回去|赶到|留在|守着|守在|去了|去|回|到)(.+)$/u
       );

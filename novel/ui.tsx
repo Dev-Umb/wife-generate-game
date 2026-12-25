@@ -1,6 +1,8 @@
-import React, { createContext, useContext, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Check, Feather, Settings2, X } from 'lucide-react';
 import type { ArtConfig, Progress, Save, TextConfig } from '../story/types.ts';
+import { timeOf } from '../story/types.ts';
+import { hiddenSources } from '../story/memory.ts';
 
 export type Job = (signal: AbortSignal, progress: Progress) => Promise<void>;
 export interface Environment {
@@ -179,7 +181,55 @@ export function SettingsButton({ label = '设置' }: { label?: string }) {
     </button>
   );
 }
-export function Busy({ message, cancel }: { message: string; cancel: () => void }) {
+function Elapsed() {
+  const [seconds, show] = useState(0);
+  useEffect(() => {
+    const start = performance.now();
+    const tick = window.setInterval(() => show(Math.floor((performance.now() - start) / 1000)), 1000);
+    return () => window.clearInterval(tick);
+  }, []);
+  return (
+    <small role="timer" aria-live="off">
+      {pad(Math.floor(seconds / 60))} ∶ {pad(seconds % 60)}
+    </small>
+  );
+}
+
+function Recap({ s }: { s: Save }) {
+  const hidden = hiddenSources(s);
+  const turns = s.turns
+    .filter((t) => !hidden.has(t.id))
+    .slice(-5)
+    .reverse();
+  if (!turns.length) return null;
+  return (
+    <details className="recap">
+      <summary>回看上文</summary>
+      <div className="recap-lines" tabIndex={0} role="region" aria-label="最近的场景">
+        {turns.map((t) => (
+          <article key={t.id}>
+            <small>
+              第 {pad(t.day)} 日　·　{timeOf(t.period)}　{t.remote ? '传讯' : t.location}
+            </small>
+            {t.text && (
+              <p>
+                {s.seed.player || '我'}　{t.text}
+              </p>
+            )}
+            {t.scene.action && <p>{t.scene.action}</p>}
+            {t.scene.line && (
+              <p className="recap-quote">
+                {s.book.name}「{t.scene.line}」
+              </p>
+            )}
+          </article>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+export function Busy({ message, cancel, story }: { message: string; cancel: () => void; story?: Save }) {
   return (
     <Panel title="故事正在继续" close={cancel} locked extra="small-panel waiting">
       <div role="status" tabIndex={-1} aria-live="polite">
@@ -187,6 +237,8 @@ export function Busy({ message, cancel }: { message: string; cancel: () => void 
         <p>{message}</p>
         <i />
       </div>
+      <Elapsed />
+      {story && <Recap s={story} />}
       <button className="bare" onClick={cancel}>
         取消生成
       </button>

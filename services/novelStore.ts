@@ -75,12 +75,55 @@ async function write(s: Save, remove: boolean, signal?: AbortSignal): Promise<Sa
         return;
       }
       if (remove) store.delete(s.id);
-      else store.put(next);
+      else {
+        // Hints may have been attached after this tab displayed its page.
+        // They do not advance the revision or change any narrative state.
+        const index = (prev?.turns.length ?? 0) - 1;
+        const old = prev?.turns[index];
+        const same = next.turns[index];
+        if (old?.scene.options.length && same?.id === old.id && !same.scene.options.length) {
+          next.turns = next.turns.slice();
+          next.turns[index] = { ...same, scene: { ...same.scene, options: old.scene.options } };
+        }
+        store.put(next);
+      }
     };
   });
 }
 export const commit = (s: Save, signal?: AbortSignal) => write(s, false, signal);
 export const removeBook = (s: Save) => write(s, true);
+
+/** Cache a reading aid, never a stale copy of the book. A late response
+ * may neither recreate a deleted book nor overwrite a later edit. */
+export async function cacheSuggestions(
+  book: string,
+  turn: string,
+  revision: number,
+  options: string[],
+  signal: AbortSignal
+) {
+  if (signal.aborted || !options.length) return;
+  const conn = await db();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = conn.transaction(storeName, 'readwrite');
+      const store = tx.objectStore(storeName);
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+      const read = store.get(book);
+      read.onsuccess = () => {
+        const latest: Save | undefined = read.result;
+        const page = latest?.turns.at(-1);
+        if (signal.aborted || latest?.revision !== revision || page?.id !== turn || page.scene.options.length)
+          return;
+        page.scene.options = options;
+        store.put(latest);
+      };
+    });
+  } finally {
+    conn.close();
+  }
+}
 export const fork = (s: Save): Save => ({ ...structuredClone(s), id: newId(), revision: 0, parent: s.id });
 
 /** Fork an earlier page without replaying the future through a model.

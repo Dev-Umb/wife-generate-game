@@ -486,6 +486,7 @@ export function NovelApp() {
       {busy && (
         <Busy
           message={busy}
+          story={screen === 'reader' && !shelf && !settings ? s : undefined}
           cancel={() => {
             status('正在取消…');
             lock.current?.abort();

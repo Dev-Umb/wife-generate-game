@@ -65,9 +65,21 @@ await ctx.route('**/*', async (route) => {
   }
   requested.push({ name, payload });
   let out = canned[name];
+  if (mode === 'slow-hints' && name === 'options') {
+    mode = 'ok';
+    await new Promise((resolve) => {
+      release = resolve;
+    });
+    out = { options: ['迟来的选项不应写到别处', '我等着看新的风景'] };
+    return route
+      .fulfill({ headers, json: { choices: [{ message: { content: JSON.stringify(out) } }] } })
+      .catch(() => {});
+  }
   if (name === 'review') {
     const d = JSON.parse(payload.messages[1].content);
     out = { ...out, effect: d.候选稿[0].text };
+    if (d.候选稿[0].text.includes('板凳'))
+      Object.assign(out, { detail: '1', subject: '板凳', state: 'placed' });
   }
   if (name === 'life') out = privateEntry(JSON.parse(payload.messages[1].content).第几日);
   if (name === 'scene') {
@@ -184,9 +196,25 @@ try {
   await page.locator('.story-stage .hero img[src="/art/artist.png"]').waitFor();
   await screenshot('reader');
   await fits();
+  await click('探索');
+  await click('设定');
+  const changes = page.getByRole('region', { name: '现场变化' });
+  await changes.locator('summary').first().click();
+  assert.match(await changes.locator('p').first().innerText(), /她拿脚尖捎住凳腿/);
+  await close();
+  const stageAligned = async () =>
+    assert.equal(
+      await page.locator('main.reader').evaluate((el) => {
+        el.scrollLeft = 225;
+        return el.scrollLeft === 0 && el.querySelector('.reader-head').getBoundingClientRect().left >= 0;
+      }),
+      true
+    );
+  await stageAligned();
   await page.setViewportSize({ width: 390, height: 844 });
   await screenshot('mreader');
   await fits();
+  await stageAligned();
   // Use Chromium's actual touch hit testing rather than calling React.
   const touches = await ctx.newCDPSession(page);
   const gesture = (type, x) =>
@@ -239,6 +267,13 @@ try {
   await page.waitForTimeout(100);
   assert.equal(requested.length, beforeSend + 1);
   assert.deepEqual((await db())[0], afterNote);
+  await page.locator('.recap summary').click();
+  const recap = page.getByRole('region', { name: '最近的场景' });
+  assert.match(await recap.innerText(), /板凳/);
+  assert.ok(!(await recap.innerText()).includes(note));
+  assert.equal(requested.length, beforeSend + 1);
+  await page.getByRole('timer').waitFor();
+  await screenshot('recap');
   await click('取消生成');
   release();
   await idle();
@@ -308,7 +343,20 @@ try {
     await idle();
     await readDay(day);
   };
+  mode = 'slow-hints';
+  const slowOption = page.waitForRequest(
+    (req) =>
+      req.method() === 'POST' &&
+      req.url().endsWith('/chat/completions') &&
+      req.postDataJSON().response_format?.json_schema?.name === 'options'
+  );
   await advance(2);
+  await slowOption;
+  await page.locator('.hint-pending').waitFor();
+  await free().fill('等不等选项都可以回复。');
+  assert.equal(await free().inputValue(), '等不等选项都可以回复。');
+  assert.deepEqual((await db())[0].turns.at(-1).scene.options, []);
+  await free().fill('');
   await waitForRequest('reflect');
   await click('手账', second);
   await click('我的手记', second);
@@ -325,7 +373,15 @@ try {
   assert.match(await page.locator('.original').innerText(), /周六去看戏/);
   await screenshot('memories');
   await close();
-  for (let i = 3; i <= 7; i++) await advance(i);
+  await advance(3);
+  release();
+  await page.locator('.hint-pending').waitFor({ state: 'hidden' });
+  const dayThree = (await db())[0];
+  assert.equal(dayThree.day, 3);
+  assert.deepEqual(dayThree.turns.at(-2).scene.options, []);
+  assert.ok(!JSON.stringify(dayThree).includes('迟来的选项'));
+  assert.ok(dayThree.turns.at(-1).scene.options.length);
+  for (let i = 4; i <= 7; i++) await advance(i);
   await click('收束本章');
   await click('写下结局');
   await b('开启下一章').waitFor();

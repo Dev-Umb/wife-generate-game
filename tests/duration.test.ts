@@ -224,6 +224,9 @@ test('a second use of a skill on a different object is not repeating the same fi
   assert.equal(judge.requests.at(-1)!.name, 'same_event');
   const repeat = '她放下怀表，又一次把指针归正。';
   const duplicate = fake(() => ({ verdict: 'stall', past: original, draft: repeat, correction: '做过了' }));
-  assert.equal(await readBack(duplicate, s, command('advance'), proposal({ action: repeat }), []), '做过了');
+  const feedback = await readBack(duplicate, s, command('advance'), proposal({ action: repeat }), []);
+  assert.match(feedback, /重复/);
+  assert.ok(feedback.includes(original));
+  assert.ok(!feedback.includes('做过了'));
   assert.equal(duplicate.requests.length, 1);
 });

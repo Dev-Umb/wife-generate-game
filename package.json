@@ -17,6 +17,7 @@
     "test:cloud": "node --import tsx tests/cloud.ts",
     "test:autumn": "node --import tsx tests/autumn.ts",
     "test:whale": "node --import tsx tests/whale.ts",
+    "test:tide": "node --import tsx tests/tide.ts",
     "test:outcomes": "node --import tsx tests/outcomes.ts",
     "test:objects": "node --import tsx tests/objects.ts",
     "test:browser": "npm run build && node --import tsx tests/browser.mjs && node tests/classic.mjs",

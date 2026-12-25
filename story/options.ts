@@ -3,9 +3,10 @@ import { isMuted, norm, grams } from './memory.ts';
 import { solo } from './commands.ts';
 import { receipts } from './timeline.ts';
 import { excludedTopic } from './constraints.ts';
-import { settlement } from './continuity.ts';
+import { settlement, similarity } from './continuity.ts';
 import { clockIssue } from './calendar.ts';
 import { fixtureIssue } from './setting.ts';
+import { effectIssue } from './effects.ts';
 import type { Save, Command, Scene } from './types.ts';
 
 /** Suggestions are never facts. A bad one should not discard a valid scene,
@@ -73,11 +74,19 @@ function propCheck(s: Save, c: Command, p: Scene) {
   const physical =
     /^(?:我|去|检查|摸出|取出|端起|擦|轻轻|顺手|转身|回身|俯身|走到|弯腰|起身|蹲下|从|看向|拿起|放下|拿出|低头|抬手|抬头|把|将|拉开|推开|取下|递给|递过|继续|先去|伸手|收起|帮她)/;
   const handles =
-    /(?:摸出|取出|递过|端起|放下|捧起|翻出|检查|递给|塞进|揉|调低|调高|拧|关上|擦|扫|掏出|捡起|操起|拉开|抓起|拿起|举起|拿出|拎起|去.{0,6}前|把|将)(?:手中的|她|你|他|了|那|一[根块盘件个把只本张杯罐支枚])?([\p{Script=Han}]{2,15})/gu;
+    /(?:摸出|取出|递过|端起|放下|捧起|翻出|检查|递给|塞进|揉|拨弄|调低|调高|拧|关上|擦|扫|掏出|捡起|操起|拉开|抓起|拿起|举起|拿出|拎起|去.{0,6}前|把|将)(?:手中的|她|你|他|了|那|一[根块盘件个把只本张杯罐支枚])?([\p{Script=Han}]{2,15})/gu;
   return {
     atWork,
     unseen(o: string) {
       if (!physical.test(o)) return false;
+      // Do not reach for an object at the spot it was just removed
+      // from. The player is still free to retrieve it in their own words.
+      if (
+        /收走|收好|塞进|卷起|取走|收进|打包|摘下|装进/.test(p.action) &&
+        /伸手去够|去够|手去抓|从.{1,8}(?:取下|摘下|扯下)/.test(o) &&
+        p.cues.some((key) => key.length >= 2 && o.includes(key) && p.action.includes(key))
+      )
+        return true;
       for (const match of o.matchAll(handles)) {
         const prop = match[1];
         if (
@@ -113,6 +122,13 @@ export async function playerOptions(model: Model, s: Save, c: Command, p: Scene,
   const remembering = /还记得|谁取|谁起|叫什么|记不记得|还记不记|原话|来着|你记得|那时|你当时/.test(c.text);
   const unknown =
     remembering && /记不|想不起|想不出|不知道|没记|不记得|给.*提示|提醒我|忘了|没看见|不清楚/.test(p.line);
+  // Keep optional replies forward-looking. The player asked a question;
+  // the control should not generate a competing answer or a new history.
+  const restatesAnswer = (o: string) =>
+    remembering &&
+    (/(?:爸|妈|姐|哥|弟|妹|父亲|母亲|奶奶|爷爷|外婆|外公).{0,8}(?:给|叫|帮|起|取|画|写|命名)/.test(o) ||
+      /(?:那天|当时|那晚|之前|那时候|那次).{0,16}(?:了|过|很|真|还记得|特别|好大)/.test(o) ||
+      /^(?:我也)?记得[，。！]|(?:原名|当时|其实|原来|明明)(?:是|叫)/.test(o));
   const byOther = /你(?:当时|上次|后来|刚刚|亲手|自己)?(?:写|画|念|做|讲|编|取名|起名|说过)/.test(c.text);
   // Do not invent a prop to give the player an action. Keep suggestions
   // grounded, while free text can always introduce something new.
@@ -130,8 +146,9 @@ export async function playerOptions(model: Model, s: Save, c: Command, p: Scene,
       [...o.matchAll(/把.{0,6}([\p{Script=Han}])了吧/gu)].some((m) => s.goal.includes(m[1])));
   const allowed = (o: string) =>
     playable(s, c, o) &&
-    !clockIssue(s.period, o) &&
+    !clockIssue(s.period, o, s) &&
     !fixtureIssue(s, c, o) &&
+    !effectIssue(s, c, o) &&
     !(
       /(?:后来|已经|当时|最后|早就|刚才).{0,7}(?:沉了|死了|消失了|毁了|不见了|走了|丢了|摔坏了)/.test(o) &&
       !/[?？]/.test(o)
@@ -142,12 +159,20 @@ export async function playerOptions(model: Model, s: Save, c: Command, p: Scene,
     ) &&
     !(/(?:飘远|漂远|飞远|驶离|沉入|已经离开)/.test(p.action) && /沉底|伸手|摸到|拽住|拉住/.test(o)) &&
     !unseen(o) &&
+    !restatesAnswer(o) &&
     !restarts(o) &&
     !(
       unknown && /(?:叫|名(?:字)?是|我画了|画的是|我写了|写的是|他是|她是|它是|我最|答对|没错|你猜对)/.test(o)
     ) &&
     norm(o) !== norm(c.text) &&
     norm(o) !== norm(p.line) &&
+    !(norm(o).length >= 5 && (norm(p.line).includes(norm(o)) || similarity(o, p.line) > 0.61)) &&
+    !(
+      unknown &&
+      /(?:你|我|他|她)(?:当时|那天|刚才)?(?:明明|其实|还|就)?(?:写|画|说|留|起名)(?:了|的|过|下)|[“‘「『]/.test(
+        o
+      )
+    ) &&
     !family.some(
       (word) =>
         o.includes(word) &&
@@ -202,7 +227,7 @@ export async function playerOptions(model: Model, s: Save, c: Command, p: Scene,
             : byOther
               ? '我问的是对方的创作或经历。第一句说听后的感受，我不是作者。'
               : remembering
-                ? '对方已回答。别评价答对答错，回应这段回忆对我的意义或问一个新的问题。'
+                ? '我提出过问题，对方已回答。此刻只说我的感受或问一个新的问题。禁止重述答案、替自己答题、编造过去、评论记性。能把话题带到两个人眼前的事情上。'
                 : undefined,
           可用物件仅限: '当前这幕中写明在场的东西。禁止虚构新活动、安排、约定或工具。没有道具就说话。',
           已经办完: privateScene ? undefined : receipts(s).slice(-3),

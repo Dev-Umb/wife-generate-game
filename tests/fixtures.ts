@@ -65,7 +65,7 @@ export const journal = {
 export const chapter = {
   title: '散场',
   outcome: '写了一件根本没发生的事',
-  after: '玩家搬去了天涯海角',
+  after: '0',
   echo: '虚构物件',
   nextGoal: '种三盆兰花',
   nextTitle: '有一方窗台',
@@ -83,6 +83,9 @@ export function privateEntry(day: number) {
   return { ...journal, personal: actions[day - 1], index: actions[day - 1].slice(1, -1) };
 }
 export const approved = {
+  detail: '0',
+  subject: '',
+  state: 'none',
   verdict: 'pass',
   past: '',
   draft: '',
@@ -96,6 +99,7 @@ export const canned: Record<string, object> = {
   permission: { act: '', consent: 'not_involved' },
   limits: { world: 'ok', conflict: '0', applies: 'unrelated', rule: '0', excerpt: '0', event: '', fix: '' },
   review: approved,
+  sequence: { action: '', sequence: 'uncertain' },
   object: { source: '0', item: '', use: '', result: 'unknown' },
   invitation: { subject: '', response: 'accept' },
   decision,

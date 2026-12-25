@@ -113,11 +113,14 @@ export function needsCheck(seed: Seed, book: Book) {
 // A physical action is often split across clauses, e.g. touching a switch
 // in one clause, pressing it in another. Ask for the sentence number instead
 // of requiring the model to copy a non-contiguous verb and object.
-function controlledUse(rule: string, passages: string[]) {
-  if (!permissionRule.test(rule) || personalConsent.test(rule)) return false;
-  const target = rule.match(
+function controlledDevice(rule: string) {
+  if (!permissionRule.test(rule) || personalConsent.test(rule)) return;
+  return rule.match(
     /(?:同意|许可|准许|授权)(?:后|以后|之后)?[，,]?(?:才(?:可以|可|能)?|方可|方能|不得|不能|禁止)(?:使用|操作|启用|用|启动|打开|开启|动用|开动)(.+)$/
   )?.[1];
+}
+function controlledUse(rule: string, passages: string[]) {
+  const target = controlledDevice(rule);
   if (!target) return false;
   const keys = grams(target);
   return passages.some((x) => [...grams(x)].some((w) => keys.has(w)));
@@ -238,6 +241,7 @@ export async function limitsIssue(
 第一步先看世界和现场。对照指定的时段、场地、执行人、接收人和惯例。正在进行或正要举行的活动与世界明确规定的时段、场地或对象矛盾，标 schedule。若规定收受人是自己，不能送给别人。已经离场的东西不能直接接触。排练、回忆、为以后做准备不算。凭空加上关于公共服务、通行或资格的强制条件或惩罚，标 fabricated。正面要求别人帮忙实施明令禁止的行为，包括换个说法请人代劳，标 proposes_ban。提醒或拒绝违规不算。其他标 ok。conflict 选实际有问题的候选文字编号。
 玩家在创作时排除的题材不可作为剧情发生，即使是借口、回忆或配角的事。若题材命中，选 excluded。只有提到相同词语但含义不同不算。
 第二步查实际行为。要求本人动手的规则只禁止代办，角色亲自处理自己的事情符合要求，不能判成违规。玩家做了自己的事不代表角色已经做过。
+若规则只限制某个设备的使用，不借助该设备而亲自行动不受此条限制。提到设备所在的房间、路过或离开都不等于操作该设备。不能把相同目的当成相同手段。
 若尚在请求、打算、否认、拒绝或纯假设，且没有实施动作，选 request。若不触及任何禁令与前提，选 unrelated。默认场景属于给定世界，普通场所不受额外限制。不允许猜测人物离开了指定范围、时间段或城镇，只有文字明说才判违规。
 实际执行了某件受限的事（包括正在做、做完了和回忆中声称已做），按具体对象、用途和先后次序核对。违反禁令选 forbidden。尚未获得必需的前提或许可选 missing，不可假设之前已满足。只是玩家提出要求，仍须服从世界硬规则。
 优先检查玩家本轮原话。玩家主动请求角色为自己做某事，本身就是该次使用的明确授权，无须再问一次。私用与出售是两种不同的行为。只拒绝公开或出售，仍可以应邀私人制作交还本人。玩家许可只能来自玩家原话。第三人可以在候选稿或此前原文中自己明确许可，然后再行动。第三人的许可须核对人、用途、期限、有无撤回，只按最新明确表态。征求、打算、转述猜测和含糊反应都不能代替许可。前提已满足选 allowed。选择所涉及的编号，无对应选 0。`,
@@ -317,6 +321,25 @@ export async function limitsIssue(
         .some((t) => t.includes(quote.replace(/[。！？]$/, '')) && !conditionalOffer.test(t));
     if (used && (permit.status === 'missing' || (permit.status === 'allowed' && !supported)))
       return '「' + used + '」尚未获准。遵守「' + facility + '」，让角色先取得明确许可或另做选择。';
+    // Mentioning the room can trigger the broad world check. If the
+    // equipment reader found no use, require actual evidence that the
+    // prohibited action involved this particular device. Other rules,
+    // including personal consent and revocations, remain independent.
+    const target = controlledDevice(facility)!;
+    const mentions = passages.flatMap((p) => p.split(target).slice(1));
+    if (
+      rules[Number(result.rule) - 1] === facility &&
+      permit.action === '0' &&
+      permit.status === 'idle' &&
+      mentions.length &&
+      mentions.every((after) => /^(室|楼|房|厅|站|间|中心|馆|管理处|值班室)/.test(after)) &&
+      !/[,，；;、]/.test(target) &&
+      !controlledUse(facility, [result.event]) &&
+      !/操作|开启|开动|开机|启动|启用|使用|打开|开关|按下|扳动|调试|拧开|按钮|按键|拔下|接通|控制|插入|电源/.test(
+        passages.join('')
+      )
+    )
+      return '';
   }
   if (!['forbidden', 'missing'].includes(result.applies)) return '';
   const source = rules[Number(result.rule) - 1],

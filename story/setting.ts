@@ -1,4 +1,6 @@
 import { windows } from './calendar.ts';
+import { atDoor } from './commands.ts';
+import { effectContext } from './effects.ts';
 import { isMuted } from './memory.ts';
 import { objectHistory } from './objects.ts';
 import type { Save, Command, Scene } from './types.ts';
@@ -188,6 +190,8 @@ export function stage(s: Save, c: Command) {
   const gone = departures(c.text);
   return {
     在这里完成: s.location,
+    延续至今的变化: effectContext(s, c),
+    门口: atDoor(s, c) ? '玩家在门槛外，能否进屋须由主人回应。未入内看不到室内情形。' : undefined,
     物件去向: objectHistory(s),
     异地设施不在眼前:
       fixtures(s, c)
@@ -220,10 +224,17 @@ export function outOfFrame(s: Save, action: string) {
     return true;
   for (const place of s.places) {
     if (place === s.location || s.location.includes(place) || place.length < 2) continue;
-    const name = place.length > 3 ? place.slice(-3) : place;
-    if (s.location.includes(name)) continue;
+    const region = place.split('的')[0];
+    const references = [
+      place,
+      place.slice(-3),
+      ...(/(?:街|路|市场|码头|港|站|车站|公园|广场|剧场|医院|球场|学校|海边|商店|剧院)$/.test(region)
+        ? [region]
+        : []),
+    ];
     for (const clause of action.split(/[，。！；\n]/)) {
-      if (!clause.includes(name) || unreal.test(clause)) continue;
+      const name = references.find((k) => k.length >= 2 && clause.includes(k) && !s.location.includes(k));
+      if (!name || unreal.test(clause)) continue;
       const before = clause.slice(0, clause.indexOf(name));
       const after = clause.slice(clause.indexOf(name) + name.length);
       if (
@@ -234,10 +245,11 @@ export function outOfFrame(s: Save, action: string) {
         continue;
       const visits =
         /走向|冲向|奔向|跑向/.test(before) &&
-        /对街|巷口|马路|街口|奔过|穿过|远处|赶往/.test(before) &&
-        /敲|推开|钻|迈进|进去|踏进|买|卖|柜台|门铃|坐下|拉开/.test(
-          action.slice(action.indexOf(clause) + clause.length)
-        );
+        (/^(?:去|找|打听|问|拿|取|买|卖|与|给|送|登|探望|敲|推开|坐下|替|借)/.test(after) ||
+          (/对街|巷口|马路|街口|奔过|穿过|远处|赶往/.test(before) &&
+            /敲|推开|钻|迈进|进去|踏进|买|卖|柜台|门铃|坐下|拉开/.test(
+              action.slice(action.indexOf(clause) + clause.length)
+            )));
       if (
         (visits || arrivals.test(before)) &&
         !/看着|提起|听说|仿佛|没能|无法|不要|不能|不想|别去|决定|想去|正要|回忆|想起|离开|那天/.test(before)

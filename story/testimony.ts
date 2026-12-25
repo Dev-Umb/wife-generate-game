@@ -9,7 +9,7 @@ import {
   recollectionDay,
   smallNumber,
 } from './memory.ts';
-import type { Command, Emotion, Save, Turn } from './types.ts';
+import { weekOf, type Command, type Emotion, type Save, type Turn } from './types.ts';
 import { FormatError, type Model } from './model.ts';
 
 export interface Quote {
@@ -23,6 +23,8 @@ export interface Testimony {
   exact: string[];
   relation?: string;
   kinOwner?: '玩家' | '角色';
+  seat?: { person: '你' | '我'; place: string };
+  weekday?: { original: string; now: string };
 }
 // Assign explicit recollections to the original speaker. A plan spoken on D2
 // for "tomorrow" stays a D2 quote, not a new promise every morning.
@@ -42,7 +44,7 @@ const quoteSource = (t: Turn, speaker: Quote['speaker'], text: string): Quote =>
 // the referent from the name. Avoid capturing invitations like "我叫你过来".
 export function nameIn(text: string) {
   const quoted = text.match(
-    /(?:叫(?:做)?|取名(?:叫|为)?|外号(?:叫|是)?|名字(?:叫|是))\s*[“「《"‘']([^”」》"’'\n]{2,20})[”」》"’']/
+    /(?:叫(?:做)?|取名(?:叫|为)?|外号(?:叫|是)?|名字(?:叫|是))\s*[“「『《"‘']([^”」』》"’'\n]{2,20})[”」』》"’']/
   );
   if (quoted) return quoted[1];
   return text.match(
@@ -154,7 +156,8 @@ export function testimony(s: Save, c: Command): Testimony {
     query
   );
   const seating = /座位|坐(?:哪|在|的|哪里)|第几排|几号座|几排|哪个位置|坐你/.test(query);
-  const when = /几点|什么时间|什么时候|哪一场|哪个时段/.test(query);
+  const weekdayAsked = /(?:周|星期|礼拜)几/.test(query);
+  const when = weekdayAsked || /几点|什么时间|什么时候|哪一场|哪个时段/.test(query);
   const day = requested ?? 0;
   if (requested !== undefined && (requested < 1 || requested > s.day)) return empty;
   const quote = verbatim(s, query, day, player === role ? undefined : player ? '玩家' : '角色');
@@ -241,12 +244,46 @@ export function testimony(s: Save, c: Command): Testimony {
       exact.push(speaker === '玩家' ? target.replace(/^[我你]/, (p) => (p === '我' ? '你' : '我')) : target);
     }
   }
-  return { quotes, exact, ...(agents.length === 1 ? agents[0] : {}) };
+  // Keep the archive verbatim. Rebase relative dates only when answering
+  // a calendar question across story weeks, never inside a direct quotation.
+  const seatText =
+    seating && text.match(/([我你])(?:就|会|来|要|打算|选了)?坐(?:在)?(第?[一二两三四五六七八九十百\d]+排)/);
+  const seat: Testimony['seat'] =
+    seatText && exact.includes(seatText[2])
+      ? {
+          person: (speaker === '玩家') === (seatText[1] === '我') ? '你' : '我',
+          place: seatText[2],
+        }
+      : undefined;
+  const time = weekdayAsked && text.match(/(下|这|本|上)(?:个)?(周|星期|礼拜)([一二三四五六日天])/);
+  let weekday: Testimony['weekday'];
+  if (time) {
+    const distance =
+      weekOf(witness.q.day) - weekOf(s.day) + (time[1] === '下' ? 1 : time[1] === '上' ? -1 : 0);
+    const now =
+      (distance === 1 ? '下' : distance === 0 ? '这' : distance === -1 ? '上' : '') + time[2] + time[3];
+    weekday = { original: time[0], now };
+    exact.push(now);
+  }
+  return {
+    quotes,
+    exact,
+    ...(agents.length === 1 ? agents[0] : {}),
+    ...(seat ? { seat } : {}),
+    ...(weekday ? { weekday } : {}),
+  };
 }
 
 export function missingAnswer(e: Testimony, line: string) {
   if (!e.quotes.length) return '';
   const missing = e.exact.filter((x) => !norm(line).includes(norm(x)));
+  if (e.seat) {
+    const who = e.seat.person;
+    const answers = (p: string) => new RegExp(p + '[^我你。！？；，]{0,9}' + e.seat!.place).test(line);
+    if (answers(who === '我' ? '你' : '我')) missing.push(who + '坐' + e.seat.place + '（回答者是角色）');
+  }
+  if (e.weekday && e.weekday.now !== e.weekday.original && line.includes(e.weekday.original))
+    return '那是过去的相对日期。以今天为准，只说「' + e.weekday.now + '」。';
   if (e.relation) {
     const stem = e.relation[0] === e.relation[1] ? e.relation[0] : e.relation;
     const pronoun = e.kinOwner === '角色' ? '我' : '你';
@@ -324,6 +361,8 @@ export async function recallLine(
             世界规则: s.book.law,
             片段: prior.map(original),
             原始证据: w.quotes.slice(0, 1).map((x) => [x.speaker + '曾经说', x.text]),
+            座位换成角色视角: w.seat ? w.seat.person + '坐' + w.seat.place : undefined,
+            日期以今天为准: w.weekday?.now,
             现在玩家问: c.text,
             必须逐字包含: [
               ...w.exact,

@@ -77,6 +77,13 @@ const scene = z.object({
   goalStatus: z.enum(['open', 'advanced', 'achieved', 'released', 'deferred']).optional(),
   goalProof: text.optional(),
   pivot: z.object({ kind: z.enum(['step', 'setback', 'choice']), quote: label }).optional(),
+  observation: z
+    .object({
+      subject: z.string().min(2).max(20),
+      state: z.enum(['gone', 'here', 'packed', 'placed', 'changed']),
+      quote: label,
+    })
+    .optional(),
   next: text,
   item: text,
   discovery: text,

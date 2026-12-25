@@ -33,8 +33,23 @@ export function windows(seed: Seed, book: Book) {
 
 /** A narrator describing the light at the present scene is an assertion
  * about the clock. Quotations and reminiscences don't re-set the clock. */
-export function clockIssue(period: number, action: string) {
+export function clockIssue(period: number, action: string, setting?: { seed: Seed; book: Book }) {
+  // Local light need not come from the sky. The world adjudicator
+  // verifies the fictional mechanism separately, with the actual rules.
+  const world = setting && [setting.seed.world, setting.seed.rules, setting.book.law].join('\n');
+  const artificial =
+    world &&
+    /(?:存|保存|储|释放|捕捉|投射|收集|封存|收进|播放|装下|重现|携带).{0,16}(?:光|日出|夕阳|晚霞|影像)/.test(
+      world
+    );
   for (const sentence of action.split(/[。！？\n]/)) {
+    if (
+      !/窗外|天际|天空中|从东方|从地平线/.test(sentence) &&
+      (/投影|幕布上|银幕|屏幕|镜头里|影片中|照片上|放映/.test(sentence) ||
+        (artificial &&
+          /释出|流出|漏出|透出|放出|溢出|倾泻|保存|存下|储存|收集|投出|投在|重现|洒在|亮起/.test(sentence)))
+    )
+      continue;
     if (
       /曾经|明天|昨天|昨晚|今天早|回忆|想起|梦里|那天|照片|画上|画里|当年|等到|还没|似的|仿佛|之后|之前|要等|直到|已经过去|盼着|准备|「|“/.test(
         sentence

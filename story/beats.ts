@@ -1,6 +1,7 @@
 import { dayOf, timeOf, type Command, type Save, type Turn } from './types.ts';
 import { changesSubject, pacing, settlement, stepsBack } from './continuity.ts';
 import { canon, generate } from './director.ts';
+import { changedCircumstance, effectContext } from './effects.ts';
 import { isMuted } from './memory.ts';
 import { activePlan, containsTopic, restingTopics } from './attention.ts';
 import { skipsTime, elapsedDirection, lifeEvents, currentInterests } from './timeline.ts';
@@ -68,7 +69,8 @@ export function needsCut(s: Save, c: Command, recent: Turn[]) {
  * player input may always lead the conversation back to a former goal. */
 export function freeDay(s: Save, c: Command) {
   if (c.text || !['act', 'advance', 'quiet', 'divert'].includes(c.kind)) return;
-  const decided = settlement(s);
+  const result = settlement(s);
+  const decided = result ?? changedCircumstance(s, c);
   if (!decided) return;
   const facts = canon(s);
   const later = s.turns.slice(s.turns.indexOf(decided) + 1).filter((t) => !isMuted(s, t.id));
@@ -84,17 +86,22 @@ export function freeDay(s: Save, c: Command) {
     时段: timeOf(s.period),
     惦记的事: currentInterests(s),
     物件去向: facts.物件去向,
+    延续至今的变化: effectContext(s, c),
     已经改变的处境: lifeEvents(s)
       .filter((e) => e.day > decided.day)
       .slice(-3),
     可以联系的配角: s.book.cast,
-    眼下想做的事: decided.day < s.day && c.kind !== 'divert' ? activePlan(s, resting) : undefined,
+    眼下想做的事: result && decided.day < s.day && c.kind !== 'divert' ? activePlan(s, resting) : undefined,
     本人最近说过: later
       .filter((t) => t.scene.line && !containsTopic(resting, t.scene.line))
       .slice(-2)
       .map((t) => [t.day, t.scene.line]),
     刚刚的互动: c.kind === 'quiet' ? later.at(-1)?.scene.action : undefined,
-    要求: '她本周的目标已经有了结果。现在只看她自己的生活，演出一件当下出于个人兴趣或人情才会做的事。原先的矛盾或已经办完的事不能再来一次。让决定有可见的代价或收获。别只拿放物件、收拾、做饭或继续工作。不要代替玩家行动。',
+    要求:
+      (result
+        ? '她本周的目标已经有了结果。'
+        : '与心愿有关的重要事物已经离场，愿望的最终结果仍不确定，不等于要再次告别。') +
+      '现在只看她自己的生活，演出一件当下出于个人兴趣或人情才会做的事。原先的矛盾或已经办完的事不能再来一次。让决定有可见的代价或收获。别只拿放物件、收拾、做饭或继续工作。不要代替玩家行动。',
   };
 }
 

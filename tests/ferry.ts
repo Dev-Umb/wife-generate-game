@@ -98,6 +98,7 @@ if (run('rules')) {
     'a conditional proposal is still awaiting a decision'
   );
   assert.equal(await ask('林雾叩响广播室的门，等唐姨来开。'), '');
+  assert.equal(await ask('林雾离开广播室，跑向码头栏杆，迎着风大声念完开场白。'), '');
   assert.equal(await ask('林雾推开广播室的门，放下稿子，问唐姨能不能借用半分钟。'), '');
   assert.equal(await ask('林雾在广播室外拦下当班的唐姨，询问今晚是否可以进去读稿。'), '');
   assert.equal(await ask('林雾取下插画，将纸揉成一团。她回头望向你。'), '');

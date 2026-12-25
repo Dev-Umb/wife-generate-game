@@ -408,3 +408,31 @@ test('a stale planner cannot move an explicit time cut back to opening credits',
   );
   assert.match(lastTurn(after).scene.action, /散场/);
 });
+
+test('an action outside a restricted facility is not the same as using it', async () => {
+  const s = fresh();
+  s.seed.rules = s.book.law = '只有经当班站务员同意才能用广播。不得独自靠近栏杆。';
+  const critic = (rule = '1') =>
+    fake((t) =>
+      t.name === 'permit'
+        ? { status: 'idle', action: '0', authorization: '' }
+        : t.name === 'limits'
+          ? {
+              world: 'ok',
+              conflict: '1',
+              applies: 'forbidden',
+              rule,
+              excerpt: '1',
+              event: '念完开场白',
+              fix: '必须获得同意',
+            }
+          : undefined
+    );
+  const check = (line: string, rule = '1') =>
+    limitsIssue(critic(rule), s.seed, s.book, [line], undefined, s, command('act'));
+  const outside = '她离开广播室，跑向码头栏杆，迎着风大声念完开场白。';
+  assert.equal(await check(outside), '');
+  assert.match(await check(outside, '2'), /栏杆/);
+  assert.match(await check('她走进广播室，按下开关，念完开场白。'), /广播/);
+  assert.match(await check('她走进广播室，对着广播念完开场白。'), /广播/);
+});

@@ -84,6 +84,8 @@ export interface Scene {
   goalProof?: string;
   /** The independent reader chooses a visible sentence, never a synopsis. */
   pivot?: { kind: 'step' | 'setback' | 'choice'; quote: string };
+  /** An index into this exact action. Never a free-form rewritten fact. */
+  observation?: { subject: string; state: 'gone' | 'here' | 'packed' | 'placed' | 'changed'; quote: string };
   next: string;
   item: string;
   discovery: string;

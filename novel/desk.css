@@ -408,6 +408,47 @@
 .waiting .bare:enabled:hover {
   color: white;
 }
+.waiting [role='timer'] {
+  display: block;
+  margin-top: 10px;
+  color: #c7d2e0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.12em;
+}
+.waiting:has(.recap[open]) {
+  width: min(500px, calc(100vw - 28px));
+}
+.recap summary {
+  padding: 10px 0 5px;
+  color: var(--peach);
+  font-size: 14px;
+  cursor: pointer;
+}
+.recap-lines {
+  text-align: left;
+  overflow: auto;
+  max-height: min(40dvh, 400px);
+  overscroll-behavior: contain;
+  padding: 0 6px;
+}
+.recap-lines article {
+  border-top: 1px solid #ffffff26;
+  padding: 12px 0;
+}
+.recap-lines small {
+  color: #c1d0e0;
+  font-size: 12px;
+}
+.recap-lines p {
+  font-family: var(--mincho);
+  font-size: 15px;
+  margin-top: 5px;
+  line-height: 1.7;
+}
+.recap-quote {
+  color: var(--peach);
+}
 
 .studio {
   display: grid;

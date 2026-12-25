@@ -85,6 +85,8 @@ dialog.playback {
 .reader {
   display: flex;
   flex-direction: column;
+  /* A focused control must not pan the entire stage into the shadow. */
+  overflow: clip;
 }
 .reader .reader-head {
   gap: 22px;
@@ -282,7 +284,7 @@ dialog.playback {
 .reading::before {
   content: '';
   position: absolute;
-  inset: -15vh -50vw 0;
+  inset: -15vh calc((100% - 100vw) / 2) 0;
   background: linear-gradient(to bottom, transparent, #0615278f 35%, #071329cc 100%);
   pointer-events: none;
   z-index: -1;
@@ -388,6 +390,22 @@ dialog.playback {
   color: #aedbd8;
   border-bottom: 1px dotted;
   font-size: 13px;
+}
+.hint-pending {
+  color: #c6d7e8;
+  font-size: 13px;
+  line-height: 1.5;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.hint-pending::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border: 1px solid var(--peach);
+  transform: rotate(45deg);
 }
 .suggest {
   display: grid;

@@ -26,7 +26,8 @@ import {
   type Command,
   type Save,
 } from '../story/types.ts';
-import { play } from '../story/engine.ts';
+import { play, type Suggest } from '../story/engine.ts';
+import { cacheSuggestions } from '../services/novelStore.ts';
 import { settlement } from '../story/continuity.ts';
 import { playerInput } from '../story/commands.ts';
 import { playerOptions } from '../story/options.ts';
@@ -103,7 +104,39 @@ function Prose({ s }: { s: Save }) {
 
 export function Reader({ s, amend, home, branch, shelf }: Props) {
   const { run, motion, text, suggestions } = useGame();
-  const [inspiration, inspire] = useState<{ id: string; options: string[] }>();
+  const [inspiration, inspire] = useState<{ id: string; options: string[]; automatic?: boolean }>();
+  const hintJob = useRef<AbortController | null>(null);
+  const [waitingForHints, waitForHints] = useState('');
+  useEffect(() => {
+    waitForHints('');
+    return () => {
+      hintJob.current?.abort();
+      hintJob.current = null;
+    };
+  }, [s.id, suggestions, text]);
+  function stopHints() {
+    hintJob.current?.abort();
+    hintJob.current = null;
+    waitForHints('');
+  }
+  async function loadHints(task: Suggest, id: string, revision: number) {
+    const ctl = new AbortController();
+    hintJob.current = ctl;
+    waitForHints(id);
+    try {
+      const options = await task(ctl.signal);
+      if (!options.length || ctl.signal.aborted) return;
+      inspire({ id, options, automatic: true });
+      await cacheSuggestions(s.id, id, revision, options, ctl.signal);
+    } catch {
+      // The page is already saved. A failed suggestion cannot fail it.
+    } finally {
+      if (hintJob.current === ctl) {
+        hintJob.current = null;
+        waitForHints('');
+      }
+    }
+  }
   const [overlay, toggle] = useState<Overlay>(null);
   const [artOnly, showArt] = useState(false);
   useEffect(() => {
@@ -161,20 +194,34 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
   const item = s.items.find((i) => i.id === sketch);
   const send = (c: Command) =>
     run('翻到下一页…', async (signal, progress) => {
-      const next = await play(s, c, createModel(text), progress, signal, { suggestions });
+      stopHints();
+      let suggest: Suggest | undefined;
+      const next = await play(s, c, createModel(text), progress, signal, {
+        suggestions,
+        deferOptions: (task) => {
+          suggest = task;
+        },
+      });
       await amend(next, signal);
       type('');
       after('');
       inspire(undefined);
       chooseStart('');
       close();
+      if (suggest && !signal.aborted) void loadHints(suggest, c.id, next.revision + 1);
     });
   const talk = () => input.trim() && send(playerInput(s, input));
   // These are disposable reading aids. Asking for hints never advances
   // time, replaces the draft in the composer, or changes another open tab.
-  const offered = inspiration?.id === turn.id ? inspiration.options : suggestions ? scene.options : [];
+  const offered =
+    inspiration?.id === turn.id && (!inspiration.automatic || suggestions)
+      ? inspiration.options
+      : suggestions
+        ? scene.options
+        : [];
   const ideas = () =>
     run('看看还能怎么回应…', async (signal) => {
+      stopHints();
       const draft = { ...scene, options: [] as string[] };
       const alone = privateTurn(turn);
       const c = { ...command(turn.kind, turn.text), alone };
@@ -283,13 +330,18 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
                   key={o}
                   onClick={() => {
                     type(privateTurn(turn) ? '/独行 ' + o : o);
-                    area.current?.focus();
+                    area.current?.focus({ preventScroll: true });
                   }}
                 >
                   <i>{pad(i + 1)}</i>
                   {o}
                 </button>
               ))}
+            </div>
+          )}
+          {!offered.length && suggestions && waitingForHints === turn.id && (
+            <div role="status" className="hint-pending">
+              正在想回应选项，你可以直接写下行动。
             </div>
           )}
           <footer className="composer">

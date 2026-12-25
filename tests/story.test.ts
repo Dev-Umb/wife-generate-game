@@ -62,6 +62,9 @@ test('user-authored canon remains authoritative and no seven-day plot is prebuil
     ...s.seed,
     start: '山谷',
     places: '风塔、船坞',
+    premise: '两人意见不合，能否走出山谷尚未可知。',
+    cast: '夏至的哥哥阿海，在渡船上工作。\n梁溪，想当风塔管理员。',
+    persona: '回答只说半句，点菜时例外。',
     rules: '不能飞',
     name: '夏至',
     desire: '徒步探险',
@@ -76,6 +79,9 @@ test('user-authored canon remains authoritative and no seven-day plot is prebuil
     ['夏至', '不能飞', '徒步探险', '黑色斗篷', '笔友']
   );
   assert.deepEqual(b.places.slice(0, 3), ['山谷', '风塔', '船坞']);
+  assert.equal(b.voice, s.seed.persona);
+  assert.equal(b.premise, s.seed.premise);
+  assert.deepEqual(b.cast, s.seed.cast.split('\n'));
   assert.equal(newSave(s.seed, b).period, 3);
   assert.deepEqual(
     model.requests.map((t) => t.name),

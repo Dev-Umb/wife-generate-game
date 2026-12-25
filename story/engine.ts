@@ -50,7 +50,7 @@ import {
   currentInterests,
   repeatsResolution,
 } from './timeline.ts';
-import { solo, travelInProse, parting, messaging, soloPrefix } from './commands.ts';
+import { atDoor, solo, travelInProse, parting, messaging, soloPrefix } from './commands.ts';
 import { limitsIssue, prerequisite } from './constraints.ts';
 import { playerOptions } from './options.ts';
 import { objectIssue } from './objects.ts';
@@ -61,6 +61,7 @@ import { checkWish, clarifyGoal } from './wish.ts';
 import { departures, outOfFrame, restoredAfterDeparture, fixtureIssue, fixtures } from './setting.ts';
 import { agencyContext, initiative, turningPoints, noMovement, reconsider, arrivalBeat } from './arc.ts';
 import { stageRequest, needsResult, finalWindow, payoffIssue } from './payoff.ts';
+import { changedCircumstance, effectContext, effectIssue } from './effects.ts';
 import {
   newId,
   dayOf,
@@ -165,7 +166,11 @@ const fields: Task<Draft>['fields'] = {
   goalStatus: { one: ['open', 'advanced', 'achieved', 'released', 'deferred'] },
   goalProof:
     '仅当本章愿望整体已实现、放弃或明确改到下一周时，逐字复制 action 或 line 里最能证明这一结果的一个完整短句。其他情况留空',
-  cues: list('记忆短索引，取原话中特有物件、专名、同义词及动机，每项2至8字', 3, 5),
+  cues: list(
+    '记忆短索引，优先逐字摘出本幕状态改变或进出现场的具体人和物件名，其次是专名、同义词及动机，每项2至8字',
+    3,
+    5
+  ),
   anchors: list(
     '玩家本次发言中独有的物品、称呼、亲属、专名或个人偏好，各自从玩家原话原样截取，不带动词，2到8字。无则空数组',
     0,
@@ -196,15 +201,18 @@ async function shortScene(
   const final = c.kind === 'resolve' && !settlement(s),
     remote = s.remote;
   const current = canon(s);
+  const previous = final && recentTurns(s).at(-1);
   const resting = restingTopics(s, c.text);
   type Cut = Pick<Scene, 'line' | 'action' | 'title' | 'mood' | 'cues' | 'goalStatus'>;
-  const image = remote
-    ? '只写角色远程发来的话，旁白必须为空。角色不知道玩家独处时的事。'
-    : c.kind === 'act'
-      ? '必须写' +
-        s.book.name +
-        '本人的主动选择。旁白用她的名字起笔，写她做完的一件事。不能用配角、环境或静止的道具替代她。'
-      : '只写主角此刻的一个动作或周围人的反应。';
+  const image = final
+    ? '最后一幕只留主角亲口说给玩家的一句话，旁白留空。用第一人称，说你心里真正愿意或不愿意做的事。不可用第三人称、叙述、动作和引号。'
+    : remote
+      ? '只写角色远程发来的话，旁白必须为空。角色不知道玩家独处时的事。'
+      : c.kind === 'act'
+        ? '必须写' +
+          s.book.name +
+          '本人的主动选择。旁白用她的名字起笔，写她做完的一件事。不能用配角、环境或静止的道具替代她。'
+        : '只写主角此刻的一个动作或周围人的反应。';
   const task: Task<Cut> = {
     name: 'scene',
     temperature: 0.66,
@@ -213,7 +221,7 @@ async function shortScene(
       '你是中文短篇小说作者。换一个角度接下一幕。' +
       directions[c.kind] +
       (final
-        ? ' 保留她尚未如愿的遗憾。最后一幕从两人之间的一处小变化落笔。不追求临时圆满。'
+        ? ' 直接回应最后一句话，留住两个人之间刚发生的一处小变化，容许心愿未竟。上一幕做过的事别再做。让她说出真实的选择，避免借新物品、损坏东西或突然成功来结尾。'
         : ' 之前的动作和台词已经演完，不可再演。写一件真实可见的新变化，和上次动作不同。') +
       '不得替玩家做任何事。不能破坏世界的设定、约定和界限。写故事，禁止解释作用和意图。' +
       image,
@@ -222,12 +230,21 @@ async function shortScene(
       现在: [s.day, timeOf(s.period), remote ? '双方分开' : s.location],
       女主角: [s.book.name, s.book.identity, s.book.voice],
       工作以外的生活: s.book.interests,
-      玩家: current.玩家,
+      玩家: [s.seed.player, s.seed.playerRole],
+      上一幕已经发生: previous
+        ? [
+            previous.day,
+            previous.remote ? '分开' : previous.location,
+            previous.remote ? '' : previous.scene.action,
+            previous.scene.line,
+          ]
+        : undefined,
       愿望: current.已落定的结果 ? '已经落定。转向主角的生活，避免再谈这件事。' : s.goal,
       达成标志: current.达成标志,
       个人界限: current.明确不可公开,
       约定: current.仍有效的玩家约定或限制,
       物件去向: current.物件去向,
+      现场已经改变: effectContext(s, c),
       她的安排: current.她曾说过的安排只作意向.filter((x) => !containsTopic(resting, x.她的原话)),
       早前取消: current.已结束的约定,
       眼前的事:
@@ -236,7 +253,10 @@ async function shortScene(
           : '写一件与工作、工具和原有打算无关的小事，让她自己开口。用不同的人际关系和新的兴趣打开局面。',
       外部人物: c.kind === 'act' || c.kind === 'talk' ? undefined : s.book.cast,
       只回应这句话: c.kind === 'talk' ? '就原来的地点，直接说一句答复，不用道具，不引入第三人。' : undefined,
-      改稿要求: issue,
+      改稿要求: issue.replace(
+        /又绕回了已经用过多次的细节「[^」]+」。/g,
+        '这一次完全不谈之前的玩笑和个人习惯。'
+      ),
       时间跳跃: elapsedDirection(c.text),
       刚刚玩家说: c.text,
     },
@@ -254,7 +274,9 @@ async function shortScene(
           ? '用第一人称主动讲一件刚办完的小事，不向玩家提问'
           : '自然的一句口语，25字内。静默时留空',
       action:
-        remote || (c.kind === 'talk' && /[?？]/.test(c.text)) ? { one: [''] } : image + ' 30字以内，一句。',
+        final || remote || (c.kind === 'talk' && /[?？]/.test(c.text))
+          ? { one: [''] }
+          : image + ' 30字以内，一句。',
       title: fields.title,
       mood: fields.mood,
       cues: fields.cues,
@@ -308,6 +330,7 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = []) {
   const invite = closingOffer(c);
   const performance = stageRequest(s, c) && !cut;
   const leisure = freeDay(s, c);
+  const recentChange = leisure ? (done ?? changedCircumstance(s, c)) : undefined;
   const memories =
     exit ||
     jumping ||
@@ -322,10 +345,10 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = []) {
             recent,
             3000 - selected.reduce((n, x) => n + x.original.length, 0),
             (ep, text) =>
-              (!leisure ||
+              (!recentChange ||
                 ep.pinned ||
-                (ep.owner === 'character' && ep.day >= done!.day) ||
-                ep.day > done!.day) &&
+                (ep.owner === 'character' && ep.day >= recentChange.day) ||
+                ep.day > recentChange.day) &&
               !selected.some((sel) => sel.id === ep.id) &&
               !ep.source.some((id) => prior.has(id)) &&
               (!hasRetiredTopic(text, retired) || !!ep.pinned)
@@ -354,7 +377,10 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = []) {
   const tomorrow = ['advance', 'continue'].includes(c.kind);
   const focus = s.remote
     ? '双方分开。只发一条简短的私人消息，回应一件最重要的事。用角色本人的口吻，至多两小句。不描写设备、渠道、打字过程或异地画面。不能看见玩家、现场递东西或替玩家说话。'
-    : '镜头固定在「' + s.location + '」，人物只能看见这里的人和物。玩家留在其他地方的东西没有带到现场。';
+    : '镜头固定在「' +
+      s.location +
+      '」，人物只能看见这里的人和物。玩家留在其他地方的东西没有带到现场。' +
+      (atDoor(s, c) ? '玩家还在门外。先回应敲门，玩家自己决定进不进。' : '');
   const lastDays = dayOf(s.day) >= 6;
   const dialogue = c.kind === 'talk' && !beat.转换 && !s.remote;
   const task: Task<Draft> = {
@@ -487,6 +513,26 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = []) {
       line: '第一人称，35字内。她说自己在这段时间有没有做到想做的事。不要冒领玩家的经历。',
     };
   }
+  if (c.kind === 'continue' && arrivalBeat(s, c)) {
+    const previous = canon(s);
+    task.data = {
+      角色: [s.book.name, s.book.identity, s.book.voice, s.book.interests],
+      玩家: s.seed.player,
+      世界与法则: [s.seed.world, s.book.law, s.seed.rules, s.seed.limits],
+      日期: [s.day, timeOf(s.period)],
+      玩家选的地点: s.location,
+      原有关系: s.book.relation,
+      上周结尾: previous.上章余波.at(-1)?.当周最后一幕以此为准,
+      仍有效的约定按当时日期理解: previous.仍有效的玩家约定或限制,
+      这周独立的新愿望: s.goal,
+      可以出场的人物: s.book.cast,
+      边界: [previous.明确不可公开, previous.第三人表态仅限当时明确同意的范围],
+      现场: focus,
+    };
+    task.instruction =
+      '你是中文视觉小说作者。写新一周的第一幕。玩家选的地点不可变。先写一件发生在这里的新鲜事，表现上周的决定怎样改变两个人今天的相处。以前的下周已是这周。约定还没到时别提前履约，不能把将来某天说成今天。新愿望能从这里开始就尝试，否则让她有自己的生活。别重演上一幕，别把别处的设施搬来，不替玩家开口或行动。';
+    memories.length = 0;
+  }
   if (leisure) {
     task.data = {
       ...leisure,
@@ -510,6 +556,7 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = []) {
       人物: [s.book.name, s.book.voice, s.seed.persona, s.seed.tone],
       玩家: prior.玩家,
       关系: s.book.relation,
+      近期相处给她的感受只作参考: impressions,
       边界: [s.seed.limits, prior.明确不可公开, prior.仍有效的玩家约定或限制],
       本章已经落定: [done.scene.goalStatus, done.scene.goalProof],
       刚才两人说过: recent.slice(-2).map((t) => [t.text, t.scene.action, t.scene.line]),
@@ -538,6 +585,7 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = []) {
       她: [s.book.name, s.book.identity, s.book.voice],
       玩家: [s.seed.player, s.seed.playerRole],
       两人: s.book.relation,
+      近期相处给她的感受只作参考: invite ? impressions : undefined,
       世界: [s.book.world, s.book.law, s.seed.rules, s.seed.limits],
       基调: s.seed.tone,
       约定: [
@@ -567,7 +615,7 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = []) {
       };
     } else if (invite && !window) {
       task.instruction =
-        '写一段中文视觉小说的结尾。玩家有一个请求。让她根据两人相处的方式，决定是否答应这个具体请求，保留说不的权利。让玩家从回答听出她想怎么做，写一个有余味的动作。不引入旁人，不回顾旧事，不替玩家决定。愿望可以没实现，不要为收尾突然实现目标。' +
+        '写一段中文视觉小说的结尾。让她按这几天的相处来决定如何回应。若玩家借邀请表达真心，先接住这份心意，再答应、拒绝或改约，可以坦白还不确定。保留说不的权利。别把具体的时间、地点说错。写一个有余味的动作。不引入旁人，不回顾旧事，不替玩家决定。愿望可以没实现，不要为收尾突然实现目标。' +
         focus;
       task.fields = {
         line: '自然地答应、拒绝或改约。记得玩家问的是什么，回复可以具体到一个时刻或一件事。不能反问，35字以内。',
@@ -891,6 +939,7 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
       '」。以下设施不在场，旁白中不要出现，包括替换称呼：' +
       offsite.map(({ noun, home }) => noun + '在' + home).join('，') +
       '。';
+  const continuity = effectContext(s, c);
   let issue = '';
   for (let attempt = 1; attempt <= 3; attempt++) {
     signal?.throwIfAborted();
@@ -989,7 +1038,7 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
         !performance &&
         !closingOffer(c) &&
         !afterChoice &&
-        !decisive &&
+        (!decisive || c.kind === 'resolve') &&
         !cut &&
         !jumping &&
         !page &&
@@ -1002,11 +1051,11 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
         : await model.ask(
             {
               ...task,
-              data: renewed
-                ? immediateChoice(s, c, focusWish, issue)
-                : page
-                  ? { ...(reframed as object), 玩家看清的原文: page }
-                  : reframed,
+              data: {
+                ...(renewed ? immediateChoice(s, c, focusWish, issue) : (reframed as object)),
+                ...(page && !renewed ? { 玩家看清的原文: page } : {}),
+                ...(continuity ? { 延续至今的变化: continuity } : {}),
+              },
               fields:
                 renewed && !s.remote
                   ? {
@@ -1048,6 +1097,7 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
       verifyAnchors(s, c.text, proposal);
       groundChange(proposal);
       issue = continuityIssue(proposal, s, c);
+      if (!issue) issue = effectIssue(s, c, proposal.action, proposal.line);
       if (!issue) issue = payoffIssue(s, c, proposal);
       if (!issue) issue = page ? reactionIssue(page, proposal.line) : textDue(c, proposal);
       if (!issue) issue = violation(s, proposal.action + '。' + proposal.line);
@@ -1094,7 +1144,7 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
           plan ||
           needsResult(c) ||
           (c.kind === 'talk' && (receipts(s).length > 0 || /我|你|现在|刚才|这次|告诉/.test(c.text))) ||
-          ['resolve', 'advance', 'divert', 'continue', 'act', 'meet'].includes(c.kind) ||
+          ['begin', 'resolve', 'advance', 'divert', 'continue', 'act', 'meet'].includes(c.kind) ||
           ['achieved', 'released', 'deferred'].includes(proposal.goalStatus || ''))
       ) {
         progress('核对前情…');
@@ -1104,12 +1154,22 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
       if (!issue && used && !proposal.goalProof) {
         const effect = proposal.pivot?.quote;
         const aim = grams(s.goal + ' ' + (s.criterion?.necessary || ''));
+        const choice = proposal.pivot?.kind === 'choice' || proposal.pivot?.kind === 'setback';
+        const refusal =
+          choice &&
+          effect &&
+          /算了|放弃|不.{1,5}了|不再|改主意|没能|没赶上|来不及|拒绝|退让|作罢|放下|既然.{1,18}就/.test(
+            effect
+          ) &&
+          !/[？?]/.test(effect);
+        const anchor = refusal ? proposal.action + ' ' + proposal.line : effect;
         if (
           !effect ||
+          !anchor ||
           (!/申请|报名|答应|拒绝|退还|归还|取消|失约|改期|交换|签下|递交|见证|承认|坦白|放弃|收回许可/.test(
             effect
           ) &&
-            ![...grams(effect)].some((w) => aim.has(w) && !/自己|一个|有点|时候|想要|一次|没有|终于/.test(w)))
+            ![...grams(anchor)].some((w) => aim.has(w) && !/自己|一个|有点|时候|想要|一次|没有|终于/.test(w)))
         ) {
           issue = overused;
         }
@@ -1224,13 +1284,14 @@ function recordChanges(s: Save, t: Turn, proposal: Proposal) {
   }
 }
 
+export type Suggest = (signal: AbortSignal) => Promise<string[]>;
 export async function play(
   s: Save,
   c: Command,
   model: Model,
   progress: Progress = () => {},
   signal?: AbortSignal,
-  { suggestions = true }: { suggestions?: boolean } = {}
+  { suggestions = true, deferOptions }: { suggestions?: boolean; deferOptions?: (task: Suggest) => void } = {}
 ): Promise<Save> {
   if (s.turns.some((t) => t.id === c.id)) return s;
   if (soloPrefix.test(c.text)) {
@@ -1272,9 +1333,9 @@ export async function play(
   if (c.kind === 'leave' || separate || c.alone) next.remote = true;
   if (c.kind === 'meet') next.remote = false;
   const arrival = travelInProse(next, c);
-  if (arrival) next.location = arrival;
-  if (c.kind === 'move' || c.kind === 'meet') {
-    const target = knownPlace(next.places, c.destination || '') || c.destination?.trim();
+  if (arrival || c.kind === 'move' || c.kind === 'meet') {
+    const target =
+      knownPlace(next.places, arrival || c.destination || '') || arrival || c.destination?.trim();
     if (!target || target.length > 64) throw new Error('请写下一个简短的目的地');
     if (!next.places.includes(target)) {
       progress('寻找前往新地点的路…');
@@ -1283,11 +1344,12 @@ export async function play(
         {
           name: 'travel',
           instruction:
-            '你是这部小说的地图编辑。判断玩家能否从现在的地点去给出的新地方。允许合理补充未命名的地点。违背明确法则、越权到达禁区、改变设定的要求或非地名应拒绝。不要替玩家改变目的地。',
+            '你是这部小说的地图编辑。判断玩家能否从现在的地点去给出的新地方。地图是开放的，未列出地点或路线不构成禁止。回到自己在设定里已有的住所通常可行。只有违背明确法则、越权到达禁区、改变设定的要求或非地名才拒绝。不要替玩家改变目的地。',
           data: {
             世界设定: canon(next).不可改写,
             世界: [s.book.world, s.book.law],
             已知地点: s.places.slice(-16),
+            玩家本人及住处线索: [s.seed.player, s.seed.playerRole, s.seed.relation, s.book.relation],
             出发地: s.location,
             目的地: target,
           },
@@ -1308,7 +1370,18 @@ export async function play(
   );
   const { proposal, recalled, attempts } = await writeScene(model, next, c, progress, signal);
   if (!suggestions) proposal.options = [];
-  else if (c.kind !== 'resolve') {
+  else if (c.kind !== 'resolve' && !proposal.options.length && deferOptions) {
+    // The reader can paint and persist the verified scene immediately.
+    // Snapshot before recording the response. It is not its own history.
+    const snapshot = structuredClone({ ...next, portrait: '', background: '', frames: {}, faces: {} });
+    deferOptions(async (abort) => {
+      abort.throwIfAborted();
+      const draft = { ...proposal, options: [] as string[] };
+      await playerOptions(model, snapshot, c, draft, abort);
+      abort.throwIfAborted();
+      return draft.options;
+    });
+  } else if (c.kind !== 'resolve') {
     if (!proposal.options.length) progress('留出你的选择…');
     await playerOptions(model, next, c, proposal, signal);
   }

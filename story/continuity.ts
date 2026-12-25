@@ -20,7 +20,15 @@ const observe =
 const followThrough =
   /送到|交给|转身离开|完成|换掉|决定|拒绝|装好|接通|放弃|丢掉|成功|离开了|递给|答应|修复了|拆除|摔碎|取消|卖出|交出|按下|启动|写下|收起|合上/;
 function examining(t: string) {
-  return observe.test(t) && !followThrough.test(t);
+  // Glancing aside while sitting down or leaving is incidental. A scene
+  // consisting only of another inspection still counts as an examination.
+  return (
+    observe.test(t) &&
+    !followThrough.test(t) &&
+    !/坐下|坐到|坐在.{0,7}身边|拖.{0,4}(?:椅|凳)|挪.{0,6}身边|放下.{0,5}(?:筷|勺|杯)|起身离开|付了钱|结了账|答应了/.test(
+      t
+    )
+  );
 }
 
 // The visible evidence is the source of truth. A plausible, invented summary is not.
@@ -279,7 +287,7 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
   if (
     !scene.title ||
     !scene.change ||
-    (!scene.action && ((!s.remote && c.kind !== 'talk') || !scene.line)) ||
+    (!scene.action && ((!s.remote && c.kind !== 'talk' && c.kind !== 'resolve') || !scene.line)) ||
     (!scene.line && c.kind === 'talk' && !s.remote)
   )
     return '缺少场景、回应或可核实的变化';
@@ -291,7 +299,7 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
     return '只用小说正文，不能出现系统说明';
   const elapsed = timeIssue(c.text, scene.action, scene.line);
   if (elapsed) return elapsed;
-  const drift = clockIssue(s.period, scene.action);
+  const drift = clockIssue(s.period, scene.action, s);
   if (drift) return drift;
   const setting = settingIssue(s, c, scene);
   if (setting) return setting;
@@ -384,6 +392,16 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
   const chunks = Array.from({ length: Math.max(0, dialogue.length - 8) }, (_, i) => dialogue.slice(i, i + 9));
   if (recent.some((t) => chunks.some((k) => norm(t.scene.line).includes(k))))
     return '沿用了上次的整段说法，换一种表达，不要重复同一个梗';
+  const longQuotes = Array.from(grams(dialogue, 12)).filter((w) => !norm(c.text).includes(w));
+  if (
+    longQuotes.length &&
+    s.turns.slice(-40).some((t) => {
+      if (isMuted(s, t.id)) return false;
+      const old = norm(t.scene.line);
+      return longQuotes.some((w) => old.includes(w));
+    })
+  )
+    return '前几天说过整句完全相同的话。别在旧句后面加个问题，直接回答玩家眼前的事情。';
   const repeatedLines = s.turns
     .slice(-30)
     .some(
@@ -395,7 +413,7 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
     examining(scene.action) &&
     !followThrough.test(scene.line)
   )
-    return '不允许观察或解读。直接给出一个不可撤回的选择或结果';
+    return '重复观察或解读。直接给出一个不可撤回的选择或结果';
   for (const t of tail) {
     const old = t.scene;
     const prev = old.action + old.line;
