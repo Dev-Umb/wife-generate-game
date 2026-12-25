@@ -18,14 +18,21 @@ export function varyAddress(s: Save, c: Command, line: string) {
  * and the character's offstage life. Count distinct appearances in actual
  * prose, not appearances in a summary, a rejected plan, or an option. */
 export function restingTopics(s: Save, input = '') {
-  if (/还记得|记不记得|想起来|上次|刚才|你说过|那天|接着说|继续讲|再来一|再讲/.test(input)) return [];
-  const recent = s.turns.filter((t) => !isMuted(s, t.id)).slice(-8);
+  if (
+    /还记得|记不记得|想起来|接着说|继续讲|再来一|再讲|(?:刚才|上次|你说过|那天).{0,15}(?:原文|原话|来着|还记|再说)/.test(
+      input
+    )
+  )
+    return [];
+  const visible = s.turns.filter((t) => !isMuted(s, t.id)).slice(-32);
+  const recent = visible.slice(-8);
   if (recent.length < 3) return [];
   const closed = s.turns.some(
     (t) => weekOf(t.day) === weekOf(s.day) && t.scene.goalProof && !isMuted(s, t.id)
   );
   const ongoing = [
     input,
+    ...recent.slice(-2).map((t) => t.text),
     closed ? '' : s.goal,
     s.book.name,
     s.book.identity,
@@ -45,8 +52,13 @@ export function restingTopics(s: Save, input = '') {
     ...s.threads.filter((t) => t.state === 'open' && !isMuted(s, t.source)).map((t) => t.text),
   ].join(' ');
   const scenes = recent.map((t) => norm(t.scene.action + t.scene.line));
+  // The opening incident can still be in a character's backstory and
+  // scene summaries long after it stopped being the player's concern.
+  // Count its actual uses across the chapter, not mentions in the plan.
+  const opening = norm(s.seed.premise || s.book.premise);
+  const earlier = visible.slice(0, -8).map((t) => norm(t.scene.action + t.scene.line));
   const keys = new Set(
-    recent
+    visible
       .flatMap((t) => t.scene.cues)
       .flatMap((key) => {
         const word = norm(key);
@@ -71,7 +83,8 @@ export function restingTopics(s: Save, input = '') {
     const hits = scenes.filter((t) => t.includes(w)).length;
     const repeats = diaries.filter((t) => t.includes(w)).length;
     const usedLately = scenes.slice(-4).filter((t) => t.includes(w)).length;
-    if (usedLately && (hits >= 3 || (hits >= 2 && repeats >= 2))) cooled.push(w);
+    const motif = opening.includes(w) && hits + earlier.filter((t) => t.includes(w)).length >= 3;
+    if (motif || (usedLately && (hits >= 3 || (hits >= 2 && repeats >= 2)))) cooled.push(w);
   }
   // Allow direct callbacks even under an abbreviated noun.
   return cooled
@@ -81,6 +94,18 @@ export function restingTopics(s: Save, input = '') {
         !(input && w.length > 2 && (input.includes(w.slice(-2)) || input.includes(w.slice(0, 2))))
     )
     .slice(0, 10);
+}
+
+/** Retire only a spent opening image. Player rules, world and ongoing
+ * conflicts stay in canon and the original premise stays in the save. */
+export function openingContext(premise: string, resting: string[]) {
+  if (!resting.length) return premise;
+  return (
+    premise
+      .split(/(?<=[。！？\n])/u)
+      .filter((part) => !containsTopic(resting, part))
+      .join('') || undefined
+  );
 }
 export const containsTopic = (topics: string[], text: string) => {
   const content = norm(text);

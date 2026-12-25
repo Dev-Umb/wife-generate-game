@@ -6,6 +6,7 @@ import { turningPoints } from './arc.ts';
 import { effectContext } from './effects.ts';
 import {
   agreements,
+  dueDay,
   changes,
   herPlans,
   mergePlaces,
@@ -19,7 +20,7 @@ import { objectHistory } from './objects.ts';
 import { carried } from './inventory.ts';
 import { excludedTopic, limitsIssue, prerequisite, witnesses } from './constraints.ts';
 import { proxyRequest } from './calendar.ts';
-import { restingTopics, containsTopic } from './attention.ts';
+import { restingTopics, containsTopic, openingContext } from './attention.ts';
 import {
   dayOf,
   weekOf,
@@ -68,6 +69,7 @@ export async function createBook(model: Model, seed: Seed, signal?: AbortSignal)
         director +
         `
 为成年角色创造一个可以一直生活下去的世界。严格采用已填内容，留白处发挥。名字、职业、时代、人物身份与具体要求不可偷换。硬规则没有例外，不得暗设违反规则的过去、出身或隐情。配角不能是玩家或主角。
+playerRole 和大纲里的“我”指玩家，job、种族和愿望属于主角。严禁移植玩家的性别、工作、经历、资产或秘密给主角。
 目标需靠她自己的能力推进，近期能有一段完整经历。困难源于她的个性与生活环境。没有玩家参与她仍会行动。
 七天只是阅读章节的长度。除非玩家要求，不要编造时限、规则惩罚、系统任务、神秘坐标、失忆或生死危机。
 此时仅建立起点和冲突，绝不预写每日剧情、阶段任务、最后真相或注定结局。起始地点须与初遇相符。所有人物和地点均为原创。`,
@@ -99,6 +101,12 @@ export async function createBook(model: Model, seed: Seed, signal?: AbortSignal)
     signal
   );
   if (seed.name.trim()) book.name = seed.name.trim();
+  // A short generated biography can easily join facts about two people.
+  // Preserve the author's role verbatim, including a separately chosen race.
+  const race = seed.race.trim(),
+    job = seed.job.trim();
+  const identity = job || book.identity;
+  book.identity = race && !identity.includes(race) ? race + '，' + identity : identity;
   if (seed.persona.trim()) book.voice = seed.persona.trim();
   if (seed.interests?.trim()) book.interests = seed.interests.trim();
   if (seed.desire.trim()) book.goal = seed.desire.trim();
@@ -170,7 +178,7 @@ export async function createBook(model: Model, seed: Seed, signal?: AbortSignal)
 
 // The model never sees the entire save. Keep secrets, private player notes, media
 // and old drafts out, and separate hard settings from mutable history.
-export function canon(s: Save) {
+export function canon(s: Save, resting: string[] = []) {
   const { book: b, seed: p } = s;
   const done = settlement(s);
   return {
@@ -184,7 +192,7 @@ export function canon(s: Save) {
       基调: p.tone,
     },
     第几日: s.day,
-    开场时的大框架会随剧情改变: p.premise,
+    开场时的大框架会随剧情改变: openingContext(p.premise, resting),
     人称:
       '开场大纲和玩家原话的“我”仅指玩家' +
       (p.player || '本人') +
@@ -383,7 +391,47 @@ export function diaryResolves(goal: string, diary: string) {
   );
 }
 
-export async function reflect(model: Model, s: Save, signal?: AbortSignal): Promise<Reflection> {
+/** A shared camera can open elsewhere tomorrow. Only offer sites that the
+ * character already knows. A new private destination, private note or the
+ * player's next line never leaks into the autonomous planning request. */
+export function morningPlaces(s: Save) {
+  if (s.remote) return;
+  const known = knownToCharacter(s);
+  if (known.length < 2 || !known.includes(s.location)) return;
+  const visible = s.turns.filter((t) => !t.remote && !isMuted(s, t.id)).slice(-24);
+  const recent = [...new Set(visible.reverse().map((t) => t.location))].slice(0, 4);
+  const busy = new Set<number>();
+  for (const t of visible) {
+    if (t.location !== s.location) break;
+    busy.add(t.day);
+  }
+  const agreed = s.threads
+    .filter(
+      (t) => t.state === 'open' && !t.kind && !isMuted(s, t.source) && dueDay(t.text, t.day) === s.day + 1
+    )
+    .map((t) => t.text);
+  const due = known.filter((p) =>
+    agreed.some((line) => line.includes(p) && !/不去|离开|别去|不了|取消|不见了/.test(line))
+  );
+  // A commitment remains a commitment, not proof of attendance.
+  const eligible = due.length ? due : [...new Set([s.location, ...known.slice(-12), ...known.slice(0, 4)])];
+  return {
+    candidates: eligible,
+    context: {
+      可选地点: eligible,
+      最近一起待过: recent,
+      已在原地点经历的天数: busy.size,
+      明日有约: agreed,
+      选址: '按自己的计划找明天合适的碰面地。尊重时间、约定、许可和世界法则。原地没有新进展时优先换去方便行动的地方。只有原地仍有事要办才留在原地。没有合适去处可留空。选址不代表计划成功或两个人已经说过话。',
+    },
+  };
+}
+export async function reflect(
+  model: Model,
+  s: Save,
+  signal?: AbortSignal,
+  follow = false
+): Promise<Reflection> {
   const index = await indexDay(model, s, signal);
   const own = s.episodes.filter((e) => e.owner === 'character' && !e.suppressed).slice(-6);
   const result = settlement(s);
@@ -410,6 +458,7 @@ export async function reflect(model: Model, s: Save, signal?: AbortSignal): Prom
   const goal =
     s.chapters.length === weekOf(s.day) ? s.chapters.at(-1)?.nextGoal : result ? undefined : s.goal;
   const daysOff = !goal;
+  const route = follow ? morningPlaces(s) : undefined;
   const sameWish = goal && s.chapters.length < weekOf(s.day);
   const choices = sameWish
     ? turningPoints(s)
@@ -499,6 +548,7 @@ export async function reflect(model: Model, s: Save, signal?: AbortSignal): Prom
 最后另写今天的个人日记，计划与日记讲两件事。独处时玩家不在场。她的人生还关心什么？用她的口吻写一件今天已经发生的私事，具体到让人一看就知道是她。避开职业、主线和主角两人相处的场景。可以写她挣扎后做了的小决定、独特的癖好、与某位旧识的变化，选一个角度。不要每次都写吃喝、买东西、清理东西和观景。日记不能替主线作结、获得许可、实现或放弃愿望。别照搬工作时的语气口癖，不要中英文混杂。`,
               data: {
                 ...profile,
+                次日碰面地点: route?.context,
                 只供写日记的往事若有后续只写新变化:
                   !attempt && thread ? [thread.day, thread.body] : undefined,
                 改稿要求: issue || undefined,
@@ -511,6 +561,7 @@ export async function reflect(model: Model, s: Save, signal?: AbortSignal): Prom
                 friction: '会碰到的现实限制或有代价的选择，30字内',
                 pressure: '来自配角或环境的一点新机会，30字内。不要重启已经结束的事',
                 nextTime: { one: times },
+                ...(route ? { nextPlace: { one: [...route.candidates, ''] } } : {}),
                 personal:
                   '第一人称，只用50至75字写一件与工作和主线无关的小事。像偷偷写给自己看的，留一处有点丢脸或可爱的细节。不讲道理。',
                 index: '用具体人名、动作和结果为日记起短标题，不解释含义，15字内',
@@ -554,6 +605,9 @@ export async function reflect(model: Model, s: Save, signal?: AbortSignal): Prom
         friction: entry.friction,
         pressure: entry.pressure,
         nextTime: entry.nextTime,
+        ...(entry.nextPlace && route?.candidates.includes(entry.nextPlace)
+          ? { nextPlace: entry.nextPlace }
+          : {}),
       };
     }
   }

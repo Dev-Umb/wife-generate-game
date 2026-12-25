@@ -21,6 +21,7 @@
     "test:sunrise": "node --import tsx tests/sunrise.ts",
     "test:applause": "node --import tsx tests/applause.ts",
     "test:bicycle": "node --import tsx tests/bicycle.ts",
+    "test:actor": "node --import tsx tests/actor.ts",
     "test:outcomes": "node --import tsx tests/outcomes.ts",
     "test:objects": "node --import tsx tests/objects.ts",
     "test:browser": "npm run build && node --import tsx tests/browser.mjs && node tests/classic.mjs",

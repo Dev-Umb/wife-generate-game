@@ -195,7 +195,7 @@ export function PreferencesPanel({ close, apply }: { close: () => void; apply: (
             {text.provider === 'llama' &&
             /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?=[:/]|$)/.test(text.base)
               ? '默认由本机 Qwen3.6 35B A3B 写作。请从项目目录运行 npm run play，或指定支持 JSON Schema 的本地服务。'
-              : '生成时会发送设定、最近原文、选中的回忆和角色私事。请使用可信服务，调用可能产生费用。玩家私密手记不发送。'}
+              : '故事服务会收到设定、近期对白、相关回忆和角色私事。独行时还会发送你的行动和相关独行片段。手账里手写的便笺不会发送。请使用可信服务，调用可能产生费用。'}
           </p>
           <button className="subtle" onClick={test}>
             <PlugZap />

@@ -4,6 +4,7 @@ import { phaseShift, timeIssue } from './timeline.ts';
 import { solo } from './commands.ts';
 import { clockIssue } from './calendar.ts';
 import { settingIssue } from './setting.ts';
+import { wantsReply } from './solitude.ts';
 import type { Scene, Save, Command, Turn } from './types.ts';
 
 export function similarity(a: string, b: string, n = 2) {
@@ -179,6 +180,36 @@ function replaysEvent(s: Save, a: string) {
     );
 }
 
+// Detect successive “take a prop out” shots with different adjectives,
+// even if the last camera angle or storage word changed. Only compare
+// consecutive beats at the same place, never a return visit.
+function pullsTwice(prev: Turn | undefined, s: Save, c: Command, action: string) {
+  if (!prev || prev.day !== s.day || prev.location !== s.location || prev.remote || s.remote) return false;
+  const lift = /(?:掏出|摸出|抽出|取出|拿出)(?!了?另)([^，。！？；\n]{2,26})/gu;
+  if (!lift.test(action)) return false;
+  lift.lastIndex = 0;
+  const putAway = /放回|塞回|装回|收回|收起|放进|放入|收好|揣回|塞进|还给|放进去/;
+  const recent = prev.scene.action;
+  const held = /(?:攥着|握着|手里拿着|握紧|手里捏着|攥紧|举着|拎着)([^，。！？；\n]{2,26})/gu;
+  for (const m of [...recent.matchAll(lift), ...recent.matchAll(held)]) {
+    const object = m[1]
+      .split(/(?:并|递给|递到|交给|放在|放到|搁在|摆到|摊开|展开|往|朝|冲|向|轻轻|重重)/)[0]
+      .slice(-2);
+    if (
+      object.length < 2 ||
+      /[我你她他的只把本张个枚块支条件一小这那了里]/.test(object) ||
+      putAway.test(recent.slice(m.index + m[0].indexOf(object) + object.length) + c.text) ||
+      (c.text.includes(object) && /再|另|其他|多|重新|第二/.test(c.text))
+    )
+      continue;
+    if (
+      [...action.matchAll(lift)].some((n) => n[1].includes(object) && !putAway.test(action.slice(0, n.index)))
+    )
+      return true;
+  }
+  return false;
+}
+
 function accidentIssue(s: Save, c: Command, a: string) {
   // A confession about yesterday is not a second accident in this shot.
   const mishap =
@@ -334,6 +365,34 @@ function repeatedDemand(tail: Turn[], line: string, player: string) {
   });
 }
 
+/** An explicitly reserved position belongs to the addressee, even when
+ * the speaker has already taken a place nearby. Allow declining it. */
+export function reservationIssue(text: string, action: string, line: string) {
+  const assigned =
+    /(?:给|替|为|帮)(?:你|您)(?:特意|先|还)?(?:空|占|预留|让|留)(?:出|了|着|个|下)*([^，。！？；\n]{1,15}(?:位子|座位|位置|号座|座|席|排))/.exec(
+      text
+    )?.[1];
+  if (!assigned || /如果|要是|假如|要不要|没有|不给|没给|不替|不帮|不想/.test(text)) return '';
+  const position = assigned.match(
+    /(?:倒数)?第[一二三四五六七八九十\d]+(?:排|列)?|[一二三四五六七八九十\d]+号|靠窗|靠门|正中间|最左|最右|最后一排|左边|右边|前排|后排/g
+  );
+  if (!position?.length) return '';
+  // The narrator and the character both address the player as “you”.
+  for (const part of [action, line].flatMap((v) => v.split(/[，。！？；,\n]/))) {
+    if (
+      /你(?:自己|已经|就|也|还是|一直|稳稳地|安|正|却|还|刚才|刚刚|都|仍|仍然)*(?:坐|落座|站|占|待|留)(?:了|在|上|到|着|进|下|回){0,3}/.test(
+        part
+      ) &&
+      !/旁边|旁的|隔壁|邻座|相邻|身边|对面|空位旁|替我|给我|帮我|为我|如果|要是|没能|想让|叫你|请你|你留给/.test(
+        part
+      ) &&
+      position.every((v) => part.includes(v))
+    )
+      return '「' + assigned + '」是玩家给主角留的，不能写玩家坐在那里。只写主角自己的选择，可以没有坐。';
+  }
+  return '';
+}
+
 /** Guardrail over visible prose AND the state delta. No literal plot beats here. */
 export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = false): string {
   const prose = scene.action + ' ' + scene.line;
@@ -356,7 +415,8 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
     )
   )
     return '只用小说正文，不能出现系统说明';
-  const elapsed = timeIssue(c.text, scene.action, scene.line);
+  const elapsed =
+    reservationIssue(c.text, scene.action, scene.line) || timeIssue(c.text, scene.action, scene.line);
   if (elapsed) return elapsed;
   const action = c.text.replace(/[“「『"][^”」』"\n]*[”」』"]/g, '');
   if (
@@ -489,7 +549,7 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
         last?.remote &&
         !last.scene.line &&
         last.location === s.location &&
-        similarity(scene.action, last.scene.action) > 0.26
+        similarity(scene.action, last.scene.action) > (wantsReply(c.text) ? 0.65 : 0.26)
       )
         return '这个景物已出现过，换一个对象。请从玩家此刻的行动引出一个新后果。';
     } else if (
@@ -502,6 +562,8 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
   }
   const tail = s.turns.filter((t) => !isMuted(s, t.id)).slice(-7);
   const recent = tail.slice(-3);
+  if (pullsTwice(recent.at(-1), s, c, scene.action))
+    return '上一幕已取出同一物件。此刻它不在包或口袋里。略去这个动作，直接回应玩家。';
   const repeatedGesture = scene.action.match(
     /(?:塞回|塞进|丢回|丢进|贴回|挂回|放回|锁好|叠好|踹了|踢了|擦干|关上|合上|收起|翻开|低头看|撕开|折成|展开|修好|嵌入|推回|抱着|捏着|摩挲|抚摸|摆弄|掏出|压低|攥着|指尖|拍在|伏在)[\p{Script=Han}]{2}/gu
   );
@@ -515,6 +577,7 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
     return '换了措辞又做了一次同样的动作。转向这个动作产生的生活后果，不能重复搬动、修理或交付同一物品';
   if (
     c.kind === 'quiet' &&
+    !solo(s, c) &&
     /(?:^|[，。！？])你(?:在|把|将|又|也|想|拿|走|伸|坐|说|低|放|点|抬)/.test(scene.action)
   )
     return '玩家并未选择行动，只描写角色，不给玩家安排行为';

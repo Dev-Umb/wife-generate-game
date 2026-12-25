@@ -2,6 +2,7 @@ import { countedObjects, declarativeText, grams, isMuted, norm, recall, recollec
 import { FormatError, type Model } from './model.ts';
 import { timeOf, type Command, type Emotion, type Save, type Turn } from './types.ts';
 import { disputesScene, matchesSubject, namingSubject } from './testimony.ts';
+import { disclosure } from './episodes.ts';
 
 const asksPastGuess = (text: string) =>
   /(?:当时|那次|那回|当初|上次|之前|那晚|刚才).{0,5}猜(?:的|过|了|成|是)/.test(text);
@@ -19,7 +20,14 @@ export function asksForEvent(s: Save, c: Command) {
     )
   )
     return false;
-  const q = c.text;
+  const quotes = [...c.text.matchAll(/[“「『"]([^”」』"\n]+)[”」』"]/gu)];
+  // In dialogue a correction to an old fact may be followed by a
+  // separate question about the future. Don't answer the correction.
+  const last = quotes.at(-1)?.[1];
+  const q =
+    quotes.length > 1 && last && /[?？]/.test(last) && /(?:打算|准备|想去|要[去哪排找]|会去)/.test(last)
+      ? last
+      : c.text;
   // Questions about the character's own life use the normal selector:
   // a private episode may predate the first shared scene.
   if (
@@ -211,7 +219,7 @@ async function inCharacter(
     );
   });
   if (!units.length) return;
-  const two = (c.text.match(/[?？]/g) || []).length >= 2;
+  const two = (focusedQuestion(c.text).match(/[?？]/g) || []).length >= 2;
   const options = [...new Set(units.map((u) => u.words))];
   const identity = options.filter((x) => /(?:是|就是|原来是|正是)[你我他她](?:[，。！？”]|$)/.test(x));
   const firstQuestion = c.text.split(/[?？]/)[0];
@@ -255,7 +263,10 @@ async function inCharacter(
 // Exclude the action and rhetorical lead-in when the quoted question is
 // self-contained. Use the original full turn for ranking and date filters.
 export function focusedQuestion(text: string) {
-  const quote = text.match(/[“「『"]([^”」』"\n]*[?？])[”」』"]\s*$/u)?.[1] ?? text;
+  const quote = (text.match(/[“「『"]([^”」』"\n]*[?？])[”」』"](?:[^“「『"?？]*)$/u)?.[1] ?? text).replace(
+    /^(?:咦|欸|啊|嗯|怎么了|怎么啦|在干嘛|干什么|藏什么|藏什么呢|看什么|什么|真的吗|真的啊)[?？](?=[^?？]*(?:说过|记得|来着|当时|上次|还记不|之前))/,
+    ''
+  );
   if ((quote.match(/[?？]/g) || []).length !== 1) return quote;
   const core = quote.match(/[，,]\s*((?:还记得|记不记得|有没有印象|还记不记得|还想得起).{4,}[?？])$/)?.[1];
   if (
@@ -279,7 +290,8 @@ async function resolvesAmbiguity(
   question: number,
   signal?: AbortSignal
 ) {
-  const speaker = narrator(c.text);
+  const linked = disclosure(s, focusedQuestion(c.text));
+  const speaker = linked?.answer.id === t.id ? '我' : narrator(c.text);
   const witness =
     speaker === '我'
       ? { 玩家原话: declarativeText(t.text) }
@@ -297,6 +309,12 @@ async function resolvesAmbiguity(
         提问的玩家: s.seed.player,
         听话的角色: s.book.name,
         当时: ['第' + t.day + '天', timeOf(t.period), t.remote ? '传讯' : t.location],
+        仅供辨认话题不得据此回答:
+          linked?.answer.id === t.id
+            ? ['先问后揭晓，以原始片段里的玩家原话为准。', linked.prompt.text]
+            : speaker === '你'
+              ? t.text.match(/[^。！？?]*[？?]/g)
+              : undefined,
         原始片段: witness,
         玩家现在问: focusedQuestion(c.text).split(/(?<=[?？])/u)[question - 1] ?? focusedQuestion(c.text),
       },
@@ -320,11 +338,48 @@ async function resolvesAmbiguity(
 /** Each supported part of the answer must point to an actual speaker's
  * words in one scene. Never cite an index, proposed option or private turn. */
 export async function recallEvent(model: Model, s: Save, c: Command, signal?: AbortSignal) {
-  const speaker = narrator(c.text);
   const pools = questionPools(s, c.text);
-  const pool = together(pools).filter((t) => Object.values(parts(t, speaker)).some(Boolean));
+  const together = await readMoments(model, s, c, pools, signal);
+  if (together || pools.length !== 2 || pools.some((p) => !p.length)) return together;
+  // Some models answer both questions correctly but submit just one
+  // citation. A failed draft is never a source. Ask separately with the
+  // original date-restricted pools. No new search or recursive fallback.
+  const questions = focusedQuestion(c.text)
+    .match(/[^?？]+[?？]/g)!
+    .slice(-2);
+  const parts = [];
+  for (const [i, text] of questions.entries()) {
+    const answer = await readMoments(model, s, { ...c, text }, [pools[i].slice(0, 5)], signal, true);
+    if (!answer) return;
+    parts.push(answer);
+  }
+  const [a, b] = parts;
+  if (norm(a.reply.line) === norm(b.reply.line)) return;
+  const line = a.reply.line.replace(/([^。？！…!?])$/u, '$1。') + b.reply.line;
+  if (line.length > 110) return;
+  return {
+    reply: { ...b.reply, line },
+    ids: [...new Set([...a.ids, ...b.ids])],
+    cues: [...new Set([...a.cues, ...b.cues])],
+  };
+}
+
+async function readMoments(
+  model: Model,
+  s: Save,
+  c: Command,
+  pools: Turn[][],
+  signal?: AbortSignal,
+  isolated = false
+) {
+  const linked = !isolated && pools.length === 1 ? disclosure(s, focusedQuestion(c.text)) : undefined;
+  const speaker = linked ? '我' : narrator(c.text);
+  const pool = (linked ? [linked.answer] : together(pools)).filter((t) =>
+    Object.values(parts(t, speaker)).some(Boolean)
+  );
   if (!pool.length) return;
   const ids = ['0', ...pool.map((_, i) => String(i + 1))];
+  const revealed = linked ? [...new Set(linked.choices.map(playerAsAddressed))] : undefined;
   const two = pools.length > 1;
   // Give each question its own short list. An index can direct attention
   // to a conversation but is never allowed to substantiate a quote.
@@ -341,7 +396,7 @@ export async function recallEvent(model: Model, s: Save, c: Command, signal?: Ab
       .map((t) => String(pool.indexOf(t) + 1)),
   }));
   let fix = '';
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < (isolated ? 1 : 2); i++) {
     try {
       const a = await model.ask<Answer>(
         {
@@ -355,11 +410,19 @@ export async function recallEvent(model: Model, s: Save, c: Command, signal?: Ab
             玩家: s.seed.player,
             口吻: s.book.voice,
             今天: s.day,
+            玩家先前出过谜题: linked
+              ? [
+                  linked.prompt.text,
+                  '先前的猜测已经过去。这是随后玩家亲口揭晓的答案。请选择直接回答问题的完整一句。',
+                  revealed,
+                ]
+              : undefined,
             共同经历: pool.map((t, j) => ({
               编号: String(j + 1),
               第几日: t.day,
               时段: timeOf(t.period),
               地点: t.remote ? '传讯' : t.location,
+              仅供定位不是答案: speaker === '你' ? t.text.match(/[^。！？?]*[？?]/g) : undefined,
               ...parts(t, speaker),
             })),
             现在问: two ? focus : focusedQuestion(c.text),
@@ -373,8 +436,12 @@ export async function recallEvent(model: Model, s: Save, c: Command, signal?: Ab
             改正: fix || undefined,
           },
           fields: {
-            quote: '逐字摘录当时回答第一问的关键短语，2到18字。问是谁要摘出身份，不能只抄问题里的描述。',
-            first: { one: ids },
+            quote: revealed
+              ? { one: [...revealed, ''] }
+              : '逐字摘录当时回答第一问的关键短语，2到18字。问是谁要摘出身份，不能只抄问题里的描述。',
+            // A linked disclosure can only cite its one visible answer.
+            // An empty/unmatched quote still yields no evidence.
+            first: { one: revealed ? ['1'] : ids },
             extra: '只有两问才摘录第二个答案，2到18字，否则空',
             second: { one: two ? ids : ['0'] },
             line: '用角色本人第一人称正面回答，60字以内。沿用原句关键词，不额外讲别的话，不加引号。',
@@ -429,6 +496,7 @@ export async function recallEvent(model: Model, s: Save, c: Command, signal?: Ab
       if (
         !first ||
         (two && !second) ||
+        (isolated && asksPastGuess(c.text) && !oldGuess) ||
         !a.line ||
         a.line.length > 100 ||
         disclaims ||
@@ -438,7 +506,13 @@ export async function recallEvent(model: Model, s: Save, c: Command, signal?: Ab
         continue;
       }
       let cited = [...new Set(second ? [first, second] : [first])];
-      if (speaker === '你' && !two && a.first === '0' && first.scene.line && first.scene.line.length <= 80) {
+      if (
+        speaker === '你' &&
+        !two &&
+        (isolated || a.first === '0') &&
+        first.scene.line &&
+        first.scene.line.length <= 80
+      ) {
         // A corroborated quote with an ambiguous locator can still carry
         // an invented introduction. Keep just the speaker's actual reply.
         a.line = first.scene.line;
@@ -450,6 +524,28 @@ export async function recallEvent(model: Model, s: Save, c: Command, signal?: Ab
         }
         a.line = answer.line;
         cited = answer.sources;
+      } else if (isolated && !speaker && !norm(first.scene.line).includes(norm(a.quote))) {
+        // A fallback may combine two voices into one reply. When the
+        // answer was spoken by the player, reuse that one sentence in
+        // the character's perspective, never the next aside/confession.
+        const spoken = parts(first).当时你告诉我的事;
+        const units = spoken.match(/[^。！？?!\n“”「」]+[。！？?!]?/gu) ?? [];
+        const sentence = units.find((u) => norm(u).includes(norm(a.quote)));
+        if (sentence && sentence.length <= 70 && !/[？?]/u.test(sentence) && /[。！!]$/.test(sentence))
+          a.line = sentence.trim();
+      }
+      // If a short factual question caused the writer to repeat the
+      // speaker's entire old reply, keep just the substantiated sentence.
+      // This avoids having to reopen a settled scene merely to vary prose.
+      if (
+        !two &&
+        norm(a.line) === norm(first.scene.line) &&
+        !/原话|原文|复述|再说|再念|一字不差|为什么|怎么|为啥|原因/.test(c.text)
+      ) {
+        const units = first.scene.line.match(/[^。！？?!\n]+[。！？?!]?/g) ?? [];
+        const short = units.find((v) => norm(v).includes(norm(a.quote)));
+        if (short && units.length > 1 && norm(short).length >= 2 && !/[?？]/.test(short))
+          a.line = short.trim();
       }
       const body = [first, second].flatMap((t) => (t ? Object.values(parts(t, speaker)) : [])).join(' ');
       const intrusion = pool
@@ -465,7 +561,7 @@ export async function recallEvent(model: Model, s: Save, c: Command, signal?: Ab
         cues: [a.quote, ...(second ? [a.extra] : [])]
           .filter((q) => norm(a.line).includes(norm(q)))
           .map((q) => q.slice(0, 32)),
-        ids: cited.map((t) => t.id),
+        ids: [...(linked ? [linked.prompt.id] : []), ...cited.map((t) => t.id)],
       };
     } catch (error) {
       if (!(error instanceof FormatError)) throw error;

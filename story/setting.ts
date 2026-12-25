@@ -280,8 +280,13 @@ export function outOfFrame(s: Save, action: string) {
             /敲|推开|钻|迈进|进去|踏进|买|卖|柜台|门铃|坐下|拉开/.test(
               action.slice(action.indexOf(clause) + clause.length)
             )));
+      const here = [s.book.name, '她', '他', '它'].some((x) => before === x + '在');
       const present =
-        /(?:正|已经|站|坐|等|蹲|守|停|躲|留|待|跑|落|依然|现在|此刻)在了?$/.test(before) &&
+        (here ||
+          /(?:正|已经|站|坐|等|蹲|守|停|躲|留|待|跑|落|趴|倚|靠|躺|挤|跪|出没|出现|依然|现在|此刻)在了?$/.test(
+            before
+          )) &&
+        !/视频|画面|屏幕|倒影|海报|照片|回放|镜头里|手机里|监控|直播/.test(before) &&
         !/^(?:的)?(?:照片|方向|倒影|海报|名字|字样|传单|画面|回忆|招牌|模型|旧址|剪影|地图)/.test(after);
       if (
         (visits || present || arrivals.test(before)) &&

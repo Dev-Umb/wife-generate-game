@@ -31,7 +31,7 @@ import { cacheSuggestions } from '../services/novelStore.ts';
 import { settlement } from '../story/continuity.ts';
 import { inVoice } from '../story/reference.ts';
 import { carried } from '../story/inventory.ts';
-import { playerInput, leftScene } from '../story/commands.ts';
+import { playerInput, leftScene, startTomorrow } from '../story/commands.ts';
 import { playerOptions } from '../story/options.ts';
 import { privateTurn, playerView, chapterSources } from '../story/memory.ts';
 import { createModel } from '../story/model.ts';
@@ -166,6 +166,7 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
   const [input, type] = useState('');
   const [lastWord, after] = useState('');
   const [startPlace, chooseStart] = useState('');
+  const [tomorrowPlace, chooseTomorrow] = useState('');
   const area = useRef<HTMLTextAreaElement>(null);
   const close = () => toggle(null);
   const world = (page: WorldTab) => {
@@ -210,6 +211,7 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
       after('');
       inspire(undefined);
       chooseStart('');
+      chooseTomorrow('');
       close();
       if (suggest && !signal.aborted) void loadHints(suggest, c.id, next.revision + 1);
     });
@@ -471,7 +473,11 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
               </button>
               <button
                 className="primary"
-                onClick={() => send(command(final ? 'resolve' : 'advance', lastWord.trim()))}
+                onClick={() =>
+                  send(
+                    final ? command('resolve', lastWord.trim()) : startTomorrow(s, lastWord, tomorrowPlace)
+                  )
+                }
               >
                 {final ? <Feather /> : <Sunrise />}
                 {final ? '写下结局' : '去下一天'}
@@ -484,6 +490,31 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
               ? '角色会根据自己的愿望和你的选择作出决定。你们的记忆会延续到下一章。'
               : s.book.name + '会趁你不在时安排自己的生活。下一次见面，也许已经有事情悄悄变了。'}
           </p>
+          {!final && (
+            <label className="field">
+              <span>明天从哪里开始</span>
+              <select value={tomorrowPlace} onChange={(e) => chooseTomorrow(e.target.value)}>
+                <option value="">
+                  {s.remote
+                    ? '继续分开，各自行动'
+                    : lastWord.trim()
+                      ? '跟随你的行动'
+                      : '让' + s.book.name + '安排见面地点'}
+                </option>
+                {s.places.map((place) => (
+                  <option key={place} value={place}>
+                    {place}
+                    {place === s.location ? ' · 原地' : ''}
+                  </option>
+                ))}
+              </select>
+              <small className="hint">
+                {s.remote
+                  ? '选地点只会改变你的去处。想见面可以写下会合的动作。'
+                  : '留白时，角色可以按自己的计划选个地方。你写下的去处优先。'}
+              </small>
+            </label>
+          )}
           <Field
             label={final ? '你最后的选择 · 可留白' : '带到明天的话或行动 · 可留白'}
             value={lastWord}

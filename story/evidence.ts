@@ -9,7 +9,7 @@ import { slices, applyReading, openingExchange } from './arc.ts';
 import { conditionalOffer } from './constraints.ts';
 import { departures } from './setting.ts';
 import { effects, observed } from './effects.ts';
-import { requestForHelp } from './speech.ts';
+import { replyRequest, replyDirection } from './speech.ts';
 
 /** Distinguish what was shown from what was merely depicted. Never scan
  * an unshared solo note for the subject of the drawing. */
@@ -418,17 +418,22 @@ async function sameEvent(model: Model, s: Save, past: string, draft: string, sig
         '核对两句话是否在重演同一件已经完成的事，或反复解释同一个问题。先逐字摘录前后动作的对象或被解释的主题，再比较。仅人物、地点、语气、技能或动作相同，但对象不同，应选 different。处理后果或有新进展也选 different。同一件事换个说法、代称或别名仍选 same。不确定选 unclear。',
       data: { 前文: past, 后文: draft },
       fields: {
-        previous: '从前文摘录原词，无则空',
-        current: '从后文摘录原词，无则空',
+        previous: '从前文摘出事情的对象或主题原词，至少两个字，不要人称代词，无则空',
+        current: '从后文摘出事情的对象或主题原词，至少两个字，不要人称代词，无则空',
         same: { one: ['same', 'different', 'unclear'] },
       },
     },
     signal
   );
+  // We already found no shared anchor. An explicit "different" with
+  // two grounded but unequal excerpts is evidence against repetition,
+  // even if one subject is referred to by a pronoun or a one-word name.
   return !(
     pair.same === 'different' &&
-    pair.previous.length >= 2 &&
-    pair.current.length >= 2 &&
+    pair.previous !== pair.current &&
+    !!norm(pair.previous) &&
+    !!norm(pair.current) &&
+    Math.max(norm(pair.previous).length, norm(pair.current).length) >= 2 &&
     past.includes(pair.previous) &&
     draft.includes(pair.current)
   );
@@ -503,7 +508,7 @@ export async function readBack(
   const priorEffects = effects(s, c).slice(-6);
   const gone = departures(c.text);
   const checkPace = scene.goalStatus === 'achieved' && !done && openingExchange(s, c);
-  const help = requestForHelp(c);
+  const help = replyRequest(c);
   const check = await model.ask<Check>(
     {
       name: 'review',
@@ -523,9 +528,13 @@ export async function readBack(
 仅在收尾时，若只在打算、准备或又留一个悬念，没有回应和具体后果，判 unfinished。允许愿望未竟、失败、日常相处、改变关系或平淡的余韵。其他 pass。` +
         (help
           ? '玩家明确在' +
-            (help === 'method'
-              ? '请教做法。需要谈到这门本事实际怎么学、如何练，只说题外话或只处理受伤等枝节不算回答。'
-              : '寻求安慰或鼓励。要回应对方的心情。') +
+            (help.kind === 'repair'
+              ? '要求道歉，允许解释或拒绝，不可以反过来让玩家道歉。'
+              : help.kind === 'question'
+                ? '问「' + help.words + '」。只需回答这个具体问题。'
+                : help.kind === 'method'
+                  ? '请教做法。需要谈到这门本事实际怎么学、如何练，只说题外话或只处理受伤等枝节不算回答。'
+                  : '寻求安慰或鼓励。要回应对方的心情。') +
             '允许具体作答，也允许明确表示不会、不愿或不知道。如果既不回答也没拒绝，只有玩笑、反问、旧口号或岔开话题，则判 ignored 并摘录答非所问的台词。'
           : '') +
         (checkPace
@@ -624,9 +633,11 @@ export async function readBack(
   const missed = applyReading(s, c, scene, grounded ? check.movement : 'aside', check.source);
   if (check.verdict === 'pass' || !contains([scene.action, scene.line], check.draft)) return missed;
   if (help && check.verdict === 'ignored')
-    return help === 'method'
-      ? '没有回答玩家在请教的做法。说一个自己试过的具体动作及其效果，或明确说明不愿教、还不会。'
-      : '对方在寻求鼓励。接住对方的心情，别用嘲笑、威胁或比喻替代真话。';
+    return help.kind === 'question' || help.kind === 'repair'
+      ? replyDirection(help)
+      : help.kind === 'method'
+        ? '没有回答玩家在请教的做法。说一个自己试过的具体动作及其效果，或明确说明不愿教、还不会。'
+        : '对方在寻求鼓励。接住对方的心情，别用嘲笑、威胁或比喻替代真话。';
   if (check.verdict === 'rushed')
     return checkPace
       ? '玩家只在接开场的话，别顺手写完她的心愿。留在此刻回应对方，给出一个让人可以接话或介入的新细节。'

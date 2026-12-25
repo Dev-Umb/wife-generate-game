@@ -4,6 +4,15 @@ const pronouns = (s: Save) =>
   s.seed.reference && s.seed.reference !== '姓名' ? [s.seed.reference] : ['她', '他'];
 const companion = (s: Save) => [s.book.name, '你', ...pronouns(s)].filter(Boolean);
 
+/** Navigation is opt-in. Typing an action always takes precedence over
+ * following a character. Distance alone never implies a rendezvous. */
+export function startTomorrow(s: Save, words: string, place = ''): Command {
+  const c = command('advance', words.trim());
+  if (place) return { ...c, destination: place };
+  if (!c.text && !s.remote) return { ...c, follow: true };
+  return c;
+}
+
 /** Last frame of a shared scene. Seeing someone walk out is still a
  * shared memory. Do not mark the entire last exchange as a remote one. */
 export function leftScene(s: Save, t?: Turn) {
@@ -75,6 +84,39 @@ export function parting(s: Save, c: Command) {
   );
 }
 
+// Dialogue before an explicit farewell was audible. Do not forward
+// narration or anything said or thought after the two have parted.
+export function farewellWords(s: Save, c: Command) {
+  if (s.remote || c.alone || c.kind !== 'talk' || !parting(s, c)) return;
+  const said: string[] = [];
+  let end = 0;
+  for (const q of c.text.matchAll(/[“「『"]([^”」』"\n]+)[”」』"]/gu)) {
+    const lead = c.text.slice(end, q.index).trim();
+    if (
+      /告别|道了别|说了再见|分了手|各自离开|分头行动|独自|回家|我自己|一个人|写|心里|默念|想|自言自语|没说|没敢|没能|发给|传给|草稿/.test(
+        lead
+      )
+    )
+      break;
+    if (
+      lead &&
+      !/^(?:[，,。！! ]*)?我(?:挥挥手|摆摆手|说|对你说|跟你说|喊|笑道|补了一句|回头说)[，,：:。！! ]*$/.test(
+        lead
+      )
+    )
+      break;
+    said.push(q[1]);
+    end = q.index + q[0].length;
+  }
+  const exit = c.text.slice(end);
+  if (
+    !/道了别|告别|说了再见|各自离开|分头行动/.test(exit) ||
+    /只是想|心里|没(?:有)?说|并没|没敢|没能|没讲|草稿|默念|自言自语|没出声|腹诽/.test(exit)
+  )
+    return;
+  return said.join('\n').trim() || undefined;
+}
+
 export function messaging(c: Command) {
   if (c.delivered) return true;
   return /发(?:给|了?(?:一?条)?(?:消息|短信|信息)|去)|打电话|传话|寄信|告诉你|留言|写信|联系你|打给你|回你|跟你说/.test(
@@ -86,7 +128,7 @@ const plain = (text: string) => text.replace(/[“「『‘"]([^”」』’"\n]
 const future =
   /如果|要是|假如|明天|明晚|后天|昨天|上次|以后|改天|等会|待会|下回|打算|有空|本来|本想|希望|要不|想去|准备去|要去|(?:不|别|没)去/;
 const sceneTime =
-  /^(?:(?:今天|当天|天亮(?:后|时)?|天刚亮|日出(?:前|后|时)?|一大早|一早|早上|今晨|今早|清早|清晨|早晨|天黑后|吃过早饭|午前|上午|中午|午后|下午|傍晚|薄暮|晚上|今晚|夜里|夜晚|深夜|此刻|现在|这会儿|一觉醒来)[，,\s]*){1,2}/;
+  /^(?:(?:(?:[一二两三四五六七八九十百\d]{1,4}(?:分钟|小时|刻钟)|半小时|一会儿|片刻)(?:之|过)?后|今天|当天|天亮(?:后|时)?|天刚亮|日出(?:前|后|时)?|一大早|一早|早上|今晨|今早|清早|清晨|早晨|天黑后|吃过早饭|午前|上午|中午|午后|下午|傍晚|薄暮|晚上|今晚|夜里|夜晚|深夜|此刻|现在|这会儿|一觉醒来)[，,\s]*){1,2}/;
 const reunion = /^(?:碰头|碰面|见面|会合|汇合|重逢|见了面|碰了头)/;
 function meets(s: Save, words: string) {
   return companion(s).some((p) =>
@@ -235,7 +277,7 @@ export function travelInProse(s: Save, c: Command) {
       const movement = spoken
         .replace(/^(?:头一次|第一次)/, '')
         .replace(
-          /^(我(?:们)?(?:又|已经|就|正)?)(?:扛|拎|背|拿|提|带|拉|领|推|抱|捧|骑|开|撑|揣|牵)着(?![^，。？?]*(?:想|要|打算|希望|本该|准备|不|没))[^，。？?]{1,12}?(?=前往|走进|走到|来到|抵达|回到|赶到|去了)/u,
+          /^(我(?:们)?(?:又|已经|就|正)?)(?:(?:扛|拎|背|拿|提|带|拉|领|推|抱|捧|骑|开|撑|揣|牵)着|(?:带|拿|背|扛|拎|揣|骑|提)上)(?![^，。？?]*(?:想|要|打算|希望|本该|准备|不|没))[^，。？?]{1,12}?(?=前往|走进|走到|来到|抵达|回到|赶到|去了)/u,
           '$1'
         );
       if (

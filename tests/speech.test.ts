@@ -44,6 +44,7 @@ test('a closing invitation may be turned down but not ignored without addressing
     ''
   );
   assert.equal(await offerIssue(m, command('resolve', '我先走了。'), p), '');
-  assert.equal(await offerIssue(m, command('talk', c.text), p), '');
-  assert.equal(m.requests.length, 1);
+  assert.match(await offerIssue(m, command('talk', c.text), p), /一起摆摊/);
+  assert.equal(await offerIssue(m, command('talk', '还记得一起摆摊那天吗？'), p), '');
+  assert.equal(m.requests.length, 2);
 });

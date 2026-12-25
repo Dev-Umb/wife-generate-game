@@ -170,7 +170,7 @@ export function planBeat(model: Model, s: Save, c: Command, signal?: AbortSignal
                   核心: '她的决定要直接改变实现愿望的可能或代价。根据今天的情况调整此前的打算，先接住玩家说的话。不为制造转折无故毁掉珍视的东西或迁怒别人。不要接着做手头琐事。若是当面，只能在此刻此地演出。',
                 }
               : {
-                  ...canon(s),
+                  ...canon(s, resting),
                   ...(done
                     ? {
                         开场时的大框架会随剧情改变: undefined,

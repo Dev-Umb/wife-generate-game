@@ -13,6 +13,7 @@ import {
 import { weekOf, type Command, type Emotion, type Save, type Turn } from './types.ts';
 import { FormatError, type Model } from './model.ts';
 import { namingSubject, exchangeFor } from './exchanges.ts';
+import { appointmentFor, localWeekday } from './episodes.ts';
 
 export interface Quote {
   turn: string;
@@ -28,6 +29,7 @@ export interface Testimony {
   kinOwner?: '玩家' | '角色';
   seat?: { person: '你' | '我'; place: string };
   weekday?: { original: string; now: string };
+  attendance?: { goal: string; offerId: string };
 }
 // Assign explicit recollections to the original speaker. A plan spoken on D2
 // for "tomorrow" stays a D2 quote, not a new promise every morning.
@@ -141,8 +143,47 @@ export function testimony(s: Save, c: Command): Testimony {
   const role = /你(?:自己|上次|昨天|之前|当时|刚才)?(?:说|提|讲|告诉|跟我|答应|约|写|念)|你自己|你当时/.test(
     query
   );
-  const seating = /座位|坐(?:哪|在|的|哪里)|第几排|几号座|几排|哪个位置|坐你/.test(query);
+  const seating = /座位|坐(?:哪|在|的|哪里|着)|第几排|几号座|几排|哪个位置|坐你/.test(query);
   const weekdayAsked = /(?:周|星期|礼拜)几/.test(query);
+  const roles = /谁.{1,16}谁/.test(query);
+  if (
+    seating &&
+    (roles || /什么时候|周几|星期几|哪天|几时/.test(query)) &&
+    !/原话|怎么说|改到|取消|换到/.test(query)
+  ) {
+    const event = appointmentFor(s, query);
+    if (event?.seat && event.offer) {
+      const now = localWeekday(event.when, event.t.day, s.day);
+      const attending =
+        !/你坐|你自己坐|你的位置|留给你|给你留|帮你占|替你抢/.test(event.words) &&
+        /我答应|我会到|我会去|一定到|我坐/.test(event.words);
+      // An invitation and an acceptance establish the attendee. Supply
+      // the role's goal at the time, never a different chapter's wish.
+      const week = weekOf(event.t.day);
+      const goal = week === 1 ? s.book.goal : s.chapters.find((x) => x.week === week - 1)?.nextGoal;
+      if (roles && attending && goal && query.includes(event.seat))
+        return {
+          quotes: [
+            quoteSource(event.t, '玩家', event.words),
+            quoteSource(event.offer, '角色', event.offer.scene.line),
+          ],
+          exact: [event.seat],
+          seat: { person: '你', place: event.seat },
+          attendance: { goal, offerId: event.offer.id },
+          weekday: { original: event.when, now },
+        };
+      if (!roles)
+        return {
+          quotes: [
+            quoteSource(event.t, '玩家', event.words),
+            quoteSource(event.offer, '角色', event.offer.scene.line),
+          ],
+          exact: [now, ...(event.place ? [event.place] : []), event.seat],
+          weekday: { original: event.when, now },
+          ...(attending ? { seat: { person: '你' as const, place: event.seat } } : {}),
+        };
+    }
+  }
   const when =
     weekdayAsked ||
     /几点|什么时间|哪一场|哪个时段/.test(query) ||
@@ -292,10 +333,7 @@ export function testimony(s: Save, c: Command): Testimony {
   const time = weekdayAsked && text.match(/(下|这|本|上)(?:个)?(周|星期|礼拜)([一二三四五六日天])/);
   let weekday: Testimony['weekday'];
   if (time) {
-    const distance =
-      weekOf(witness.q.day) - weekOf(s.day) + (time[1] === '下' ? 1 : time[1] === '上' ? -1 : 0);
-    const now =
-      (distance === 1 ? '下' : distance === 0 ? '这' : distance === -1 ? '上' : '') + time[2] + time[3];
+    const now = localWeekday(time[0], witness.q.day, s.day);
     weekday = { original: time[0], now };
     exact.push(now);
   }
@@ -315,6 +353,8 @@ export function missingAnswer(e: Testimony, line: string) {
     const who = e.seat.person;
     const answers = (p: string) => new RegExp(p + '[^我你。！？；，]{0,9}' + e.seat!.place).test(line);
     if (answers(who === '我' ? '你' : '我')) missing.push(who + '坐' + e.seat.place + '（回答者是角色）');
+    if (e.attendance && !(answers(who) && /我/.test(line)))
+      return '要说清两个人各自去做什么，别忘记谁坐在哪儿。你是说话的角色，用我指自己，用你指玩家。';
   }
   if (e.weekday && e.weekday.now !== e.weekday.original && line.includes(e.weekday.original))
     return '那是过去的相对日期。以今天为准，只说「' + e.weekday.now + '」。';
@@ -405,7 +445,9 @@ export async function recallLine(
     /接下来|怎么用|打算|等到|以后|约好|改口|改成|更正|撤回|其实/.test(c.text)
   )
     return;
-  const prior = s.turns.filter((t) => w.quotes[0]?.turn === t.id && !isMuted(s, t.id));
+  const prior = s.turns.filter(
+    (t) => (w.quotes[0]?.turn === t.id || w.attendance?.offerId === t.id) && !isMuted(s, t.id)
+  );
   const lead = w.contextTurn && s.turns.find((t) => t.id === w.contextTurn && !isMuted(s, t.id));
   let correction = '';
   for (let i = 0; i < 2; i++) {
@@ -434,6 +476,12 @@ export async function recallLine(
                 ? '逐一回应，事物和名字有区别。不要把口头说出的名字当成书面文字。'
                 : undefined,
             座位换成角色视角: w.seat ? w.seat.person + '坐' + w.seat.place : undefined,
+            双方分工: w.attendance
+              ? [
+                  '先说我，再说你。玩家接受了邀请。结合发出邀请的那一幕和你当时的心愿，明确回答你自己去做什么，玩家去做什么。别改动约定。',
+                  w.attendance.goal,
+                ]
+              : undefined,
             日期以今天为准: w.weekday?.now,
             现在玩家问: c.text,
             必须逐字包含: [

@@ -93,7 +93,11 @@ await ctx.route('**/*', async (route) => {
     if (d.候选稿[0].text.includes('板凳'))
       Object.assign(out, { detail: '1', subject: '板凳', state: 'placed' });
   }
-  if (name === 'life') out = privateEntry(JSON.parse(payload.messages[1].content).第几日);
+  if (name === 'life') {
+    out = privateEntry(JSON.parse(payload.messages[1].content).第几日);
+    const choice = payload.response_format.json_schema.schema.properties.nextPlace;
+    if (choice) out.nextPlace = choice.enum[1] || choice.enum[0];
+  }
   if (name === 'scene') {
     if (mode === 'fail') return route.fulfill({ status: 503, headers, json: { error: 'offline' } });
     if (mode === 'block') {
@@ -426,9 +430,19 @@ try {
   await page.setViewportSize({ width: 1280, height: 800 });
   const advance = async (day) => {
     await click('下一天');
+    const where = page.getByLabel('明天从哪里开始');
+    await where.waitFor();
+    if (day === 2) {
+      assert.equal(await where.inputValue(), '');
+      await screenshot('next-day');
+    }
+    const explicit = day === 3 ? await where.selectOption({ index: 1 }) : undefined;
     await click('去下一天');
     await idle();
     await readDay(day);
+    const saved = (await db())[0];
+    if (explicit) assert.equal(saved.location, explicit[0]);
+    if (day === 2) assert.notEqual(saved.location, before.location);
   };
   mode = 'slow-hints';
   const slowOption = page.waitForRequest(
@@ -626,6 +640,30 @@ try {
   await idle();
   assert.equal(await page.locator('.draft-row').count(), 0);
   assert.equal((await db()).length, 4);
+  const callsBeforeImport = requested.length;
+  await page.getByLabel('存档备份文件').setInputFiles(path.resolve('tests/data/actor-day8.json'));
+  await idle();
+  await readDay(8);
+  await click('手账');
+  await click('我的手记');
+  const solo = page.locator('.index').filter({ hasText: '信封被妥帖塞进租约夹层' });
+  await solo.click();
+  const episode = async () =>
+    (await db())
+      .find((s) => s.book.name === '江满')
+      .episodes.find((e) => e.title.includes('信封被妥帖塞进租约夹层'));
+  await click('停用独行回忆');
+  await idle();
+  assert.ok((await episode()).suppressed);
+  await close();
+  await click('手账');
+  await click('我的手记');
+  assert.match(await solo.innerText(), /已停用/);
+  await solo.click();
+  await click('恢复独行回忆');
+  await idle();
+  assert.equal((await episode()).suppressed, false);
+  assert.equal(requested.length, callsBeforeImport);
   assert.deepEqual(errors, []);
   console.log(
     'Passed browser flow: new book, mobile reader, private note, double submit, abort, 503, optional hints, draft retention, reload, conflicting tabs, recall, week one, day eight, fork, delete, backup and restore.'

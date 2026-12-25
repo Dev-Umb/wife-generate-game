@@ -82,7 +82,7 @@ if (run('travel')) {
 }
 if (run('dance')) {
   const r = await check(25);
-  assert.doesNotMatch(r.scene.action, /拜师|店里|店内|汽水铺里|柜台边/);
+  assert.doesNotMatch(r.scene.action, /拜师|店里|店内|汽水铺里|柜台边|在千鸟百货屋顶的铁栏杆/);
 }
 if (run('private')) {
   const r = await check(16);

@@ -12,6 +12,8 @@ export function inVoice(model: Model, seed: Seed): Model {
     label: model.label,
     parallelReview: model.parallelReview,
     ask<T extends object>(task: Task<T>, signal?: AbortSignal) {
+      // The companion is never the subject of a solo scene.
+      if (task.name === 'solo') return model.ask(task, signal);
       const direction =
         '\n【本书叙述约定】旁白提到主角时必须' +
         person +

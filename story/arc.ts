@@ -1,5 +1,5 @@
 import { isMuted, grams, formerChapters } from './memory.ts';
-import { activePlan, restingTopics } from './attention.ts';
+import { activePlan, restingTopics, openingContext } from './attention.ts';
 import { settlement, changesSubject, stepsBack } from './continuity.ts';
 import { skipsTime } from './timeline.ts';
 import { dayOf, timeOf, weekOf, type Save, type Scene, type Command } from './types.ts';
@@ -221,6 +221,7 @@ export async function reconsider(model: Model, s: Save, c: Command, p: Scene, si
  * Use facts that changed an option, the conflict and the player's last
  * action. Avoid giving the author seven days of near-identical prose. */
 export function agencyContext(s: Save, c: Command) {
+  const resting = restingTopics(s, c.text);
   const pivots = turningPoints(s);
   const closed = !!departures(c.text).length;
   const latest = s.turns.filter((t) => !isMuted(s, t.id)).at(-1);
@@ -233,7 +234,8 @@ export function agencyContext(s: Save, c: Command) {
     人际关系: s.book.relation,
     世界与界限: [s.book.world, s.seed.world, s.book.law, s.seed.rules, s.seed.limits],
     故事基调: s.seed.tone || undefined,
-    开篇背景以此后互动为准: !closed && s.day <= 2 ? s.book.premise || s.seed.premise : undefined,
+    开篇背景以此后互动为准:
+      !closed && s.day <= 2 ? openingContext(s.book.premise || s.seed.premise, resting) : undefined,
     发生在: [timeOf(s.period), s.remote ? '双方分开，只能发消息。角色看不到玩家所在的地方。' : s.location],
     她自己想要: s.goal,
     本次达成与否: stepsBack(c)
@@ -242,9 +244,7 @@ export function agencyContext(s: Save, c: Command) {
     上一周的结局: c.kind === 'continue' ? formerChapters(s).at(-1)?.当周最后一幕以此为准 : undefined,
     工作之外: s.book.interests || undefined,
     今日打算尚未发生:
-      c.kind !== 'continue' && last?.day !== s.day && !closed
-        ? activePlan(s, restingTopics(s, c.text))
-        : undefined,
+      c.kind !== 'continue' && last?.day !== s.day && !closed ? activePlan(s, resting) : undefined,
     需要亲自做到: s.criterion?.goal === s.goal ? s.criterion.necessary : undefined,
     顾虑: s.day <= 7 ? s.book.conflict : undefined,
     她心里才知道的事只作动机不必说出: s.day <= 7 ? origin?.body : undefined,

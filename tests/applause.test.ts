@@ -364,6 +364,8 @@ test('the director and story both respect the current stage after a success', ()
     '钟弥溜进七号汽水铺，把攒下的瓶盖倒给桂姨换零钱。',
     '钟弥已经坐在七号汽水铺的柜台里了。',
     '她径直去了社区活动室。',
+    '她趴在千鸟百货屋顶的铁栏杆上。',
+    '钟弥在千鸟百货屋顶望着来来往往的车辆。',
   ])
     assert.equal(outOfFrame(s, action), true, action);
   for (const action of [
@@ -372,7 +374,56 @@ test('the director and story both respect the current stage after a success', ()
     '钟弥回忆起上次溜进七号汽水铺的样子。',
     '她打电话问七号汽水铺的老板娘。',
     '钟弥收到了七号汽水铺的发票。',
+    '钟弥在千鸟百货屋顶的照片上画了一只鸟。',
+    '屏幕里的人趴在千鸟百货屋顶的铁栏杆上。',
   ])
     assert.equal(outOfFrame(s, action), false, action);
   assert.equal(outOfFrame({ ...s, remote: true }, '她溜进七号汽水铺。'), false);
+});
+
+test('a lost second citation triggers two bounded readings, never a lookup in private narration', async () => {
+  const s = before(42);
+  const c = input(42);
+  const reader = () =>
+    fake((t) => {
+      if (t.name !== 'recollection') return;
+      const data = t.data as {
+        现在问: string | unknown[];
+        共同经历: { 编号: string; 角色: string; 当时你告诉我的事: string }[];
+      };
+      const guess = data.共同经历.find((u) => u.角色.includes('一张速写'));
+      const truth = data.共同经历.find((u) => u.当时你告诉我的事.includes('蓝蜗牛'));
+      const blank = {
+        first: '0',
+        second: '0',
+        quote: '',
+        extra: '',
+        line: '不记得了。',
+        title: '信纸',
+        mood: 'calm',
+      };
+      if (Array.isArray(data.现在问))
+        return {
+          ...blank,
+          first: guess?.编号 ?? '0',
+          quote: '我猜是一张速写',
+          line: '你猜是速写。信上画着一只火星鸟。',
+        };
+      if (data.现在问.includes('猜') && guess)
+        return { ...blank, first: guess.编号, quote: '一张速写', line: '我猜是一张速写。' };
+      if (truth)
+        return { ...blank, first: truth.编号, quote: '蓝蜗牛', line: '信上画的是蓝蜗牛。杜弦喜欢钟弥。' };
+      return blank;
+    });
+  const model = reader();
+  const got = await recallEvent(model, s, c);
+  assert.deepEqual(got?.ids, [s.turns[16].id, s.turns[34].id]);
+  assert.match(got.reply.line, /我猜.*速写.*蓝蜗牛/);
+  assert.doesNotMatch(got.reply.line, /火星鸟|杜弦喜欢钟弥/);
+  assert.equal(model.requests.length, 4);
+  assert.doesNotMatch(JSON.stringify(model.requests), /没打算寄出|片尾那条狗|火星鸟/);
+  s.episodes.find((e) => e.id === 'scene:' + s.turns[34].id)!.suppressed = true;
+  const blocked = reader();
+  assert.equal(await recallEvent(blocked, s, c), undefined);
+  assert.ok(blocked.requests.length <= 4);
 });

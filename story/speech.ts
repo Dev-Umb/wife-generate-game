@@ -4,6 +4,11 @@ import type { Model } from './model.ts';
 /** Do this before checking the prose and deriving any facts, so a stage
  * direction is never attributed to the speaker in their memories. */
 export function separateSpeech(s: Save, p: Scene) {
+  // A model may wrap the visible stage direction in dialogue marks, or
+  // accidentally put only its speaker label into the camera channel.
+  const camera = p.action.trim().replace(/^[「“"]([^」”"]+)[」”"]$/u, '$1');
+  if (camera === s.book.name) p.action = '';
+  else if ([s.book.name, '他', '她', '它'].some((x) => x && camera.startsWith(x))) p.action = camera;
   // Some models print a speaker label even though the UI already has one.
   // Only remove an exact name followed by a colon, never a name in dialogue.
   let raw = p.line.trim();
@@ -54,7 +59,7 @@ export function separateSpeech(s: Save, p: Scene) {
 
 /** Before allowing the usual banter, distinguish an actual request for
  * help from a rhetorical question or an invitation to recall a fact. */
-export function requestForHelp(c: Command) {
+export function requestForHelp(c: Command): 'comfort' | 'method' | undefined {
   if (
     c.kind !== 'talk' ||
     /原话|还记得|记不记得|以前说过|你猜|不需要|不用教|不用劝|不必安慰|不要鼓励|别教我|怎么.{1,8}就怎么|不管怎么|无论怎么/.test(
@@ -81,8 +86,58 @@ export function requestForHelp(c: Command) {
   )
     return 'comfort';
 }
+/** A personal request can be the change that matters in this turn,
+ * including the last one. Keep questions about existing facts and
+ * invitations with their own evidence and consent checks. */
+export function replyRequest(c: Command) {
+  const help = requestForHelp(c);
+  if (help) return { kind: help, words: c.text };
+  if (!['talk', 'resolve'].includes(c.kind) || closingOffer(c) || directOffer(c)) return;
+  const quotes = Array.from(c.text.matchAll(/[“「『"]([^”」』"\n]+)[”」』"]/gu), (x) => x[1]);
+  const request = (quotes.length ? quotes : [c.text]).find(
+    (x) =>
+      /(?:我(?:今天|现在)?想听|我(?:要|需要)|请你|你(?:还)?欠我|给我|向我|跟我|对我|我要你).{0,9}(?:道歉|对不起)/.test(
+        x
+      ) &&
+      !/不用|不必|不想|不要|你还记得|记不记得|谁说|没让|我(?:来|向你|给你|跟你)道歉|不是.{0,6}(?:道歉|对不起)/.test(
+        x
+      )
+  );
+  if (request) return { kind: 'repair' as const, words: request };
+  if (c.kind !== 'talk') return;
+  const tail = quotes.at(-1) || c.text;
+  const turnBack = /(?:^|[。！…])((?:那|换)?你呢[，,。？?].{1,36}[？?])$/.exec(tail);
+  const end = turnBack?.[1] || tail;
+  if (
+    !/[?？]/.test(end) ||
+    /记得|来着|之前|上次|当时|以前|那天|原文|原话|怎么写|在哪儿写|说过|你猜|你还记不记/.test(end)
+  )
+    return;
+  if (turnBack && tail.length > end.length) return { kind: 'question' as const, words: end };
+  if (quotes.length < 2) return;
+  if (
+    !/下次|下回|再说|算了|先不|先别|回头|等会儿|没带|暂且|不用了|不提|不聊|猜错|说错|猜对|说好了/.test(
+      quotes.slice(0, -1).join(' ')
+    )
+  )
+    return;
+  return { kind: 'question' as const, words: end };
+}
+
+export function replyDirection(request: NonNullable<ReturnType<typeof replyRequest>>) {
+  switch (request.kind) {
+    case 'repair':
+      return '对方受到伤害，想听你道歉。用自己的话回应那份好意和刚才的伤害。你可以认错，也可以不认同并说明理由。不要反过来替对方道歉。不要顺带替人处理别的事，不把未来的计划当成现在。';
+    case 'question':
+      return '对方已经搁下前一个话题，想听你回答最后的问题。直接说一个具体的内容或理由，可以明确拒答。不要再解释前半段的事。';
+    case 'method':
+      return '玩家认真向你请教。说一个你自己练习时具体怎么做、哪里有用或没用的细节。听清他想学的是什么。不要拿玩笑、态度、受伤的处理代替做法。尚未学会就如实说自己的尝试，不假装成功或冒充专家。';
+    case 'comfort':
+      return '对方想听一句鼓励。哪怕对方把自己的糗事说成是朋友的，也给他留个台阶。不要嘲笑、诅咒或威胁。';
+  }
+}
 export function incompleteReply(c: Command, p: Scene) {
-  if (!requestForHelp(c)) return '';
+  if (!replyRequest(c)) return '';
   return /(?:听(?:好|着|好了|吧)|听我说|记住了|我(?:就|这就)?告诉你|说给你听|你且听好|听清楚|我就说一次|好好听|竖起耳朵|认真点听)[了啊啦呀吧哦。！……\s]*$/.test(
     p.line
   )
@@ -98,10 +153,20 @@ export function closingOffer(c: Command) {
   );
 }
 
+export function directOffer(c: Command) {
+  return (
+    c.kind === 'talk' &&
+    /(?:愿不愿意|愿意|可愿|想不想|要不要|能不能|可不可以|想|肯不肯)(?:意)?(?:和我|跟我|陪我|随我|一起|一块|约会)|(?:和我|跟我|陪我|随我|一起|一块).{0,15}(?:约会|去|来|吃|走|看|玩|回去|跳舞|兜风).{0,10}(?:好不好|好吗|行吗|[？?])|(?:约会|跟我去|一起去)[吗吧？?]/.test(
+      c.text
+    ) &&
+    !/记得|还记不|上一次|当时|为什么|怎么|以前|昨天的|猜猜|曾经|邀请过|答应过/.test(c.text)
+  );
+}
+
 /** People can say no. A gesture, counterproposal or deliberate refusal to
- * answer counts too. Only reject a final scene that changes the subject. */
+ * answer counts too. Only reject a scene that changes the subject. */
 export async function offerIssue(model: Model, c: Command, p: Scene, signal?: AbortSignal) {
-  if (!closingOffer(c)) return '';
+  if (!closingOffer(c) && !directOffer(c)) return '';
   const reply = await model.ask<{
     subject: string;
     response: 'accept' | 'decline' | 'counter' | 'reluctant' | 'ignored';
@@ -112,7 +177,7 @@ export async function offerIssue(model: Model, c: Command, p: Scene, signal?: Ab
       maxTokens: 100,
       instruction:
         '从玩家的话里摘出他在邀请或请求对方做什么。再读回答。答应、用动作回应、拒绝、改约或明确不愿作答都可以。只有完全没有理睬这件事，自顾自说了别的内容，才算 ignored。没有真实邀请，subject 留空。',
-      data: { 玩家最后的选择: c.text, 她的动作: p.action, 她的回答: p.line },
+      data: { 玩家最后的选择: c.text, 角色动作: p.action, 角色回答: p.line },
       fields: {
         subject: '从玩家的话摘出邀约原文，没邀请就留空',
         response: { one: ['accept', 'decline', 'counter', 'reluctant', 'ignored'] },

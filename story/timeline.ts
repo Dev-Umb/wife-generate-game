@@ -1,5 +1,6 @@
 import { grams, isMuted, norm, statements } from './memory.ts';
 import { type Save, type Turn, type Scene } from './types.ts';
+import { arrangements, localWeekday } from './episodes.ts';
 
 const key = (s: string) =>
   norm(s)
@@ -24,11 +25,24 @@ export function dueDay(text: string, day: number) {
   if (/今天|今晚|今夜|今早|今日|一会儿|待会儿/.test(text)) return day;
 }
 export function agreements(s: Save) {
+  const dates = arrangements(s);
   return s.threads
     .filter((t) => t.state === 'open' && !isMuted(s, t.source))
     .flatMap((t) => {
-      const due = dueDay(t.text, t.day);
-      if (t.kind || !due) return [t.text];
+      const appointment = dates.find((x) => x.t.id === t.source);
+      const words = appointment?.words || t.text;
+      const due = dueDay(words, t.day);
+      if (appointment && !due)
+        return [
+          '玩家在第' +
+            t.day +
+            '天确认「' +
+            words +
+            '」，约在' +
+            localWeekday(appointment.when, t.day, s.day) +
+            '，不能交换两人的位置。',
+        ];
+      if (t.kind || !due) return [words];
       if (due < s.day) return [];
       return [
         '在第' +
@@ -38,7 +52,7 @@ export function agreements(s: Save) {
           '天' +
           (due === s.day ? '（今天）' : '') +
           '的事，履行与否另看正文。原话「' +
-          t.text +
+          words +
           '」',
       ];
     })
@@ -183,7 +197,8 @@ export function changes(s: Save) {
 // The player can actually wait out an opportunity. An invitation, a
 // prediction, a quoted bet or a plan to wait leaves the opportunity open.
 export function passedWindow(text: string) {
-  const prose = text.replace(/[“「『‘"]([^”」』’"\n]*)[”」』’"]/gu, ' ');
+  // A title containing "last" is not evidence of a missed opportunity.
+  const prose = text.replace(/《[^》\n]+》|[“「『‘"]([^”」』’"\n]*)[”」』’"]/gu, ' ');
   return prose
     .split(/[。；\n]/)
     .some(
@@ -199,7 +214,7 @@ export function passedWindow(text: string) {
 }
 export function skipsTime(text: string) {
   if (passedWindow(text)) return true;
-  return (text.match(/[^。!?！？\n]+[。!?！？]?/g) || []).some(
+  return (text.replace(/《[^》\n]+》/gu, ' ').match(/[^。!?！？\n]+[。!?！？]?/g) || []).some(
     (sentence) =>
       !/[?？]$|如果|假如|要是|还没|还未|不想|不等|不用等|别等|想不想|要不要|能不能|什么时候|不许|不要快进|先别|等不到/.test(
         sentence
@@ -213,11 +228,22 @@ export const elapsedDirection = (text: string) =>
   passedWindow(text)
     ? '最后一次机会已过。演出当时发生的结果和接下来人物的反应。无从确认时要承认没看清或已经错过。不要退回“如果”、等待、开始前的状态。'
     : skipsTime(text)
-      ? '时间已跨到玩家所说的结束点。必须从结束后的第一秒写起，开头用具体文字点明活动已结束，再呈现她自己的结果。灯光变化不能说明结束。不可停留在等待、就座、开场。'
+      ? '时间已跨到玩家所说的结束点。只写结束后的一刻，第一句直接点明活动已结束，然后写角色自己的决定及后果。省略开场和过程。给角色留的东西不能转给玩家。旁白不写玩家的行动，台词不能再催人开始这项活动。'
       : undefined;
 
 export function timeIssue(text: string, action: string, line: string) {
   if (!skipsTime(text)) return '';
+  if (
+    (/^(?:灯光?(?:骤灭|暗了|熄灭)|(?:银幕|屏幕)亮起|片头(?:音乐|响起)|幕布(?:拉开|升起)|开场铃(?:声)?响起)/.test(
+      action
+    ) &&
+      !/散场|谢幕|片尾|字幕|结束|落幕/.test(action.split(/[，,。；]/, 1)[0])) ||
+    (/(?:^|[，。！])(?:你要|请|一定要|记得)?(?:好好|认真|坐好|别乱动|记得|要把|得把|准备)(?:地)?(?:看|听|演|读|打|跑)完(?!了)/.test(
+      line
+    ) &&
+      !/刚才|本来|之前|下次|下回|改天|以后|明天|刚刚|终于|已经|还是没/.test(line))
+  )
+    return '本幕还在交代开始时的事。删去开头和过程，直接从结束点之后的动静写起，角色说一句事后的话。';
   if (
     /还没(?:放|演|散|看|走|播|唱)?完(?!全)|还没有结束|还没散场|仍未结束|尚未落幕|片头字幕(?:滚|浮现)|灯光亮起前/.test(
       action + line

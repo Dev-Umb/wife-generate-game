@@ -65,6 +65,8 @@ export interface Command {
   text: string;
   /** Only explicit navigation may relocate the player. */
   destination?: string;
+  /** The player has chosen to follow the character's morning itinerary. */
+  follow?: boolean;
   itemId?: string;
   /** Explicitly start a private action, even if the pair were together. */
   alone?: boolean;
@@ -110,6 +112,7 @@ export interface Reflection {
   evidence?: string;
   stance?: string;
   nextTime?: string;
+  nextPlace?: string;
 }
 
 export interface Chapter {

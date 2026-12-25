@@ -156,7 +156,7 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
                 set={write}
                 max={3500}
                 rows={3}
-                placeholder="这个角色永远读不到这本手记。"
+                placeholder="手写便笺只保存在存档中，不交给故事模型。"
               />
               <div className="actions">
                 <button className="subtle" disabled={!note.trim()} onClick={addNote}>
@@ -269,6 +269,11 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
                   角色从你亲口说过的话里记下了这些细节。有变化时直接告诉对方。更正后旧话仍可回看，不再用作当前事实。
                 </p>
               )}
+              {tab === 'player' && (
+                <p className="hint">
+                  独行片段不会告诉角色。你独自回到同一地点时，故事模型可以接着上次的事往下写。展开片段可停用这段回忆，原文仍可回看。
+                </p>
+              )}
               {tab !== 'player' && (
                 <p className="hint">
                   点开可读完整原文。「本幕调取」表示模型看过这段记忆。停用后排除原文和包含它的索引，不会改写历史、已经衍生的故事或物品。
@@ -328,7 +333,13 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
                               </button>
                             </>
                           ) : e.source.length ? (
-                            <small>独行时的经历只留在你的手记里。</small>
+                            <button
+                              className="bare"
+                              onClick={() => editOne(e, { suppressed: !e.suppressed })}
+                            >
+                              <EyeOff />
+                              {e.suppressed ? '恢复独行回忆' : '停用独行回忆'}
+                            </button>
                           ) : (
                             <>
                               <button

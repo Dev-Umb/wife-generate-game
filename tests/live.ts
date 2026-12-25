@@ -4,6 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { readerModel } from './reader-model.ts';
+import { startTomorrow } from '../story/commands.ts';
 import { createBook } from '../story/director.ts';
 import { newSave, play } from '../story/engine.ts';
 import { command, emptySeed, lastTurn, type Kind } from '../story/types.ts';
@@ -27,7 +28,8 @@ assert.equal(book.name, seed.name);
 assert.equal(book.goal, seed.desire);
 let s = newSave(seed, book);
 async function go(kind: Kind, text = '', destination?: string) {
-  const c = { ...command(kind, text), destination };
+  const c =
+    kind === 'advance' ? startTomorrow(s, text, destination) : { ...command(kind, text), destination };
   const before = Date.now();
   const next = await play(s, c, model);
   const t = lastTurn(next);

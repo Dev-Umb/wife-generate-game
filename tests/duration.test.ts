@@ -4,7 +4,13 @@ import { command, dayOf, weekOf, lastTurn, isClosed, type Save } from '../story/
 import { archiveText, restoreArchive } from '../services/archive.ts';
 import { forkAt } from '../services/novelStore.ts';
 import { play, sceneTask } from '../story/engine.ts';
-import { lifeEvents, currentInterests, repeatsResolution } from '../story/timeline.ts';
+import {
+  lifeEvents,
+  currentInterests,
+  repeatsResolution,
+  skipsTime,
+  passedWindow,
+} from '../story/timeline.ts';
 import { rememberTurn } from '../story/memory.ts';
 import { freeDay } from '../story/beats.ts';
 import { readBack } from '../story/evidence.ts';
@@ -229,4 +235,34 @@ test('a second use of a skill on a different object is not repeating the same fi
   assert.ok(feedback.includes(original));
   assert.ok(!feedback.includes('做过了'));
   assert.equal(duplicate.requests.length, 1);
+});
+
+test('the film title does not turn the closing credits into a missed opportunity', () => {
+  const s = fresh();
+  const input =
+    '我坐到票上写的第二排，给你空着倒数第二个座位。灯一暗，我就不说话了，坐到《最后一只鸟》演职员表走完。';
+  assert.equal(skipsTime(input), true);
+  assert.equal(passedWindow(input), false);
+  assert.equal(sceneTask(s, command('talk', input)).window, undefined);
+  assert.equal(skipsTime('这本漫画叫《直到世界结束》，要借给你吗？'), false);
+  assert.equal(passedWindow('我听着《最后的我们》，等到末班车开走。'), true);
+  assert.equal(passedWindow('我看到最后一位选手越过了终点。'), true);
+});
+
+test('different acts can have unrelated sources even with a pronoun, not fabricated evidence', async () => {
+  const s = fresh();
+  const past = '林姐说今晚她加班，至于顶班的，大概是哪个来借地方躲雨的邻居。';
+  const draft = '她走下银幕前的台阶，将一张带齿孔的旧排片条递到你手中。';
+  append(s, command('talk'), proposal({ action: '', line: past }));
+  const judge = (current: string, same = 'different') =>
+    fake((t) =>
+      t.name === 'same_event'
+        ? { previous: '顶班的', current, same }
+        : { verdict: 'stall', past, draft, correction: '重复了' }
+    );
+  const review = (current: string, same = 'different') =>
+    readBack(judge(current, same), s, command('talk', '散场后。'), proposal({ action: draft }), []);
+  assert.equal(await review('她'), '');
+  assert.match(await review('不在正文'), /重复/);
+  assert.match(await review('她', 'same'), /重复/);
 });
