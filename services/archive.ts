@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { recoverReceipts } from '../story/inventory.ts';
-import { dayOf, lastTurn, newId, type Save } from '../story/types.ts';
+import { dayOf, lastTurn, newId, references, type Save } from '../story/types.ts';
 import { builtInPortrait, paper } from './illustration.ts';
 
 export const ARCHIVE_LIMIT = 128 * 1024 * 1024;
@@ -25,6 +25,7 @@ const image = z.string().refine(validImage);
 const face = image.optional();
 const faces = z.object({ calm: face, glad: face, pensive: face, surprised: face, firm: face, shy: face });
 const seed = z.object({
+  reference: z.enum(['', ...references]).optional(),
   player: text,
   playerRole: text,
   name: text,

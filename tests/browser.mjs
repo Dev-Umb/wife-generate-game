@@ -205,6 +205,7 @@ try {
   await page.getByLabel('你的称呼').fill('夏初');
   await page.getByLabel('角色自己的愿望').fill('独自上台');
   await click('人物');
+  await page.getByLabel('旁白中的角色称呼').selectOption('她');
   await page.getByLabel('工作以外的生活').fill('下雨天喜欢和邻居比跳格子。');
   await click('世界');
   await page.getByLabel('其他地点').fill('老礼堂\n东侧门厅\n斜坡上的菜场');
@@ -232,6 +233,7 @@ try {
   await click('进入第一天');
   await free().waitFor();
   const [firstBook] = await db();
+  assert.equal(firstBook.seed.reference, '她');
   assert.equal(firstBook.background, '');
   assert.equal(firstBook.frames['place:' + firstBook.location], '/art/twilight.png');
   assert.ok(['老礼堂', '东侧门厅', '斜坡上的菜场'].every((place) => firstBook.places.includes(place)));
@@ -514,6 +516,7 @@ try {
   const branched = await db();
   assert.equal(branched.length, 3);
   const prefix = branched.find((x) => x.day === 1);
+  assert.equal(prefix.seed.reference, '她');
   assert.equal(prefix.turns.length, 1);
   assert.equal(prefix.items.length, 0);
   assert.equal(prefix.chapters.length, 0);

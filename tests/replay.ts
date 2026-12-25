@@ -101,7 +101,7 @@ for (const title of ['座位的约定', '海鸥与冰红豆', '正中间的盲�
     console.log('After', title, attempts, scene.action, scene.line);
     if (title === '座位的约定') {
       assert.match(scene.line, /第二排.{0,10}倒数第二/);
-      assert.doesNotMatch(scene.line, /弟|妹|海鸥/);
+      assert.doesNotMatch(scene.line, /弟|妹|海鸥|你(?:今天|又|竟然|居然)?逃票了/);
     }
     if (title === '海鸥与冰红豆') {
       assert.match(scene.line, /薯条大臣/);

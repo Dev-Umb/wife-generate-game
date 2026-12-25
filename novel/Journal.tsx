@@ -301,9 +301,9 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
                         <p>{episodeText(s, e)}</p>
                         {e.impression && !isMuted(s, e.impression.source) && (
                           <>
-                            <small>她记住的一句话</small>
+                            <small>{s.book.name}记住的一句话</small>
                             <p className="mine">「{e.impression.quote}」</p>
-                            <small>她想这样与你相处</small>
+                            <small>{s.book.name}想这样与你相处</small>
                             <p>{e.impression.idea}</p>
                           </>
                         )}

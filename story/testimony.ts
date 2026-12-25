@@ -363,6 +363,28 @@ export function missingAnswer(e: Testimony, line: string) {
   return '';
 }
 
+/** A warning directed at the character is not a report of the player
+ * having carried out that action. An otherwise accurate reply may add
+ * this as a joke in a second clause. Keep the supported answer only. */
+function respectWarning(c: Command, w: Testimony, line: string) {
+  for (const m of c.text.matchAll(
+    /(?:不许|不要|不能|禁止|请勿|不准|(?<![特分识告类区])别)(?:再)?([^，。！？；”」\s]{2,16})/gu
+  )) {
+    const forbidden = m[1].replace(/[啊呀啦吧了哦]+$/u, '');
+    if (forbidden.length < 2 || w.exact.some((x) => x.includes(forbidden))) continue;
+    for (const a of line.matchAll(
+      /(?:^|[，；、。！？,\n])([^，。！？；,]*你(?:居然|竟然|都|又|今天|昨天|刚刚|已经|还|却|反而|就|倒|也|真|给我)*)([^，。！？；,]{2,18})/gu
+    )) {
+      if (!a[2].startsWith(forbidden) || !/了|过|成功|真的/.test(a[2]) || /如果|要是|假如|万一/.test(a[1]))
+        continue;
+      const exact = line.slice(0, a.index).trim();
+      if (!exact || missingAnswer(w, exact)) return '';
+      return /[。？！…]$/.test(exact) ? exact : exact + '。';
+    }
+  }
+  return line;
+}
+
 /** A direct recollection gets its own very small writing context. Rewriting
  * a whole scene to fix one name encourages the model to change other facts. */
 interface Reply {
@@ -394,7 +416,7 @@ export async function recallLine(
           temperature: 0.25,
           maxTokens: 290,
           instruction:
-            '你是角色本人，正在和玩家闲聊。你记得这段对话。短短一句回答，不演动作，按原话中的称呼、数字、顺序、归属如实回答。注意第一人称和第二人称随说话人转换。只说确定的事实。必须逐字包含给出的关键词，不使用外层引号。不捏造其他回忆。',
+            '你是角色本人，正在和玩家闲聊。你记得这段对话。短短一句回答，不演动作，按原话中的称呼、数字、顺序、归属如实回答。注意第一人称和第二人称随说话人转换。只说确定的事实。必须逐字包含给出的关键词，不使用外层引号。不捏造其他回忆。回答完便停下。玩家的提醒、条件和玩笑都不是已经发生的事。',
           data: {
             角色: s.book.name,
             口吻: s.book.voice,
@@ -431,7 +453,7 @@ export async function recallLine(
         },
         signal
       );
-      const answer = reply.line.trim().replace(/^[「“"](.+)[」”"]$/u, '$1');
+      const answer = respectWarning(c, w, reply.line.trim().replace(/^[「“"](.+)[」”"]$/u, '$1'));
       correction = missingAnswer(w, answer);
       if (
         !correction &&

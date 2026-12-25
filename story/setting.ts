@@ -1,4 +1,5 @@
 import { windows } from './calendar.ts';
+import { referenceIssue } from './reference.ts';
 import { atDoor, leftScene } from './commands.ts';
 import { effectContext } from './effects.ts';
 import { isMuted } from './memory.ts';
@@ -336,8 +337,8 @@ function appearanceIssue(s: Save, c: Command, action: string) {
  * reload. No durable flag can outlive a replacement on the next day. */
 export function settingIssue(s: Save, c: Command, p: Scene) {
   const action = p.action.replace(/[「“][^」”]*[」”]/gu, '');
-  const ownership = custodyIssue(s, c, p) || appearanceIssue(s, c, action);
-  if (ownership) return ownership;
+  const conflict = custodyIssue(s, c, p) || appearanceIssue(s, c, action) || referenceIssue(s, c, action);
+  if (conflict) return conflict;
   if (
     /亲眼(?:看|见|瞧)|刚刚看(?:到|见)|眼下|就在我眼前/.test(p.line) &&
     !/昨天|上次|当时|那天|以前|曾经|视频|监控|录像|回放|直播|画面|镜头/.test(p.line)

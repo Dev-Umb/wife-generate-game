@@ -1,4 +1,5 @@
 import { list, FormatError, type Model, type Task } from './model.ts';
+import { inVoice } from './reference.ts';
 import { dayTurns, grams, isMuted, norm, original, formerChapters } from './memory.ts';
 import { settlement, similarity } from './continuity.ts';
 import { turningPoints } from './arc.ts';
@@ -58,6 +59,7 @@ export async function generate<T extends object>(
 }
 
 export async function createBook(model: Model, seed: Seed, signal?: AbortSignal): Promise<Book> {
+  model = inVoice(model, seed);
   const book = await generate<Book>(
     model,
     {

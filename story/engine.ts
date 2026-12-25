@@ -1,4 +1,5 @@
 import { list, FormatError, type Model, type Task } from './model.ts';
+import { inVoice } from './reference.ts';
 import {
   grams,
   recall,
@@ -251,7 +252,7 @@ async function shortScene(
     data: {
       世界: [current.不可改写, s.book.world, s.book.law],
       现在: [s.day, timeOf(s.period), remote ? '双方分开' : s.location],
-      女主角: [s.book.name, s.book.identity, s.book.voice],
+      主角本人: [s.book.name, s.book.identity, s.book.voice],
       外观只供核对: !remote ? s.book.look : undefined,
       工作以外的生活: s.book.interests,
       玩家: [s.seed.player, s.seed.playerRole],
@@ -1597,6 +1598,7 @@ export async function play(
   { suggestions = true, deferOptions }: { suggestions?: boolean; deferOptions?: (task: Suggest) => void } = {}
 ): Promise<Save> {
   if (s.turns.some((t) => t.id === c.id)) return s;
+  model = inVoice(model, s.seed);
   if (soloPrefix.test(c.text)) {
     if (!['quiet', 'talk', 'advance', 'leave', 'act'].includes(c.kind))
       throw new Error('请先在自由行动里独行，再选择其他操作。独行内容尚未发送。');
@@ -1609,7 +1611,7 @@ export async function play(
   }
   const messages = addressedMessages(s, c);
   const sent = messages?.delivered;
-  const separate = parting(c);
+  const separate = parting(s, c);
   if (separate && !sent && !messaging(c)) c = { ...c, alone: true };
   if ((c.kind === 'begin') !== (s.turns.length === 0)) throw new Error('开场状态不匹配');
   if (isClosed(s) !== (c.kind === 'continue')) throw new Error('本章已经结束，或还没有到续章时间');

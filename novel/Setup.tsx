@@ -4,6 +4,7 @@ import { JOBS_MAP, PERSONALITY_MAP, RACES_MAP, WORLD_OPTIONS } from '../story/pr
 import {
   command,
   emptySeed,
+  references,
   times,
   type Book,
   type Expressions,
@@ -32,7 +33,7 @@ export const sample: Seed = {
 const tabs = { begin: '相遇', character: '人物', world: '世界' };
 type EditorTab = keyof typeof tabs;
 const cleanSeed = (seed: Seed) =>
-  Object.fromEntries(Object.entries(seed).map(([k, v]) => [k, v.trim()])) as unknown as Seed;
+  Object.fromEntries(Object.entries(seed).map(([k, v]) => [k, v?.trim() ?? ''])) as unknown as Seed;
 
 function SeedEditor({ seed, setSeed }: { seed: Seed; setSeed: (s: Seed) => void }) {
   const [tab, pick] = useState<EditorTab>('begin');
@@ -75,6 +76,20 @@ function SeedEditor({ seed, setSeed }: { seed: Seed; setSeed: (s: Seed) => void 
             {field('race', '种族', '可自由输入', 0, RACES_MAP[world])}
             {field('job', '身份与年龄', '例如 28 岁，夜班电台主持', 0, JOBS_MAP[world])}
           </div>
+          <label className="field">
+            <span>旁白中的角色称呼</span>
+            <select
+              value={seed.reference || ''}
+              onChange={(e) => setSeed({ ...seed, reference: e.target.value as Seed['reference'] })}
+            >
+              <option value="">跟随人物设定</option>
+              {references.map((value) => (
+                <option key={value} value={value}>
+                  {value === '姓名' ? '直接用角色名字' : value}
+                </option>
+              ))}
+            </select>
+          </label>
           {field('persona', '性格与口吻', '独特的习惯、缺点或说话方式', 0, PERSONALITY_MAP)}
           {field('interests', '工作以外的生活', '喜欢却不擅长的事、旧友、习惯或放不下的事。可以留白。', 2)}
           {field('appearance', '外貌与衣装', '发色、五官、身形、服装和配饰', 2)}

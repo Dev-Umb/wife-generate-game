@@ -29,6 +29,7 @@ import {
 import { play, type Suggest } from '../story/engine.ts';
 import { cacheSuggestions } from '../services/novelStore.ts';
 import { settlement } from '../story/continuity.ts';
+import { inVoice } from '../story/reference.ts';
 import { carried } from '../story/inventory.ts';
 import { playerInput, leftScene } from '../story/commands.ts';
 import { playerOptions } from '../story/options.ts';
@@ -227,7 +228,13 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
       const draft = { ...scene, options: [] as string[] };
       const alone = privateTurn(turn);
       const c = { ...command(turn.kind, turn.text), alone };
-      await playerOptions(createModel(text), alone ? { ...s, remote: true } : s, c, draft, signal);
+      await playerOptions(
+        inVoice(createModel(text), s.seed),
+        alone ? { ...s, remote: true } : s,
+        c,
+        draft,
+        signal
+      );
       signal.throwIfAborted();
       if (!draft.options.length)
         throw new Error('这次没有找到符合场景的回应。可以再试一次，或写下自己的行动。');

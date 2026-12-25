@@ -1,5 +1,7 @@
 /** Persisted domain types. Model secrets and uncommitted drafts never enter a Save. */
+export const references = ['她', '他', '它', '姓名'] as const;
 export interface Seed {
+  reference?: '' | (typeof references)[number];
   player: string;
   playerRole: string;
   name: string;

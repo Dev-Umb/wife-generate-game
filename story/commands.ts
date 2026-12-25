@@ -1,5 +1,9 @@
 import { command, type Save, type Command, type Turn } from './types.ts';
 
+const pronouns = (s: Save) =>
+  s.seed.reference && s.seed.reference !== '姓名' ? [s.seed.reference] : ['她', '他'];
+const companion = (s: Save) => [s.book.name, '你', ...pronouns(s)].filter(Boolean);
+
 /** Last frame of a shared scene. Seeing someone walk out is still a
  * shared memory. Do not mark the entire last exchange as a remote one. */
 export function leftScene(s: Save, t?: Turn) {
@@ -29,7 +33,11 @@ export function leftScene(s: Save, t?: Turn) {
     if (
       !prefix
         .split(/[，,]/)
-        .some((v) => v.startsWith(s.book.name) || /^(?:她|他)(?!们|的(?:手|头发|眼|嘴))/.test(v))
+        .some(
+          (v) =>
+            v.startsWith(s.book.name) ||
+            (pronouns(s).includes(v[0]) && !/^(?:们|的(?:手|头发|眼|嘴))/.test(v.slice(1)))
+        )
     )
       continue;
     if (/(?:你|姐|妹|哥|弟|阿姨|朋友|同伴|行人|客人|观众)(?:也|就|已经|先)?$/.test(prefix)) continue;
@@ -48,11 +56,21 @@ export function leftScene(s: Save, t?: Turn) {
 // space. Never fall through to shared dialogue for a private command.
 export const soloPrefix = /^\s*[／/](?:独行|solo\b)[：:\s]*/i;
 
-export function parting(c: Command) {
+export function parting(s: Save, c: Command) {
   if (!['talk', 'advance'].includes(c.kind)) return false;
   const text = c.text.replace(/[“「『‘"]([^”」』’"\n]*)[”」』’"]/g, '');
   if (/如果|假如|明天|不想|不去|没有|并没|还没|以后|[?？]/.test(text)) return false;
-  return /我(?:和|跟|向)她(?:道了别|告别|说了再见)|我(?:自己|独自|一个人)(?:去|走到|前往|来到|回到|去了|(?:上下楼|下楼|上楼)?回家)|我们(?:分了手|各自离开|分头行动)/.test(
+  if (
+    companion(s).some((who) =>
+      ['我和', '我跟', '我向'].some((lead) => {
+        const words = lead + who;
+        const at = text.indexOf(words);
+        return at >= 0 && /^(?:道了别|告别|说了再见)/.test(text.slice(at + words.length));
+      })
+    )
+  )
+    return true;
+  return /我(?:自己|独自|一个人)(?:去|走到|前往|来到|回到|去了|(?:上下楼|下楼|上楼)?回家)|我们(?:分了手|各自离开|分头行动)/.test(
     text
   );
 }
@@ -67,7 +85,6 @@ export function messaging(c: Command) {
 const plain = (text: string) => text.replace(/[“「『‘"]([^”」』’"\n]*)[”」』’"]/g, ' ');
 const future =
   /如果|要是|假如|明天|明晚|后天|昨天|上次|以后|改天|等会|待会|下回|打算|有空|本来|本想|希望|要不|想去|准备去|要去|(?:不|别|没)去/;
-const companion = (s: Save) => [s.book.name, '你', '她', '他'].filter(Boolean);
 const sceneTime =
   /^(?:(?:今天|当天|天亮(?:后|时)?|天刚亮|日出(?:前|后|时)?|一大早|一早|早上|今晨|今早|清早|清晨|早晨|天黑后|吃过早饭|午前|上午|中午|午后|下午|傍晚|薄暮|晚上|今晚|夜里|夜晚|深夜|此刻|现在|这会儿|一觉醒来)[，,\s]*){1,2}/;
 const reunion = /^(?:碰头|碰面|见面|会合|汇合|重逢|见了面|碰了头)/;
@@ -120,7 +137,7 @@ export function addressedMessages(s: Save, c: Command) {
       const lead = prefix.trim();
       if (
         !body.trim() ||
-        /^(?:她|他|你|您|对方)/.test(lead) ||
+        /^(?:她|他|它|你|您|对方)/.test(lead) ||
         !/(?:发|回|捎|传|留|寄)[^。！]{0,12}(?:消息|短信|信息|语音|微信|邮件|短讯|口信|私信)|打(?:了个|了)?电话|留言|发去|发给|传讯/.test(
           lead
         )
@@ -174,7 +191,7 @@ export function privateArrival(s: Save, c: Command, place?: string) {
   const narration = plain(c.text);
   if (
     place === playerHome(s) &&
-    !/(?:我们|一起|一块|跟我|带你|带她|和你|和她)[^，。]{0,10}回(?:到)?(?:我|自己)?(?:的)?家/.test(narration)
+    !/(?:我们|一起|一块|跟我|[带和][你她他它])[^，。]{0,10}回(?:到)?(?:我|自己)?(?:的)?家/.test(narration)
   )
     return true;
   const fragments = narration.split(/[，。！？；,\n]/).map((x) => x.trim().replace(sceneTime, ''));
@@ -213,7 +230,7 @@ export function travelInProse(s: Save, c: Command) {
       if (future.test(fragment) || /[?？]|[吗呢吧]$/.test(fragment.trim())) break;
       const spoken = fragment.trim().replace(sceneTime, '');
       if (/^我(?!们?的)/.test(spoken)) playerSubject = true;
-      else if (/^(?:她|他|大家|你|他们|她们)/.test(spoken) || (s.book.name && spoken.startsWith(s.book.name)))
+      else if (/^(?:她|他|它|大家|你)/.test(spoken) || (s.book.name && spoken.startsWith(s.book.name)))
         playerSubject = false;
       const movement = spoken
         .replace(/^(?:头一次|第一次)/, '')
