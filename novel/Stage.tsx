@@ -7,7 +7,7 @@ import { paperMask } from './matte.ts';
 
 /** The stage may mask plain white paper at display time. Keep the file,
  * its alpha, its aspect ratio and its data in the archive untouched. */
-function useCutout(src: string) {
+export function useCutout(src: string) {
   const { isolate } = useGame();
   const [visual, show] = useState<{ src: string; mask?: string }>();
   useEffect(() => {

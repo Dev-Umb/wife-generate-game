@@ -18,6 +18,7 @@ import { artist, paper } from '../services/illustration.ts';
 import { fromLegacy, legacySeed } from '../services/novelStore.ts';
 import { makeWriter, type Study, type Workspace } from '../services/setupDraft.ts';
 import { Artwork } from './Artwork.tsx';
+import { useCutout } from './Stage.tsx';
 import { Field, Mark, Panel, SettingsButton, Tabs, useGame, type Amend } from './ui.tsx';
 import type { GameState } from '../types.ts';
 
@@ -208,6 +209,7 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
   const [portrait, show] = useState(
     resumed?.art.portrait ?? (legacy ? legacy.waifuImage || '' : (draft?.portrait ?? artist))
   );
+  const { mask } = useCutout(portrait);
   const [faces, pose] = useState<Expressions>(resumed?.art.faces ?? draft?.faces ?? {});
   const [ground, setGround] = useState(
     resumed?.art.ground ?? (legacy ? legacy.initialSceneImage || '' : (draft?.background ?? ''))
@@ -332,13 +334,17 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
       </header>
       <div className="setup-body">
         <aside className="preview">
-          {portrait && (
-            <img
-              className={portrait === artist ? 'preview-actor' : 'preview-photo'}
-              alt="当前立绘"
-              src={portrait}
-            />
-          )}
+          {portrait === artist ? (
+            <img className="preview-actor" alt="当前立绘" src={portrait} />
+          ) : portrait ? (
+            <div className="preview-photo">
+              <img
+                alt="当前立绘"
+                src={portrait}
+                style={mask ? { maskImage: `url("${mask}")`, WebkitMaskImage: `url("${mask}")` } : undefined}
+              />
+            </div>
+          ) : null}
           <div className="preview-info">
             <small className="eyebrow">CHARACTER　/　01</small>
             <h2>{book?.name || seed.name || '尚未相识'}</h2>

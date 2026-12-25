@@ -679,11 +679,39 @@ try {
   await click('采用这张角色立绘');
   await idle();
   await draftSaved();
+  // A white-ground portrait should look the same in a draft as on stage.
+  const whitePortrait = JSON.parse(readFileSync('docs/playthrough/monster.afterseven.json', 'utf8')).portrait;
+  await click(/立绘与背景/);
+  await page.getByLabel('本地图片').setInputFiles({
+    name: 'portrait.webp',
+    mimeType: 'image/webp',
+    buffer: Buffer.from(whitePortrait.split(',')[1], 'base64'),
+  });
+  await page.locator('.easel img[src^="data:image/webp"]').waitFor();
+  await click('采用这张角色立绘');
+  await idle();
+  await draftSaved();
+  const paperPreview = (tab) => tab.locator('.preview-photo img[style*="blob:"]');
+  await paperPreview(page).waitFor();
+  assert.equal(await paperPreview(page).evaluate((img) => getComputedStyle(img).maskSize), 'cover');
+  await fits();
+  await screenshot('draft-cutout-mobile');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  assert.equal(await paperPreview(page).evaluate((img) => getComputedStyle(img).maskSize), 'contain');
+  await screenshot('draft-cutout');
+  await togglePaper();
+  assert.equal(
+    await page.locator('.preview-photo img').evaluate((img) => getComputedStyle(img).maskImage),
+    'none'
+  );
+  await togglePaper();
+  await page.setViewportSize({ width: 390, height: 844 });
   const parallel = await ctx.newPage();
   await parallel.goto(origin);
   await click('我的书架', parallel);
   await click('继续创作「合欢」', parallel);
-  await parallel.locator('img[alt="当前立绘"][src^="data:image/"]').waitFor();
+  await paperPreview(parallel).waitFor();
+  assert.equal(await paperPreview(parallel).getAttribute('src'), whitePortrait);
   await page.getByLabel('你的称呼').fill('白山');
   await draftSaved();
   await parallel.getByLabel('你的称呼').fill('另一个玩家');

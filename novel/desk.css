@@ -37,8 +37,17 @@
   inset: 4% 8% auto auto;
   width: 84%;
   height: 78%;
-  object-fit: contain;
+  border-radius: 12px;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 78%, transparent);
   filter: drop-shadow(0 8px 24px #06182f80);
+}
+.preview-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  mask: none center / contain no-repeat;
 }
 .preview-info {
   position: absolute;
@@ -55,10 +64,6 @@
 }
 .preview-info {
   isolation: isolate;
-}
-.preview-photo {
-  border-radius: 12px;
-  mask-image: linear-gradient(to bottom, #000 78%, transparent);
 }
 .preview-info h2 {
   font-size: clamp(32px, 4.6vw, 62px);
@@ -1017,6 +1022,12 @@
     border-radius: 7px;
     mask-image: none;
     background: #f2dfc745;
+  }
+  .preview-photo img {
+    object-fit: cover;
+    object-position: center 10%;
+    mask-position: center 10%;
+    mask-size: cover;
   }
   .preview-info:before {
     display: none;
