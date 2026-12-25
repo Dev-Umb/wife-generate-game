@@ -19,6 +19,7 @@ import { Field, Panel, SettingsButton, Tabs, useGame } from './ui.tsx';
 export interface ArtworkProps {
   portrait: string;
   background: string;
+  opening?: { place: string; only: boolean; set: (only: boolean) => void };
   look: string;
   style: string;
   stage: string;
@@ -170,6 +171,17 @@ export function Artwork(props: ArtworkProps) {
             </label>
           )}
           <Field label="发给绘图模型的全部描述" value={prompt} set={setPrompt} rows={7} max={3000} />
+          {kind === 'background' && props.opening && (
+            <label className="option-line">
+              <input
+                type="checkbox"
+                checked={props.opening.only}
+                onChange={(e) => props.opening?.set(e.target.checked)}
+              />
+              只在开场地点{props.opening.place ? '「' + props.opening.place + '」' : ''}
+              使用。取消后作为各地通用底图。
+            </label>
+          )}
           {eligible && (
             <label className="reference">
               <img alt="本次可选的参考图" src={portrait} />

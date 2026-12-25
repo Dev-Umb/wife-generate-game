@@ -6,7 +6,25 @@ import { dayOf, timeOf, weekOf, type Save, type Scene, type Command } from './ty
 import { solo, travelInProse } from './commands.ts';
 import { stage, departures } from './setting.ts';
 import type { Model } from './model.ts';
-import { finalWindow, stageRequest } from './payoff.ts';
+import { finalWindow, needsResult, stageRequest } from './payoff.ts';
+
+/** The first reply to an opening may just be a greeting. Let the writer
+ * and reader distinguish it from the player creating a real opportunity.
+ * There is no minimum day or number of moves before a wish can succeed. */
+export function openingExchange(s: Save, c: Command) {
+  const prior = s.turns.at(-1);
+  return (
+    !!prior &&
+    ['begin', 'continue'].includes(prior.kind) &&
+    c.kind === 'talk' &&
+    !s.remote &&
+    !stepsBack(c) &&
+    !changesSubject(c) &&
+    !skipsTime(c.text) &&
+    !needsResult(c) &&
+    !stageRequest(s, c)
+  );
+}
 import { changedCircumstance } from './effects.ts';
 import { witnesses } from './constraints.ts';
 

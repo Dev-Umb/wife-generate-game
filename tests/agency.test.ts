@@ -436,3 +436,37 @@ test('an action outside a restricted facility is not the same as using it', asyn
   assert.match(await check('她走进广播室，按下开关，念完开场白。'), /广播/);
   assert.match(await check('她走进广播室，对着广播念完开场白。'), /广播/);
 });
+
+test('a greeting should not bury an entire success in a throwaway aside', async () => {
+  const s = fresh();
+  append(s, command('begin'), uniqueScene(0));
+  let attempts = 0;
+  const model = fake((t) => {
+    if (t.name === 'scene') return ++attempts === 1 ? uniqueScene(7, true) : uniqueScene(1);
+    if (t.name === 'review' && (t.data as { 本轮声称: string }).本轮声称 === 'achieved') {
+      const { verdict } = t.fields as { verdict: { one: string[] } };
+      assert.ok(verdict.one.includes('rushed'));
+      return { verdict: 'rushed', draft: '演员自己登上舞台唱完戏', past: '', movement: 'step', source: '1' };
+    }
+  });
+  const greeting = command('talk', '好久不见，那趟末班车还记得吗？');
+  assert.match(sceneTask(s, greeting).task.instruction, /叙旧/);
+  const next = await play(s, greeting, model);
+  assert.equal(attempts, 2);
+  assert.equal(lastTurn(next)?.scene.action, uniqueScene(1).action);
+  assert.ok(!settlement(next));
+  assert.doesNotMatch(JSON.stringify(next), /唱完戏/);
+  assert.doesNotMatch(sceneTask(next, greeting).task.instruction, /这是玩家对开场/);
+});
+
+test('the very first reply can enable success without a turn or date lock', async () => {
+  const s = fresh();
+  append(s, command('begin'), uniqueScene(0));
+  const model = fake((t) => (t.name === 'scene' ? uniqueScene(7, true) : undefined));
+  const result = await play(s, command('talk', '我正想听你的戏，来唱一段吧。'), model);
+  assert.equal(settlement(result)?.scene.goalStatus, 'achieved');
+  assert.equal(model.requests.filter((t) => t.name === 'scene').length, 1);
+  for (const c of [command('act'), command('talk', '我退到一旁，不打扰。'), command('talk', '换个话题')]) {
+    assert.doesNotMatch(sceneTask(s, c).task.instruction, /这是玩家对开场/);
+  }
+});

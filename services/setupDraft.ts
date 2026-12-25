@@ -6,6 +6,7 @@ export interface Manuscript {
   generated?: Book;
   legacyId?: string;
   placeArt: boolean;
+  openingOnly?: boolean;
 }
 export interface Study {
   kind: 'portrait' | 'background';

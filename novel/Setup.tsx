@@ -198,6 +198,7 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
     resumed?.art.ground ?? (legacy ? legacy.initialSceneImage || '' : (draft?.background ?? ''))
   );
   const [placeArt, keepPlaceArt] = useState(resumed?.placeArt ?? !!draft);
+  const [openingOnly, limitBackground] = useState(resumed ? !!resumed.openingOnly : !ground);
   const [places] = useState(
     () =>
       resumed?.art.places ??
@@ -214,8 +215,8 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
     [portrait, ground, faces, places, study]
   );
   const manuscript = useMemo(
-    () => ({ seed, book, generated, placeArt, legacyId: legacy?.sessionId }),
-    [seed, book, generated, placeArt, legacy]
+    () => ({ seed, book, generated, placeArt, openingOnly, legacyId: legacy?.sessionId }),
+    [seed, book, generated, placeArt, openingOnly, legacy]
   );
   const last = useRef({ art, manuscript });
   useEffect(() => {
@@ -281,6 +282,10 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
           const key = 'place:' + p;
           if (places[key]) state.frames[key] = places[key];
         }
+      if (openingOnly && ground) {
+        state.frames['place:' + state.location] = ground;
+        state.background = '';
+      }
       await open(
         await play(state, command('begin'), createModel(text), progress, signal, { suggestions }),
         signal
@@ -374,6 +379,7 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
                     remember(undefined);
                     take(undefined);
                     setGround('');
+                    limitBackground(true);
                     keepPlaceArt(false);
                   }}
                 >
@@ -432,6 +438,7 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
           remember={remember}
           faces={faces}
           background={ground}
+          opening={{ place: book?.places[0] || seed.start, only: openingOnly, set: limitBackground }}
           look={book?.look || seed.appearance || [seed.name, seed.race, seed.job].join(' ')}
           style={seed.style}
           stage={book ? [book.world, book.places[0]].join(' ') : seed.world + ' ' + seed.start}

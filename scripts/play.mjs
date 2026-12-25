@@ -1,4 +1,4 @@
-/** Local-only development launcher. Never downloads a model or asks a hosted provider. */
+/** Local play server. Starting it never downloads a model or invokes a hosted provider. */
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -33,13 +33,13 @@ async function ready() {
     return false;
   }
 }
-function start(cmd, args, options = {}) {
+function start(cmd, args, options = {}, onExit = (code) => close(code || 0)) {
   const proc = spawn(cmd, args, { cwd: root, stdio: 'inherit', ...options });
   proc.once('error', (err) => {
     console.error('启动失败', err.message);
     close(1);
   });
-  proc.once('exit', (code) => close(code || 0));
+  proc.once('exit', onExit);
   return proc;
 }
 if (await ready()) console.log('已连接本机模型。');
@@ -89,4 +89,30 @@ else if (existsSync(server) && existsSync(weights)) {
     close(1);
   }
 } else console.warn('未找到本机权重。在游戏设置中选择已运行的语言模型。');
-if (!closing) web = start(process.execPath, [path.join(root, 'node_modules/vite/bin/vite.js')]);
+// A long generation can outlive the dev server's HMR websocket (e.g. laptop
+// sleep). A frozen build won't reload the page midway through a scene. Keep
+// it separate from dist, which developers and browser tests can rebuild.
+if (!closing) {
+  const vite = path.join(root, 'node_modules/vite/bin/vite.js');
+  const out = ['--outDir', 'node_modules/.cache/after-seven/play'];
+  console.log('正在准备本次游玩的页面…');
+  web = start(
+    process.execPath,
+    [vite, 'build', ...out, '--logLevel', 'error'],
+    { env: inferenceEnv },
+    (code) => {
+      if (closing) return;
+      if (code !== 0) return close(code || 1);
+      web = start(process.execPath, [
+        vite,
+        'preview',
+        ...out,
+        '--host',
+        '127.0.0.1',
+        '--port',
+        '3000',
+        '--strictPort',
+      ]);
+    }
+  );
+}

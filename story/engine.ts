@@ -59,7 +59,15 @@ import { readPage, reactionIssue, textDue } from './reading.ts';
 import { activePlan, containsTopic, restingTopics, varyAddress } from './attention.ts';
 import { checkWish, clarifyGoal } from './wish.ts';
 import { departures, outOfFrame, restoredAfterDeparture, fixtureIssue, fixtures } from './setting.ts';
-import { agencyContext, initiative, turningPoints, noMovement, reconsider, arrivalBeat } from './arc.ts';
+import {
+  agencyContext,
+  initiative,
+  turningPoints,
+  noMovement,
+  reconsider,
+  arrivalBeat,
+  openingExchange,
+} from './arc.ts';
 import { stageRequest, needsResult, finalWindow, payoffIssue } from './payoff.ts';
 import { changedCircumstance, effectContext, effectIssue } from './effects.ts';
 import {
@@ -426,7 +434,13 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = []) {
   const dialogue = c.kind === 'talk' && !beat.转换 && !s.remote;
   const task: Task<Draft> = {
     name: 'scene',
-    instruction: actor + '\n' + focus,
+    instruction:
+      actor +
+      '\n' +
+      focus +
+      (openingExchange(s, c)
+        ? '\n这是玩家对开场的第一声回应。若只是在问候、叙旧、闲谈，就把这一刻留给两个人。让她的心愿最多往前迈一步，不在回应之余用一句旁白办完全程，更不要临时安排他人替她解围。若玩家主动促成、邀她尝试，或事情已经到了非决定不可的当口，就演出当场的结果，别拖延。'
+        : ''),
     fields: s.remote
       ? {
           ...fields,
