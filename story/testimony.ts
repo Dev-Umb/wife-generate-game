@@ -1,6 +1,7 @@
 import {
   declarativeText,
   grams,
+  hiddenSources,
   isMuted,
   literalCues,
   norm,
@@ -11,6 +12,7 @@ import {
 } from './memory.ts';
 import { weekOf, type Command, type Emotion, type Save, type Turn } from './types.ts';
 import { FormatError, type Model } from './model.ts';
+import { namingSubject, exchangeFor } from './exchanges.ts';
 
 export interface Quote {
   turn: string;
@@ -21,6 +23,7 @@ export interface Quote {
 export interface Testimony {
   quotes: Quote[];
   exact: string[];
+  contextTurn?: string;
   relation?: string;
   kinOwner?: '玩家' | '角色';
   seat?: { person: '你' | '我'; place: string };
@@ -51,33 +54,7 @@ export function nameIn(text: string) {
     /(?:它叫|他叫|她叫|叫做|取名(?:叫|为)?|名叫|外号(?:叫|是)?|名字(?:叫|是))\s*([\p{L}\p{N}·]{2,8})(?=$|[，。！？\s,.!])/u
   )?.[1];
 }
-/** Some questions explicitly name the thing being named. The person
- * choosing the name is not enough to identify its owner. Keep an earlier
- * shared shot as a bridge for "I called it ...". Only use the name of a
- * concrete referent when the question supplies one. */
-export function namingSubject(text: string) {
-  const candidate =
-    text.match(
-      /(?:给|为)([\p{Script=Han}]{2,14}?)(?:起|取|想|编|选|改)(?:过|的|了|好|了个|了一个)?(?:个|什么|的那个|的什么)?(?:名|外号|绰号)/u
-    )?.[1] ??
-    text.match(
-      /(?:养|收养|领养|捡到|救|捡|带回)(?:过|了)?的(?:那|这)?(?:[一两])?[只个条头匹位]?([\p{Script=Han}]{2,8}?)(?:的名字|叫(?:什么|啥)|取名)/u
-    )?.[1];
-  if (!candidate) return;
-  const name = candidate
-    .replace(
-      /(?:当时|后来|曾经|当初|以前|上次|亲自|自己|刚刚|好像|到底|原来|偷偷|临时|重新|究竟|的|又|还|都|也)+$/u,
-      ''
-    )
-    .slice(-2);
-  if (
-    name.length < 2 ||
-    /[你我他她它这那谁哪什么]/u.test(name) ||
-    /朋友|家人|那个|名字|东西|孩子|两个|一次/.test(name)
-  )
-    return;
-  return name;
-}
+export { namingSubject } from './exchanges.ts';
 export function matchesSubject(s: Save, t: Turn, subject?: string) {
   if (!subject) return true;
   const index = s.turns.indexOf(t),
@@ -174,6 +151,20 @@ export function testimony(s: Save, c: Command): Testimony {
   if (requested !== undefined && (requested < 1 || requested > s.day)) return empty;
   const quote = verbatim(s, query, day, player === role ? undefined : player ? '玩家' : '角色');
   if (quote) return quote;
+  if (
+    asksName.test(query) &&
+    !asksWho.test(query) &&
+    !role &&
+    !/改名|改叫|取个|取一个|猜猜|不如|要不|帮我取|你的名字/.test(query)
+  ) {
+    const pair = exchangeFor(s, hiddenSources(s), query, requested);
+    if (pair && !query.includes(pair.name))
+      return {
+        quotes: [quoteSource(pair.disclosure, '玩家', declarativeText(pair.disclosure.text))],
+        exact: [pair.name],
+        contextTurn: pair.topic.id,
+      };
+  }
   const cues = grams(query);
   const associated = new Set(s.threads.filter((t) => t.state === 'open').map((t) => t.source));
   const subject = namingSubject(query);
@@ -393,6 +384,7 @@ export async function recallLine(
   )
     return;
   const prior = s.turns.filter((t) => w.quotes[0]?.turn === t.id && !isMuted(s, t.id));
+  const lead = w.contextTurn && s.turns.find((t) => t.id === w.contextTurn && !isMuted(s, t.id));
   let correction = '';
   for (let i = 0; i < 2; i++) {
     try {
@@ -409,7 +401,11 @@ export async function recallLine(
             现在地点: s.remote ? '传讯，彼此不在场' : s.location,
             禁区: s.seed.limits,
             世界规则: s.book.law,
-            片段: prior.map(original),
+            玩家先问只用来认对象: lead ? lead.text : undefined,
+            片段: lead ? undefined : prior.map(original),
+            后来已经揭晓: lead
+              ? '玩家接着在下一条消息里亲口说了这个名字。你当时没听说，现在知道了。用自己的语气直接告诉对方名字。'
+              : undefined,
             原始证据: w.quotes.slice(0, 1).map((x) => [x.speaker + '曾经说', x.text]),
             并列问题:
               w.exact.length > 1

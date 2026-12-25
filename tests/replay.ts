@@ -8,7 +8,7 @@ import { emptySeed, command, lastTurn, times, type Book, type Turn } from '../st
 import { rememberPlayer, rememberTurn } from '../story/memory.ts';
 import { recordAgreement } from '../story/commitments.ts';
 import { testimony } from '../story/testimony.ts';
-import { checkWish } from '../story/wish.ts';
+import { checkWish, coversDuration } from '../story/wish.ts';
 
 const book: Book = {
   title: '正片开始，暂不找人',
@@ -116,6 +116,7 @@ for (const title of ['座位的约定', '海鸥与冰红豆', '正中间的盲�
         scene.action + scene.line,
         /散场|片尾|结束|看完|放完|终场|退场|离场|字幕|演职员表|清场|结局|中途离/
       );
+      if (scene.goalStatus === 'achieved') assert.ok(coversDuration(book.goal, scene.goalProof || ''));
     }
   } catch (e) {
     console.log(String(e));

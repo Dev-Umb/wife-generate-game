@@ -25,6 +25,16 @@ export function separateSpeech(s: Save, p: Scene) {
       .join(p.action && !/[。？！!?…]$/.test(p.action) ? '。' : '');
     p.line = quote[1];
   } else p.line = raw.replace(/^[「“"]([^”」"\n]+)[」”"]$/u, '$1');
+  const self = [s.book.name, '她', '他'].find((name) => name && p.line.startsWith(name));
+  if (
+    self &&
+    /^(?:的)?(?:指尖|目光|嘴角|眼底|视线|耳尖|睫毛|低下头|望着|看着|盯着|瞥了|抬起头|微微一笑)/.test(
+      p.line.slice(self.length)
+    ) &&
+    (self === s.book.name ||
+      /(?:嘴角|目光|视线|眼底|指尖).{0,10}(?:一抹|勾起|落在|掠过|扫过|微顿)/.test(p.line))
+  )
+    return '你把镜头动作写进了对白。请用第一人称说一句读者能听见的话，不写表情和动作。';
   // An impersonal description of a sound is a stage direction, not a
   // reply to the player. Do not file it as the speaker's words.
   if (
@@ -42,6 +52,43 @@ export function separateSpeech(s: Save, p: Scene) {
   return '';
 }
 
+/** Before allowing the usual banter, distinguish an actual request for
+ * help from a rhetorical question or an invitation to recall a fact. */
+export function requestForHelp(c: Command) {
+  if (
+    c.kind !== 'talk' ||
+    /原话|还记得|记不记得|以前说过|你猜|不需要|不用教|不用劝|不必安慰|不要鼓励|别教我|怎么.{1,8}就怎么|不管怎么|无论怎么/.test(
+      c.text
+    )
+  )
+    return;
+  if (
+    !/[?？]|吗|能不能|告诉我|求教|请教|指点|教教我|教我一招|说说|分享|鼓励我|安慰我|打打气|请你|可不可以|给我|一下吧/.test(
+      c.text
+    )
+  )
+    return;
+  if (
+    /(?:怎么|怎样|如何)(?:样|才能|才|能|去|开始|自己|慢慢)?(?:练|学|做|掌握|入门|克服|坚持|办到|做到|解决|避免|应付|对付|处理)|求教|请教|教教我|教我一招|指点一下|有什么.{0,10}(?:办法|诀窍|窍门|技巧|建议)|(?:告诉|分享|说|教|给).{0,28}(?:办法|做法|经验|窍门|诀窍|技巧|建议)/.test(
+      c.text
+    )
+  )
+    return 'method';
+  if (
+    /(?:能不能|请|能|给我|想听|可不可以|愿意|可以).{0,7}(?:鼓励|安慰|打气|打打气|加油)|(?:安慰|鼓励)我(?:一下|一句|几句|吧)/.test(
+      c.text
+    )
+  )
+    return 'comfort';
+}
+export function incompleteReply(c: Command, p: Scene) {
+  if (!requestForHelp(c)) return '';
+  return /(?:听(?:好|着|好了|吧)|听我说|记住了|我(?:就|这就)?告诉你|说给你听|你且听好|听清楚|我就说一次|好好听|竖起耳朵|认真点听)[了啊啦呀吧哦。！……\s]*$/.test(
+    p.line
+  )
+    ? '还只有开场白。直接给出对方想听的那句话或明确谢绝，不要等玩家再追问。'
+    : '';
+}
 export function closingOffer(c: Command) {
   return (
     c.kind === 'resolve' &&

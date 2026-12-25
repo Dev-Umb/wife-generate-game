@@ -294,11 +294,49 @@ export function outOfFrame(s: Save, action: string) {
   return false;
 }
 
+/** Compare only a single, explicit hair colour, not accessories or a
+ * colour from elsewhere in a visual description. Ambiguous subjects,
+ * lighting, disguises and visible style changes are left to the reader. */
+function hairColour(text: string) {
+  const shades = [
+    ...text.matchAll(
+      /(银白|雪白|乌黑|漆黑|棕红|金黄|[黑白银灰金红蓝绿紫棕褐粉橙青])(?:色)?的?(?:长直|长卷|长|短|齐肩|直|卷|碎|头)?发(?!饰|带|绳|夹|卡|箍|圈|簪|冠|钗)/g
+    ),
+  ];
+  if (shades.length !== 1) return;
+  return shades[0][1]
+    .replace(/银白|雪白|银|灰/, '白')
+    .replace(/乌黑|漆黑/, '黑')
+    .replace(/金黄/, '金')
+    .replace(/褐|棕红/, '棕');
+}
+function appearanceIssue(s: Save, c: Command, action: string) {
+  if (!action.includes('发') || (!action.includes(s.book.name) && !/(?:^|[。！])她/.test(action))) return '';
+  const shade = hairColour(action);
+  if (
+    !shade ||
+    /你的?|玩家|照片|小时候|从前|过去|画上|画里|灯光|映成|映得|阳光|照得|像是|仿佛|似的|女孩|男孩|少女|青年|少年|顾客|客人|路人|同事|朋友|女人|男人/.test(
+      action
+    ) ||
+    (s.seed.player && action.includes(s.seed.player)) ||
+    s.book.cast.some((x) => action.includes(x.split(/[，,：:\s（(]/)[0]))
+  )
+    return '';
+  const current = hairColour(s.book.look);
+  if (!current || current === shade) return '';
+  const change = /染发|染成|染回|假发|挑染|渐变|发色.{0,6}变|变身|变色|易容|伪装|变装/;
+  if (
+    change.test(s.book.look + c.text + action) ||
+    s.turns.some((t) => !isMuted(s, t.id) && change.test(t.text + t.scene.action + t.scene.line))
+  )
+    return '';
+  return '角色原有发色与当前描述冲突。请核对外观设定，避免描写头发和衣着，写行动带来的结果。';
+}
 /** Re-evaluate from the same day's visible record on every fork and
  * reload. No durable flag can outlive a replacement on the next day. */
 export function settingIssue(s: Save, c: Command, p: Scene) {
   const action = p.action.replace(/[「“][^」”]*[」”]/gu, '');
-  const ownership = custodyIssue(s, c, p);
+  const ownership = custodyIssue(s, c, p) || appearanceIssue(s, c, action);
   if (ownership) return ownership;
   if (
     /亲眼(?:看|见|瞧)|刚刚看(?:到|见)|眼下|就在我眼前/.test(p.line) &&

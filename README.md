@@ -16,7 +16,7 @@ npm run play
 
 在浏览器打开 [http://127.0.0.1:3000/](http://127.0.0.1:3000/)。同一台电脑后续只需 `npm run play`。每次启动都会构建一份独立的页面，游玩时关闭热更新，避免网络重连或修改源码时自动刷新。终端按 Ctrl+C 可结束该次启动的网页和模型进程。请一直使用同一个域名与端口，`localhost` 与 `127.0.0.1` 的本地书架相互独立。
 
-**想直接读一章**　试试[《请别替我鼓掌》](http://127.0.0.1:3000/?read=applause)（41 幕，含约 30 MB 立绘与场景）或[《明年秋天，最后一炉》](http://127.0.0.1:3000/?read=week)。两部作品都是在游戏里从空白设定玩完的。左右方向键翻页，右上角可跳到任意一天，不需要推理服务。点「从这里续写」会保存一个新分支，之后写新内容才会调用故事模型。只读也可以跳过权重安装，用 `npm run dev` 启动页面。
+**想直接读一章**　试试本机生成的[《魔王大人，请靠右》](http://127.0.0.1:3000/?read=bicycle)（49 幕，约 11 MB），云端生成的[《请别替我鼓掌》](http://127.0.0.1:3000/?read=applause)（41 幕，约 30 MB）或[《明年秋天，最后一炉》](http://127.0.0.1:3000/?read=week)。这些作品都从游戏里的空白设定开始。左右方向键翻页，右上角可跳到任意一天，不需要推理服务。点「从这里续写」会保存一个新分支，之后写新内容才会调用故事模型。只读也可以跳过权重安装，用 `npm run dev` 启动页面。
 
 - **本地安装**　`npm run models` 仅适用于 Apple Silicon。脚本会下载约 23 GB 的权重并核验文件，另需推理环境空间。绘图用 [uv](https://docs.astral.sh/uv/) 建立隔离的 Python 3.12 环境。可分开运行 `npm run models -- text` 或 `npm run models -- art`。默认文件在项目上一级的 `.anima-local`，可用 `ANIMA_HOME` 指向其他目录。切换目录需在安装与运行时使用相同的绝对路径。
 - **使用已有服务**　跳过权重安装，运行 `npm run dev`，在标题页的设置中分别选择故事与绘图模型。文字需支持结构化 JSON。局域网之外请用 HTTPS。浏览器直连要求服务允许本机页面跨域。随时可以只上传图片、使用自带画作或留白。
@@ -82,6 +82,7 @@ npm run test:whale
 npm run test:tide
 npm run test:sunrise
 npm run test:applause
+npm run test:bicycle
 npm run test:objects
 npm run test:outcomes
 ```

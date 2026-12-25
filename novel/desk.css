@@ -637,6 +637,26 @@
   gap: 14px;
   padding: 12px 0;
 }
+.volume .reading-cover {
+  width: clamp(60px, 16vw, 86px);
+  height: auto;
+  aspect-ratio: 2 / 3;
+  flex: none;
+  align-self: center;
+  object-position: 50% 12%;
+  border-radius: 3px 7px 7px 3px;
+  background: linear-gradient(160deg, #e7cd9f, #569d9a);
+  box-shadow: 0 3px 8px #40220827;
+}
+.reading-cover.applause {
+  background: linear-gradient(150deg, #f3d3a6, #aa5964);
+}
+.reading-cover.week {
+  background: linear-gradient(160deg, #e3e4dd, #7f9bb3);
+}
+.reading-cover.again {
+  background: linear-gradient(160deg, #edcbbc, #ce925c);
+}
 .sample strong {
   display: block;
   font: 600 16px/1.5 var(--mincho);

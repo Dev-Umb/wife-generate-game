@@ -68,6 +68,8 @@ const plain = (text: string) => text.replace(/[“「『‘"]([^”」』’"\n]
 const future =
   /如果|要是|假如|明天|明晚|后天|昨天|上次|以后|改天|等会|待会|下回|打算|有空|本来|本想|希望|要不|想去|准备去|要去|(?:不|别|没)去/;
 const companion = (s: Save) => [s.book.name, '你', '她', '他'].filter(Boolean);
+const sceneTime =
+  /^(?:(?:今天|当天|天亮(?:后|时)?|天刚亮|日出(?:前|后|时)?|一大早|一早|早上|今晨|今早|清早|清晨|早晨|天黑后|吃过早饭|午前|上午|中午|午后|下午|傍晚|薄暮|晚上|今晚|夜里|夜晚|深夜|此刻|现在|这会儿|一觉醒来)[，,\s]*){1,2}/;
 const reunion = /^(?:碰头|碰面|见面|会合|汇合|重逢|见了面|碰了头)/;
 function meets(s: Save, words: string) {
   return companion(s).some((p) =>
@@ -93,7 +95,7 @@ export function meetsHere(s: Save, c: Command, place?: string) {
       /[?？]|[吧吗]$|(?:碰头|碰面|见面|会合|汇合)(?:之前|以前|的话|未遂|失败|没成功)/.test(line.trim())
     )
       continue;
-    if (!/^(?:我|今天我|此刻我|来到|到达|抵达)/.test(line.trim())) continue;
+    if (!/^(?:我(?!们?的)|来到|到达|抵达)/.test(line.trim().replace(sceneTime, ''))) continue;
     if (
       meets(s, line) &&
       ((place && line.includes(place)) ||
@@ -162,6 +164,31 @@ function homeOf(s: Save, person: string) {
   const choices = s.places.filter((p) => p.startsWith(person) && residence.test(p));
   if (choices.length === 1) return choices[0];
 }
+export function playerHome(s: Save) {
+  const player = s.seed.player || '我';
+  return homeOf(s, player) || player + '的住处';
+}
+/** Explicitly withholding a journey is equivalent to solo exploration.
+ * Don't treat a quote, or someone else withholding a fact, as a departure. */
+export function privateArrival(s: Save, c: Command, place?: string) {
+  const narration = plain(c.text);
+  if (
+    place === playerHome(s) &&
+    !/(?:我们|一起|一块|跟我|带你|带她|和你|和她)[^，。]{0,10}回(?:到)?(?:我|自己)?(?:的)?家/.test(narration)
+  )
+    return true;
+  const fragments = narration.split(/[，。！？；,\n]/).map((x) => x.trim().replace(sceneTime, ''));
+  return fragments.some((fragment) => {
+    const part =
+      /^(?:我)?(?:全程|悄悄|故意|也|并|事先)?(?:(?:没有|没|未|不曾)(?:事先|提前|特意)?(?:告诉|通知|告知|跟|和|对|让)|瞒着)(.+)$/.exec(
+        fragment
+      );
+    return (
+      !!part &&
+      companion(s).some((name) => part[1] === name || part[1] === name + '说' || part[1] === name + '知道')
+    );
+  });
+}
 export function atDoor(s: Save, c: Command) {
   if (!s.book.name) return false;
   const words = c.text.replace(/[“「『‘"]([^”」』’"\n]*)[”」』’"]/g, ' ');
@@ -184,18 +211,12 @@ export function travelInProse(s: Save, c: Command) {
     let playerSubject = false;
     for (const fragment of clause.split(/[，,]/)) {
       if (future.test(fragment) || /[?？]|[吗呢吧]$/.test(fragment.trim())) break;
-      if (/^(?:我|我们)(?!的)/.test(fragment.trim())) playerSubject = true;
-      else if (
-        /^(?:她|他|大家|你|他们|她们)/.test(fragment.trim()) ||
-        (s.book.name && fragment.trim().startsWith(s.book.name))
-      )
+      const spoken = fragment.trim().replace(sceneTime, '');
+      if (/^我(?!们?的)/.test(spoken)) playerSubject = true;
+      else if (/^(?:她|他|大家|你|他们|她们)/.test(spoken) || (s.book.name && spoken.startsWith(s.book.name)))
         playerSubject = false;
-      const movement = fragment
-        .trim()
-        .replace(
-          /^(?:天亮(?:后|时)?|一大早|日出(?:前|后|时)?|吃过早饭|天刚亮|今晨|头一次|第一次|一觉醒来)/,
-          ''
-        )
+      const movement = spoken
+        .replace(/^(?:头一次|第一次)/, '')
         .replace(
           /^(我(?:们)?(?:又|已经|就|正)?)(?:扛|拎|背|拿|提|带|拉|领|推|抱|捧|骑|开|撑|揣|牵)着(?![^，。？?]*(?:想|要|打算|希望|本该|准备|不|没))[^，。？?]{1,12}?(?=前往|走进|走到|来到|抵达|回到|赶到|去了)/u,
           '$1'
@@ -212,11 +233,12 @@ export function travelInProse(s: Save, c: Command) {
       // Private journeys can end somewhere outside the starting map.
       // A new place will still be checked by the ordinary travel guard.
       if (
-        (solo(s, c) || c.alone) &&
-        /^(?:我)?(?:自己|独自|一个人)?(?:下楼|上楼|转身|径直|直接)?回(?:到自己)?家(?:了|里)?$/.test(movement)
+        (playerSubject || solo(s, c) || c.alone) &&
+        /^(?:我(?:们)?)?(?:自己|独自|一个人|一起|先|然后|随后|终于|已经|就|又|下楼|上楼|转身|径直|直接)*回(?:到)?(?:自己(?:的)?)?家(?:了|里)?(?:$|做|煮|烧|洗|睡|吃|收|等|拿|换|写|读|休息|准备|找|看|开|关|把|冲|躺)/.test(
+          movement
+        )
       ) {
-        const player = s.seed.player || '我';
-        found = homeOf(s, player) || player + '的住处';
+        found = playerHome(s);
         continue;
       }
       const move = movement.match(
@@ -225,7 +247,10 @@ export function travelInProse(s: Save, c: Command) {
       if (
         !move ||
         (!/我|轮到|今天|^(?:前往|走进|走到|来到|抵达)/.test(fragment) &&
-          !(playerSubject && /^(?:然后|终于|随后|已经)?(?:到了|回到|抵达|走到|去了|赶到)/.test(movement)))
+          !(
+            playerSubject &&
+            /^(?:然后|终于|随后|已经|再|直接|先|就)?(?:到了|回到|抵达|走到|去了?|赶到)/.test(movement)
+          ))
       )
         continue;
       const text = move[1].trim();
@@ -236,7 +261,7 @@ export function travelInProse(s: Save, c: Command) {
             .filter(
               (x) =>
                 text.startsWith(x) &&
-                (/^(?:$|了|去|看|坐|替|等|帮|给|买|吃|请|打|听|迎|借|取|接|拿|找|问|上班|休息|干活|工作|值班|整理|交|陪|送|守|修|读|试|聊|敲)/.test(
+                (/^(?:$|了|去|看|坐|替|等|帮|给|买|吃|请|打|听|迎|借|取|接|拿|找|问|上班|休息|干活|工作|值班|整理|交|陪|送|守|修|读|试|聊|敲|学习?|练|上课|租|跑|玩|逛|游|参观|准备|参加|报名|拜访|取回|散步|打听|办|做|画|写|跳|唱|跟随|拍)/.test(
                   text.slice(x.length)
                 ) ||
                   (/^[和跟与同]/.test(text.slice(x.length)) && meets(s, text.slice(x.length))))

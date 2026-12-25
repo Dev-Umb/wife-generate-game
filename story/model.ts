@@ -47,13 +47,30 @@ export interface Model {
 }
 export const list = (description: string, min: number, max: number) => ({ list: description, min, max });
 export class FormatError extends Error {}
+const localLimit: Record<string, number> = { title: 14, action: 112, line: 80, next: 48 };
+
+/** A JSON grammar can terminate a string halfway through a sentence and
+ * still return syntactically valid JSON. Reject that draft before using
+ * any of its promises, evidence, or scene descriptions. */
+export function checkSentenceLengths(reply: object) {
+  for (const key of ['action', 'line']) {
+    const text = (reply as Record<string, unknown>)[key];
+    if (
+      typeof text === 'string' &&
+      Array.from(text).length === localLimit[key] &&
+      !/[。！？?!….”」』]$/u.test(text)
+    )
+      throw new FormatError(
+        '句子过长，结尾没有写完。删去神态和多余修饰，动作和台词各只写一句完整的短句，带句号。'
+      );
+  }
+}
 
 function schema<T extends object>(fields: Fields<T>, localTask = '') {
   const properties: Record<string, object> = {};
   // llama.cpp can limit the prose while sampling. Apply these caps only
   // to the local decoder. The player is free to write much longer messages.
-  const caps: Record<string, number> =
-    localTask === 'scene' ? { title: 14, action: 112, line: 80, next: 48 } : {};
+  const caps: Record<string, number> = localTask === 'scene' ? localLimit : {};
   for (const [key, field] of Object.entries<Field>(fields)) {
     if (typeof field === 'string')
       properties[key] = {
@@ -286,7 +303,9 @@ export function createModel(config: TextConfig, relay = askAimon): Model {
         raw = data?.choices?.[0]?.message?.content;
       }
       if (typeof raw !== 'string' || !raw.trim()) throw new FormatError('没有可用的模型输出');
-      return readObject(raw, task.fields);
+      const reply = readObject(raw, task.fields);
+      if (provider === 'llama' && task.name === 'scene') checkSentenceLengths(reply);
+      return reply;
     },
   };
 }

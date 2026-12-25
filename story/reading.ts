@@ -5,8 +5,8 @@ import { isMuted, norm, original, quotations } from './memory.ts';
 import { phraseLength } from './testimony.ts';
 
 const reads =
-  /看清|看见.*(?:字|写)|凑近.*看|读(?:出|完|一遍|一读)|展开.*(?:信|纸|字条)|上面(?:写|印)|念给我|听(?:听|一句|一段)|什么字|哪.{0,3}个字/;
-const writing = /写下|写上|写在|写着|写了|写好|写满|印着|印有|字迹|题字|刻着|字条|纸条|留言/;
+  /看清|看见.*(?:字|写)|凑近.*看|阅读|读(?:出|完|一遍|一读|起|第|了)|展开.*(?:信|纸|字条|便签)|(?:信|纸|便签|字条).{0,5}展开|上面(?:写|印)|第[一二三两\d]+行|写的是什么|念给我|听(?:听|一句|一段)|什么字|哪.{0,3}个字/;
+const writing = /写下|写上|写在|写着|写了|写好|写满|印着|印有|字迹|题字|刻着|字条|纸条|便签|留言/;
 const inaccessible =
   /锁着|私密|不许|不准|藏好|收回了|烧掉|撕掉|不让|没给|遮住|盖住|没写|看不见|还没|合起|背面朝上/;
 
@@ -18,16 +18,40 @@ export function shownText(s: Save, c: Command) {
     c.kind !== 'talk' ||
     s.remote ||
     !reads.test(c.text) ||
-    /不看|不想|要是|假如|如果|先别|等会儿/.test(c.text)
+    /不看|不想|不读|没读|别读|不展开|没展开|要是|假如|如果|先别|等会儿|另一(?:张|页|本|封)|日记|偷看/.test(
+      c.text
+    )
   )
     return;
-  const last = s.turns.at(-1);
+  let last = s.turns.at(-1);
+  // Older saves sometimes have a single "go on, read it" in place
+  // of the requested text. Only bridge that empty reply. Don't look
+  // for documents across unrelated scenes, deletions or a refusal.
+  if (
+    last &&
+    !last.remote &&
+    !isMuted(s, last.id) &&
+    last.location === s.location &&
+    last.day === s.day &&
+    !last.scene.action &&
+    reads.test(last.text) &&
+    /念出来|你念|读出来|你读|卖关子|你猜/.test(last.scene.line) &&
+    !inaccessible.test(last.scene.line) &&
+    !quotations(last.scene.line).length
+  )
+    last = s.turns.at(-2);
   if (!last || last.remote || isMuted(s, last.id) || last.location !== s.location) return;
   const shown = last.scene.action;
   if (
     !writing.test(shown) ||
+    last.day !== s.day ||
+    /私藏|日记|封口|密封|未拆|被锁|锁住|锁在|锁进|收起|合上|合拢|收进自己|不许看|藏进|背对你|撕碎|看不到|不给你看/.test(
+      shown
+    ) ||
     inaccessible.test(shown + last.scene.line) ||
-    !/你|面前|给大家|告示|墙上|公开|屏幕上/.test(shown)
+    !/(?:给|向|到|进|入|递|让|放在|在|朝|推给)(?:了)?你|你(?:的)?(?:面前|眼前|手里|掌心|手中|桌上|口袋|看)|给大家|告示|墙上|公开|屏幕上/.test(
+      shown
+    )
   )
     return;
   const length = phraseLength(shown + last.scene.line);
@@ -50,7 +74,7 @@ export async function readPage(model: Model, s: Save, c: Command, signal?: Abort
   const data = {
     作者: [s.book.name, s.book.voice],
     世界: [s.book.world, s.book.law, s.seed.limits],
-    写字的目的: s.goal,
+    写字时对方具体请求: last.text,
     写字时的场景: original(last),
     阅读者: c.text,
   };
@@ -87,7 +111,7 @@ export async function readPage(model: Model, s: Save, c: Command, signal?: Abort
           temperature: 0.72,
           maxTokens: 320,
           instruction:
-            '你是故事中刚刚写字的人。那行字已经给玩家看见，但书页还缺原文。按照刚才的意图和用途，补上那行原创短句，给出不同措辞。只写正文，没有说明、对白引号或字数。不能改成画、动作或评论，不转移话题。' +
+            '你是故事中刚刚写字的人。那行字已经给玩家看见，但书页还缺原文。根据当时的具体请求与作者回应，补上那行原创文字，给出不同措辞。优先满足实际用途，若写名单就只给出读者要看的那一项具体名称。只写正文，没有说明、对白引号或字数。不能改成画、动作或评论，不转移话题。' +
             prompt,
           data: { ...data, 字数有误的草稿: correction },
           fields: { versions: list(prompt + '不同方案，每条完整可用。', length ? 4 : 2, length ? 4 : 2) },
@@ -109,6 +133,8 @@ export async function readPage(model: Model, s: Save, c: Command, signal?: Abort
 }
 
 export function reactionIssue(page: string, line: string) {
+  if (/念出来|你念|读出来|你读|你猜|猜猜|慢慢读|卖关子|不给看|别看了/.test(line))
+    return '读者已经读完，不要再让人猜、读、凑近。只说与纸上内容有关的一句心里话。';
   const stated = phraseLength(line);
   return stated && stated !== Array.from(norm(page)).length
     ? '台词的字数与玩家眼前的原文矛盾。不要数数字、提标点或重复文字。说一句她写这句话时挂念的事。'

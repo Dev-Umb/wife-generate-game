@@ -28,6 +28,47 @@ export function openingExchange(s: Save, c: Command) {
 import { changedCircumstance } from './effects.ts';
 import { witnesses } from './constraints.ts';
 
+/** A daily interaction belongs in the journal even if a reader mislabeled
+ * a friendly gesture as progress. Recheck these weak signals when loading
+ * old archives too. A change of permission, opportunity or commitment can
+ * still be a step even if expressed with entirely different words. */
+function incidental(s: Save, p: Scene, kind: Movement, quote: string) {
+  if (!['step', 'choice'].includes(kind) || p.goalProof || !s.criterion || s.criterion.goal !== s.goal)
+    return false;
+  if (kind === 'choice' && !/伸出手|握着|握住|握手|手掌|挥手|点点头|点了点头|拥抱/.test(quote)) return false;
+  const goal = grams(s.goal + ' ' + s.criterion.necessary);
+  if (
+    [...grams(quote + ' ' + p.line)].some(
+      (w) =>
+        goal.has(w) &&
+        !/自己|亲自|想要|一个|可以|终于|没有|真的|一次|一只|不再|现在|时候|必须|亲手|完成|当时|本人/.test(w)
+    )
+  )
+    return false;
+  // An action may name only the moving parts of an object. Accept its
+  // full noun from the scene's index only with literal support in the shot.
+  if (
+    p.cues.some(
+      (cue) =>
+        cue.length >= 2 &&
+        cue !== s.book.name &&
+        !s.places.includes(cue) &&
+        s.goal.includes(cue) &&
+        [...cue].some((ch) => !/[她他你我一个的了是在有地先来着当上手下]/.test(ch) && quote.includes(ch))
+    )
+  )
+    return false;
+  if (
+    /申请|报名|获准|同意|许可|准许|获得|买到|拒绝|决定|放弃|签下|让出|取消|争取|成交|成功|失败|没能|错过|分手|改期|答应|承诺|递交|交稿|通过|退回|退出|尝试|确认|允许|拿到|赶上/.test(
+      quote
+    )
+  )
+    return false;
+  return /(?:轻轻|顺手|随手|指尖|指腹|伸出手|握着|握住|握手|手掌|目光|微笑|微扬|垂眸|笑了笑|打招呼|点点头|歪头|挥手|点了点头|拥抱|耳尖|脸颊|嘴角|瞥了|口袋)/.test(
+    quote
+  );
+}
+
 /**
  * A wish can change the course of several scenes before it is fulfilled.
  * Keep the visible evidence for those turns. Do not promote 'next', a
@@ -38,7 +79,11 @@ export function turningPoints(s: Save) {
     if (weekOf(t.day) !== weekOf(s.day) || isMuted(s, t.id)) return [];
     const { pivot, goalProof, action, line } = t.scene;
     const quote = goalProof || pivot?.quote;
-    if (!quote || (!action.includes(quote) && !line.includes(quote)) || (!goalProof && onlyAtmosphere(quote)))
+    if (
+      !quote ||
+      (!action.includes(quote) && !line.includes(quote)) ||
+      (!goalProof && (onlyAtmosphere(quote) || (pivot && incidental(s, t.scene, pivot.kind, quote))))
+    )
       return [];
     return [{ day: t.day, id: t.id, kind: goalProof ? t.scene.goalStatus : pivot?.kind, quote }];
   });
@@ -106,7 +151,12 @@ export function applyReading(s: Save, c: Command, p: Scene, movement?: Movement,
   delete p.pivot;
   if (settlement(s) || solo(s, c) || changesSubject(c) || !movement) return '';
   const proof = slices(p).find((x) => x.id === source && x.text.length >= 3);
-  if (movement !== 'aside' && proof && !onlyAtmosphere(proof.text)) {
+  if (
+    movement !== 'aside' &&
+    proof &&
+    !onlyAtmosphere(proof.text) &&
+    !incidental(s, p, movement, proof.text)
+  ) {
     p.pivot = { kind: movement, quote: proof.text };
     if (!p.goalStatus || p.goalStatus === 'open') p.goalStatus = 'advanced';
   } else if (p.goalStatus === 'advanced') p.goalStatus = 'open';
@@ -186,6 +236,9 @@ export function agencyContext(s: Save, c: Command) {
     开篇背景以此后互动为准: !closed && s.day <= 2 ? s.book.premise || s.seed.premise : undefined,
     发生在: [timeOf(s.period), s.remote ? '双方分开，只能发消息。角色看不到玩家所在的地方。' : s.location],
     她自己想要: s.goal,
+    本次达成与否: stepsBack(c)
+      ? '玩家在旁观她尝试。请把最重要的一次尝试写到结果。让人看清在什么条件下做到，或栽在了哪一步。不能用一句报喜或散场后的状态代替过程。'
+      : undefined,
     上一周的结局: c.kind === 'continue' ? formerChapters(s).at(-1)?.当周最后一幕以此为准 : undefined,
     工作之外: s.book.interests || undefined,
     今日打算尚未发生:

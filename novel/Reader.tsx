@@ -29,6 +29,7 @@ import {
 import { play, type Suggest } from '../story/engine.ts';
 import { cacheSuggestions } from '../services/novelStore.ts';
 import { settlement } from '../story/continuity.ts';
+import { carried } from '../story/inventory.ts';
 import { playerInput, leftScene } from '../story/commands.ts';
 import { playerOptions } from '../story/options.ts';
 import { privateTurn, playerView, chapterSources } from '../story/memory.ts';
@@ -238,7 +239,7 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
     toggle('end');
   };
   const actButton = ending ? '开启下一章' : final ? '收束本章' : '下一天';
-  const newItem = s.items.find((i) => i.id === turn.id);
+  const newItem = React.useMemo(() => carried(s, 'player').find((i) => i.id === turn.id), [s, turn.id]);
   const activeThread = s.threads.find((t) => t.source === turn.id && t.state === 'open');
   return (
     <main className={'page reader' + (artOnly ? ' art-only' : '')}>

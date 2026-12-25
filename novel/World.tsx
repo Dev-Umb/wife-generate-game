@@ -245,13 +245,19 @@ export function World({ s, tab, close, send, amend, sketch }: Props) {
               个性: b.voice,
               工作以外的生活: s.seed.interests,
               形象: b.look,
-              我: [s.seed.player, s.seed.playerRole].filter(Boolean).join(' · '),
+              我: s.seed.playerRole.startsWith(s.seed.player)
+                ? s.seed.playerRole
+                : [s.seed.player, s.seed.playerRole].filter(Boolean).join(' · '),
               初始关系: b.relation,
               世界: s.seed.world || b.world,
               城市日常: b.world === s.seed.world ? '' : b.world,
               世界规则: b.law,
               故事起点: s.seed.premise || b.premise,
-              配角: [s.seed.cast, ...b.cast].filter(Boolean).join('\n'),
+              配角: [
+                ...new Set(
+                  [...s.seed.cast.split(/\r?\n/), ...b.cast].map((line) => line.trim()).filter(Boolean)
+                ),
+              ].join('\n'),
               基调: s.seed.tone,
               界限: s.seed.limits,
               共同知道: s.known.join('\n'),

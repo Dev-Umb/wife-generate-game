@@ -48,10 +48,19 @@ function gift(s: Save, scene: Scene) {
   return '';
 }
 
-function transfers(s: Save, words: string, item: Item, backOnly = false) {
-  const label = item.label;
+function transfers(s: Save, words: string, label: string, backOnly = false) {
   return words
-    .replace(speech, ' ')
+    .replace(speech, (_, line: string) => {
+      // A spoken correction can explicitly report an already completed
+      // return. Ordinary dialogue (including promises) does not move a prop.
+      if (!line.includes(label) || hypothetical.test(line)) return ' ';
+      const phrase = line.replace(label, '#');
+      return /(?:我把|#)(?:早就|早|已经|刚刚|刚才)(?:把#)?(?:还|交还|归还|退还)给|#我(?:早就|早|已经)(?:还|交还|退还)给/.test(
+        phrase
+      )
+        ? '。' + line + '。'
+        : ' ';
+    })
     .split(/[。！，,；\n]/)
     .some((part) => {
       if (
@@ -59,12 +68,14 @@ function transfers(s: Save, words: string, item: Item, backOnly = false) {
         hypothetical.test(part) ||
         /^(?:她|他|你|他们|她们)/.test(part) ||
         part.startsWith(s.book.name) ||
-        /另一|新买|备用|第二|还在|曾经|昨天|上次|刚才|难道|记得/.test(part)
+        /另一|新买|备用|第二|还在|曾经|昨天|上次|难道|记得|没还|未还|不还|别还|没归还|不归还|没退还|没交还|没把|未曾|打算|还要|要还|才会/.test(
+          part
+        )
       )
         return false;
       const phrase = part.replace(label, '#');
       const to = phrase.match(
-        /#(?:又|轻轻|小心地|亲手|直接|就)?(?:交还|送还|递还|还|递|交|送|塞|放|留|转交)(?:回|给|到|进|入|回给|还给)了?(.+)|(?:交还|递还|归还|还|递|交|送|塞|放|留)(?:给|到|进)了?(.{1,12}?)的?(?:那|这|一)?[颗枚张件个把本封]?#/
+        /#(?:我)?(?:早就|早|已经|刚刚|刚才|又|轻轻|小心地|亲手|直接|就)?(?:交还|送还|退还|归还|递还|还|递|交|送|塞|放|留|转交)(?:回给|还给|回|给|到|进|入)了?(.+)|(?:交还|递还|归还|还|递|交|送|塞|放|留)(?:给|到|进)了?(.{1,12}?)的?(?:那|这|一)?[颗枚张件个把本封]?#/
       );
       if (to) {
         const recipient = to[1] || to[2];
@@ -79,11 +90,23 @@ function transfers(s: Save, words: string, item: Item, backOnly = false) {
       }
       return (
         !backOnly &&
-        /#(?:扔掉|丢掉|烧掉|吃完|喝完|用完|卖掉|扔进|寄出|销毁|归还)|(?:扔掉|丢掉|烧掉|吃完|喝完|用完|卖掉|寄出|销毁|归还)了?(?:那|这)?[颗枚张件个把本封]?#/.test(
+        /#(?:扔掉|丢掉|烧掉|吃完|喝完|用完|卖掉|扔进|寄出|销毁|归还|还了|退还)|(?:扔掉|丢掉|烧掉|吃完|喝完|用完|卖掉|寄出|销毁|交还|送还|归还|退还|还了)了?(?:那|这)?[颗枚张件个把本封]?#/.test(
           phrase
         )
       );
     });
+}
+
+// Both the player's completed action and the character's reaction happen
+// inside a single turn. A hand-off to this character can be reciprocated.
+// A return to somebody else cannot turn into a new gift in the same breath.
+function unavailable(s: Save, text: string, label: string, action: string) {
+  if (!label || !transfers(s, text, label) || transfers(s, text, label, true)) return false;
+  const use = action.replace(label, '#');
+  return (
+    !/(?:另一|新的|第二|新买|备用|另借|重新借|又借|取回|拿回|要回|捡回|赎回)[^。！？]{0,12}#/.test(use) &&
+    !/(?:取回|拿回|要回|捡回|又借|重新借|赎回)[^，。！？]{0,8}#/.test(text.replaceAll(label, '#'))
+  );
 }
 
 /** Replaying the ledger makes a return reversible on a fork and keeps the
@@ -96,9 +119,9 @@ export function carried(s: Save, view: 'player' | 'character' = 'character') {
   for (const t of s.turns) {
     if (hidden.has(t.id)) continue;
     if (t.text && !refused.test(t.scene.action))
-      for (const [label, i] of held) if (transfers(s, t.text, i)) held.delete(label);
+      for (const [label, i] of held) if (transfers(s, t.text, i.label)) held.delete(label);
     const item = byId.get(t.id);
-    if (item) held.set(norm(item.label), item);
+    if (item && !unavailable(s, t.text, item.label, t.scene.action)) held.set(norm(item.label), item);
   }
   return [...held.values()];
 }
@@ -106,7 +129,12 @@ export function carried(s: Save, view: 'player' | 'character' = 'character') {
 export function receive(s: Save, t: Turn) {
   if (t.remote) return '';
   const label = gift(s, t.scene);
-  if (!label || carried(s, 'player').some((i) => norm(i.label) === norm(label))) return '';
+  if (
+    !label ||
+    unavailable(s, t.text, label, t.scene.action) ||
+    carried(s, 'player').some((i) => norm(i.label) === norm(label))
+  )
+    return '';
   s.items.push({ id: t.id, label, day: t.day });
   return label;
 }
@@ -118,14 +146,15 @@ export function recoverReceipts(s: Save) {
   for (const t of s.turns) {
     if (t.remote || recorded.has(t.id) || !/(?:交|塞|递|送|放|还|接过|收下)/.test(t.scene.action)) continue;
     const label = gift(s, t.scene);
-    if (label) s.items.push({ id: t.id, label, day: t.day });
+    if (label && !unavailable(s, t.text, label, t.scene.action))
+      s.items.push({ id: t.id, label, day: t.day });
   }
   return s;
 }
 
 export function custodyConflict(s: Save, c: Command, p: Scene) {
   for (const item of carried(s)) {
-    if (!p.action.includes(item.label) || transfers(s, c.text, item, true)) continue;
+    if (!p.action.includes(item.label) || transfers(s, c.text, item.label, true)) continue;
     const clauses = p.action.replace(speech, ' ').split(/[。！；，,\n]/);
     for (const clause of clauses) {
       if (
@@ -173,6 +202,13 @@ export function acknowledgesCustody(line: string) {
   );
 }
 export function custodyIssue(s: Save, c: Command, p: Scene) {
+  const label = gift(s, p);
+  if (unavailable(s, c.text, label, p.action))
+    return (
+      '「' +
+      label +
+      '」已经在玩家刚才的行动里离手，角色没有取得它。不要再交还、转赠或制造替代品，直接回应玩家的新请求。'
+    );
   if (disputedItem(s, c) && (p.action || !acknowledgesCustody(p.line)))
     return '纠正交接错误。只需明确说出物件在对方手里，承认疏忽。不能虚构另一件物品或补编来历和动作。';
   const item = custodyConflict(s, c, p);

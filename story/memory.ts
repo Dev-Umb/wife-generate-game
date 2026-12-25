@@ -10,6 +10,7 @@ import {
 } from './types.ts';
 import { list, type Model } from './model.ts';
 import { soloPrefix } from './commands.ts';
+import { exchangeFor } from './exchanges.ts';
 
 /** Partial cues reactivate whole episodes. Private player notes never participate in retrieval. */
 export const norm = (s: string) =>
@@ -282,11 +283,17 @@ export function recall(
   );
   const life = norm(s.plan.intent + ' ' + s.plan.pressure + ' ' + (closed ? '' : s.goal));
   const requested = recollectionDay(s, query);
+  const pair = query ? exchangeFor(s, banned, query, requested) : undefined;
+  const linked = (e: Episode) => (pair && e.id === 'scene:' + pair.disclosure.id ? pair : undefined);
+  const sourceIds = (e: Episode) => {
+    const relation = linked(e);
+    return relation ? [relation.topic.id, ...e.source] : e.source;
+  };
   const raw = new Map(s.turns.map((t) => [t.id, original(t)]));
   const texts = pool.map(
     (e) =>
       e.body ??
-      e.source
+      sourceIds(e)
         .map((id) => raw.get(id))
         .filter(Boolean)
         .join('\n\n')
@@ -312,7 +319,7 @@ export function recall(
   }
   const seed = nodes.map(({ tags, index, doc }, i) => {
     const ep = pool[i];
-    let score = ep.pinned ? 16 : 0;
+    let score = (ep.pinned ? 16 : 0) + (linked(ep) ? 16 : 0);
     if (ep.day > 0 && ep.day === requested) score += 7;
     if (
       ep.owner === 'character' &&
@@ -374,7 +381,8 @@ export function recall(
       continue;
     // Filter before claiming the sources. A long day that mentions a
     // retired topic must not suppress its still-relevant individual turns.
-    if (!texts[i] || (accept && !accept(ep, texts[i])) || ep.source.some((id) => sources.has(id))) continue;
+    const ids = sourceIds(ep);
+    if (!texts[i] || (accept && !accept(ep, texts[i])) || ids.some((id) => sources.has(id))) continue;
     if (texts[i].length > budget) continue; // smaller constituent scenes remain eligible
     picked.push({
       id: ep.id,
@@ -385,7 +393,7 @@ export function recall(
       original: texts[i],
     });
     budget -= texts[i].length;
-    ep.source.forEach((id) => sources.add(id));
+    ids.forEach((id) => sources.add(id));
   }
   return picked;
 }

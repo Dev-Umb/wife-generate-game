@@ -30,6 +30,7 @@ const mime = {
   '.js': 'text/javascript',
   '.css': 'text/css',
   '.png': 'image/png',
+  '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
 };
 let mode = 'ok',
@@ -165,6 +166,25 @@ try {
   assert.equal((await db()).length, 0);
   await page.keyboard.press('Escape');
   await dialog('我的书架').waitFor();
+  const covers = page.locator('.reading-cover');
+  assert.equal(await covers.count(), 4);
+  await covers.evaluateAll((imgs) => Promise.all(imgs.map((img) => img.decode())));
+  await close();
+  await page.goto(origin + '/?read=bicycle');
+  await dialog('逐幕回看').waitFor();
+  assert.match(await dialog('逐幕回看').innerText(), /黛芙/);
+  await page.getByLabel('跳到某一天').selectOption('7');
+  for (let i = 0; i < 4; i++) await click('下一幕');
+  const lap = page.locator('.story-stage.illustrated .land');
+  await lap.waitFor();
+  await lap.evaluate((el) => el.decode());
+  assert.match(await dialog('逐幕回看').innerText(), /绕喷泉一周/);
+  await screenshot('bicycle');
+  await click('下一幕');
+  assert.match(await dialog('逐幕回看').innerText(), /四十天|胡萝卜/);
+  assert.equal((await db()).length, 0);
+  assert.equal(requested.length, 0);
+  await click('返回书架');
   await close();
   await page.goto(origin + '/?read=applause');
   await dialog('逐幕回看').waitFor();

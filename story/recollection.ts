@@ -27,7 +27,10 @@ export function asksForEvent(s: Save, c: Command) {
     !/我们|你说过|告诉过我|我们一起|你答应|约好了/.test(q)
   )
     return false;
-  const recall = /记得|记不记|回想|忘了|说过|当初|当时|说好|答应过|还记不|来着|那时候|那会儿/.test(q);
+  const recall =
+    /记得|记不记|回想|忘了|说过|当初|当时|说好|答应过|还记不|来着|那时候|那会儿|怎么约定的|怎么定的|当初约的|第[一二三四五六七八九十\d]+条(?:是|说)/.test(
+      q
+    );
   const date = recollectionDay(s, q);
   return (
     (recall || date !== undefined || !!namingSubject(q)) &&
@@ -53,9 +56,25 @@ function narrator(q: string) {
 function playerAsAddressed(text: string) {
   return text.replace(/[我你](?!们)/g, (w) => (w === '我' ? '你' : '我'));
 }
+/** A question is ordinarily not evidence. A concrete proposal followed
+ * immediately by express acceptance is evidence of what was agreed, not
+ * proof the players later kept it. Never promote an unanswered guess. */
+function acceptedProposal(t: Turn) {
+  if (
+    !/(?:就按你说的|听你的|就这么定|一言为定|说定了|成交|我同意|我答应)/.test(t.scene.line) ||
+    /(?:不同意|没答应|不答应|不行|不可以|不想|除非|要是|如果|才行|前提|不能|再考虑)/.test(t.scene.line)
+  )
+    return '';
+  return (
+    t.text.match(
+      /(?:^|[，。；“「])((?:改(?:成|为)?|换成|以后|往后|不如|下次|咱们|我们)(?![你我他她]?猜)[^？?。！]{2,36}?)(?:好不好|可以吗|好吗|怎么样|如何)[?？][”」]?\s*$/
+    )?.[1] ?? ''
+  );
+}
 function parts(t: Turn, speaker?: string) {
   return {
     当时你告诉我的事: speaker === '你' ? '' : playerAsAddressed(declarativeText(t.text)),
+    你提出而我当场接受的建议: speaker === '你' ? '' : playerAsAddressed(acceptedProposal(t)),
     现场: speaker ? '' : t.scene.action,
     角色: speaker === '我' ? '' : t.scene.line,
   };
@@ -177,9 +196,19 @@ async function inCharacter(
     const text = parts(t, '我').当时你告诉我的事;
     const speech = [...text.matchAll(/[“「『"]([^”」』"\n]+)[”」』"]/gu)].map((m) => m[1]);
     const plain = text.replace(/[“「『"]([^”」』"\n]+)[”」』"]/gu, '\n');
-    return [...speech, ...(plain.match(/[^。！？\n]+[。！？]?/g) ?? [])]
-      .map((x) => ({ t, words: x.trim() }))
-      .filter((r) => r.words.length >= 3 && r.words.length < 125 && !/[？?]$/.test(r.words));
+    return (
+      [...speech, ...(plain.match(/[^。！？\n]+[。！？]?/g) ?? [])]
+        // A quoted statement can run into a second, interrogative sentence.
+        // Removing the question for evidence can leave a dangling outer mark.
+        .map((x) => ({
+          t,
+          words: x
+            .trim()
+            .replace(/^[“「『"]([^”」』"]+)$/u, '$1')
+            .replace(/^([^“「『"]+)[”」』"]$/u, '$1'),
+        }))
+        .filter((r) => r.words.length >= 3 && r.words.length < 125 && !/[？?]$/.test(r.words))
+    );
   });
   if (!units.length) return;
   const two = (c.text.match(/[?？]/g) || []).length >= 2;

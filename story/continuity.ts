@@ -179,10 +179,47 @@ function replaysEvent(s: Save, a: string) {
     );
 }
 
+function accidentIssue(s: Save, c: Command, a: string) {
+  // A confession about yesterday is not a second accident in this shot.
+  const mishap =
+    /(?:摔(?:了|倒|下|跤|伤|坏|破)|跌(?:倒|下|了)|受伤|撞(?:上|到|伤|倒)|扭伤|滑倒|绊倒|摔了一跤)/;
+  const implied = /(.{2,7})(?:就|便|都能|又)(?:摔|跌倒|撞伤|滑倒)/.exec(a);
+  if (
+    /(?:你|你的?车)(?:刚刚|刚才|刚|方才|突然|一下子|刚又|当场)(?:就|又|不小心)?(?:摔|跌|受伤|撞上|撞到|扭伤|滑倒|绊倒)/.test(
+      a
+    ) ||
+    (implied &&
+      !/下次|明天|如果|万一|要是|要不|差点|没|险些|小心|我|她|他/.test(implied[1]) &&
+      c.text.includes(implied[1].slice(-2)))
+  ) {
+    const actual = [
+      c.text,
+      ...s.turns
+        .slice(-2)
+        .filter((t) => t.day === s.day && t.location === s.location && !isMuted(s, t.id))
+        .map((t) => t.text),
+    ];
+    if (
+      !actual.some((text) =>
+        text
+          .split(/[，。；！？,\n]/)
+          .some(
+            (v) =>
+              mishap.test(v) &&
+              !/昨天|以前|之前|上次|万一|如果|差点|险些|没|不|小心|会不会|仿佛/.test(v.replace('不小心', ''))
+          )
+      )
+    )
+      return '玩家没有在眼前遭遇这次意外。不要把别处或以前的经历搬到刚才，原样尊重玩家实际做完的动作。';
+  }
+  return '';
+}
 function playerAgency(s: Save, c: Command, a: string) {
   // Narration sometimes uses a proper name in place of a second person,
   // even after reading the instruction to leave the player in control.
   if (s.seed.player.length >= 2 && s.seed.player !== s.book.name) a = a.replaceAll(s.seed.player, '你');
+  const accident = accidentIssue(s, c, a);
+  if (accident) return accident;
   // "I moved a chair" cannot license "you poured a drink" merely because
   // both clauses use 把. Compare the actual object of each narrated action.
   if (c.kind !== 'use') {
@@ -407,8 +444,25 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
     ((!scene.action.includes(s.book.name) && !/[她他]/.test(scene.action)) || observe.test(scene.action))
   )
     return '角色还没行动，不能只有环境变化。让她自己做一件影响当下的决定，写出结果。';
-  const agency = playerAgency(s, c, scene.action);
+  const agency = playerAgency(s, c, scene.action) || accidentIssue(s, c, scene.line);
   if (agency) return agency;
+  const denial = scene.line.match(
+    /你(?:怎么|刚才|竟然|就|才|还)?连([一二两三四五六七八九十百\d]+[个张块公里米分钟天夜本步页层站圈只遍]+).{0,5}?(?:都|也)(?:没|不|[走跨跳越搬拿翻骑跑做读吃]不)/
+  );
+  if (
+    denial &&
+    c.text
+      .split(/[，。！？；\n]/)
+      .some(
+        (part) =>
+          part.includes(denial[1]) &&
+          /(?:过|完|到|满|成|越|了)(?:了)?/.test(part) &&
+          !/没|不|想|将要|会|差|如果|打算|准备|昨天|上回/.test(part)
+      )
+  )
+    return (
+      '玩家刚刚实际做到了「' + denial[1] + '」的程度。不要为了打趣就说这都做不到，承认他已经做到的部分。'
+    );
   // Deliberately reciting a name, address or time the player requested is
   // allowed to use the exact original words. No scene action may be replayed.
   if (quoting && !scene.action && c.kind === 'talk' && scene.line) {
@@ -498,7 +552,16 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
       // Don't ban incidental shared names or a repeated place in a new scene.
       const matches = longQuotes.filter((w) => old.includes(w));
       if (!matches.length) return false;
-      if (t.location !== s.location && matches.length < 4 && similarity(dialogue, old) <= 0.46) return false;
+      const repeatedClause = sentences.some(
+        (x) => x.length >= 9 && old.includes(x) && !playerWords.includes(x)
+      );
+      if (
+        t.location !== s.location &&
+        !repeatedClause &&
+        matches.length < 4 &&
+        similarity(dialogue, old) <= 0.46
+      )
+        return false;
       return matches.some(
         (w) => ![s.book.name, s.seed.player, ...s.places].some((name) => norm(name).includes(w))
       );

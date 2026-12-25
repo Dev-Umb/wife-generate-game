@@ -628,7 +628,7 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
         director +
         `
 为刚刚真实发生的这一章写尾声。按证据总结她的目标落在何处，允许失败、折中、放下，绝不虚构圆满、共同出席或玩家承诺。
-给下一章构想一个由此生长、行动和追求均不同的新愿望。优先考虑这周她主动提出但尚未赴的约、想做却没敢做的事，或者最后一句话给她的触动。这些经历比角色职业和口头禅更重要。绝不换个物件做同一件事。给余韵，不做预告片，不硬埋阴谋。`,
+给下一章构想一个由此生长、行动和追求均不同的新愿望。优先考虑这周她主动提出但尚未赴的约、想做却没敢做的事，或者最后一句话给她的触动。这些经历比角色职业和口头禅更重要。二人约好同行，就考虑她本人想为这段相处做些什么。不要强行拼接不同的线索。比喻、图案和玩笑都不能当作实物使用。绝不换个物件做同一件事。给余韵，不做预告片，不硬埋阴谋。`,
       data: {
         ...canon(s),
         这一周: history(s),
@@ -660,7 +660,7 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
         nextGoal:
           '这一项只属于' +
           s.book.name +
-          '本人。用第一人称写自己愿意尝试的新事情，能通过亲身行动办到。不能让玩家替她行动，不能给自己送谢礼，禁止沿用旧目标的手段、工作内容或器物，30字内',
+          '本人。必须从“我想”开始。说到其他人请用姓名。留给我一个能靠我自己行动的新追求，不把我对玩家的要求写成我的任务。不能给自己送谢礼，禁止沿用旧目标的手段、工作内容或器物，30字内',
         nextTitle: '下一章的篇名，8字内',
       },
     },
@@ -682,7 +682,13 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
           最后一幕: [final.action, final.line],
           约定: agreements(s),
         },
-        fields: { nextGoal: '第一人称，一句话写清自己想实际做到什么。30字内', nextTitle: '新篇名，八字以内' },
+        fields: {
+          nextGoal:
+            '你就是' +
+            s.book.name +
+            '。以“我想”开头，想靠自己做到什么？写他人一律用具体称呼或姓名，不用代词。30字内',
+          nextTitle: '新篇名，八字以内',
+        },
         temperature: 0.65,
         maxTokens: 170,
       },
@@ -706,6 +712,14 @@ export function wrongProtagonist(s: Save, goal: string) {
     role = norm(s.book.name),
     player = norm(s.seed.player);
   if (!text || text === norm(s.goal)) return true;
+  // With neither a subject nor a named addressee "陪她…" can turn
+  // what she asked the player to do into an assignment for herself.
+  if (
+    !/^(?:我|咱)/.test(text) &&
+    /(?:陪同?|答谢|邀请|夸赞|还给|交给|送给|帮忙陪|跟|和)[她他](?!们)/.test(text) &&
+    ![role, player].some((n) => n && text.includes(n))
+  )
+    return true;
   if (
     player &&
     player !== role &&

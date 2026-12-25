@@ -55,7 +55,18 @@ interface ShelfProps {
 // Fixed local archives only. The query string cannot supply a file or URL.
 const readings = [
   {
+    key: 'bicycle',
+    cover: '/art/cover-bicycle.webp',
+    title: '魔王大人，请靠右',
+    chapter: '胡萝卜与晨钟',
+    label: '翻开黛芙与岑野的实玩',
+    caption: '黛芙 × 岑野　·　49 幕',
+    detail: '停战三年后，前魔王骑车撞上了我的店门。她不会骑车，巧得很，前骑士也不会。',
+    file: new URL('../docs/playthrough/bicycle.afterseven.json', import.meta.url),
+  },
+  {
     key: 'applause',
+    cover: '/art/cover-applause.webp',
     title: '请别替我鼓掌',
     chapter: '开张了',
     label: '翻开钟弥与杜弦的实玩',
@@ -65,6 +76,7 @@ const readings = [
   },
   {
     key: 'week',
+    cover: '/art/cover-cloud.webp',
     title: '明年秋天，最后一炉',
     chapter: '半个脆皮',
     label: '翻开实玩存档',
@@ -74,6 +86,7 @@ const readings = [
   },
   {
     key: 'again',
+    cover: '/art/cover-autumn.webp',
     title: '明年秋天，最后一炉',
     chapter: '灯装在哪一边',
     label: '翻开另一次栖云实玩',
@@ -280,7 +293,7 @@ function Shelf({
             {readings.map((entry) => (
               <article className="sample-row" key={entry.key}>
                 <button className="volume sample" onClick={() => sample(entry)} aria-label={entry.label}>
-                  <BookOpen />
+                  <img className={'reading-cover ' + entry.key} src={entry.cover} alt="" loading="lazy" />
                   <span>
                     <small>{entry.caption}</small>
                     <strong>
