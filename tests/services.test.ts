@@ -199,6 +199,10 @@ test('one deliberately supplied inline portrait is sent as a file only for suppo
   await assert.rejects(illustrate(artProviders.aimon, 'item', '道具', undefined, reference));
   await assert.rejects(illustrate(artProviders.local, 'scene', '场景', undefined, reference));
   await assert.rejects(
+    illustrate(artProviders.aimon, 'portrait', '表情', undefined, reference + 'A'.repeat(12 * 1024 * 1024)),
+    /8 MB/
+  );
+  await assert.rejects(
     illustrate(artProviders.aimon, 'portrait', '立绘', undefined, 'https://third.example/')
   );
   await illustrate(artProviders.aimon, 'portrait', '表情', undefined, reference);

@@ -64,7 +64,7 @@ export async function checkedImage(url: string) {
 export function artPrompt(kind: CanvasKind, look: string, scene: string, style: string, extra = '') {
   const composition = {
     portrait:
-      '原创单人角色立绘，正面四分之三视角，发顶和双肩完整，取景到大腿，眼睛看向观众，轮廓清晰，人物居中。干净的浅色单色背景，无道具遮脸。',
+      '原创单人角色立绘，正面四分之三视角，发顶和双肩完整，取景到大腿，眼睛看向观众，轮廓清晰，人物居中，无道具遮脸。透明底 PNG，人物以外的像素全透明，保留头发边缘。不要白底、色块、阴影底板或棋盘格。',
     background: '纯景空镜，无人。宽银幕，丰富的前中远景，留出人物站位，精致的天空与环境光。',
     scene: '电影感宽银幕故事插画，抓住动作与情绪的转折，具有纵深的完整环境。',
     item: '单件物品的概念插画，主体居中，方形构图，简洁背景。',
@@ -95,8 +95,15 @@ async function referenceData(portrait: string, signal?: AbortSignal) {
   if (builtInPortrait(portrait)) {
     const response = await fetch(portrait, { signal, redirect: 'error', credentials: 'omit' });
     if (!response.ok) throw new Error('读取原画失败，尚未发送。');
-    return fileImage(await response.blob());
+    portrait = await fileImage(await response.blob());
   }
+  // The game can display 12 MiB portraits locally. The gateway accepts
+  // only 8 MiB in a multipart edit request.
+  const bytes =
+    ((portrait.length - portrait.indexOf(',') - 1) * 3) / 4 -
+    (portrait.endsWith('==') ? 2 : portrait.endsWith('=') ? 1 : 0);
+  if (bytes > 8 * 1024 * 1024)
+    throw new Error('参考立绘超过 Aimon 的 8 MB 限制，尚未发送。请换小图或只用文字生成。');
   return portrait;
 }
 

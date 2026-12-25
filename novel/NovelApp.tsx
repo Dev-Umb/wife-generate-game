@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { artist } from '../services/illustration.ts';
 import { books, commit, fork, removeBook } from '../services/novelStore.ts';
+import { drafts, dropDraft, recoverDraft, type Draft, type Workspace } from '../services/setupDraft.ts';
 import { getAllSessions } from '../services/storageService.ts';
 import type { GameState } from '../types.ts';
 import type { Save } from '../story/types.ts';
@@ -40,6 +41,9 @@ import { getPreferences, PreferencesPanel } from './Preferences.tsx';
 
 interface ShelfProps {
   library: Save[];
+  unfinished: Draft[];
+  reopen: (draft: Draft) => void;
+  discard: (draft: Draft) => void;
   open: (s: Save) => void;
   duplicate: (s: Save) => void;
   remove: (s: Save) => void;
@@ -71,9 +75,22 @@ const readings = [
 ];
 const readingByLink = () =>
   readings.find((r) => r.key === new URLSearchParams(window.location.search).get('read'));
-function Shelf({ library, open, duplicate, remove, adapt, close, edit, restore }: ShelfProps) {
+function Shelf({
+  library,
+  unfinished,
+  reopen,
+  discard,
+  open,
+  duplicate,
+  remove,
+  adapt,
+  close,
+  edit,
+  restore,
+}: ShelfProps) {
   const [legacy, load] = useState<GameState[]>();
   const [removing, ask] = useState<Save>();
+  const [deleting, askDiscard] = useState<Draft>();
   const [backingUp, confirm] = useState<Save>();
   const [playback, show] = useState<Save>();
   const file = useRef<HTMLInputElement>(null);
@@ -178,7 +195,36 @@ function Shelf({ library, open, duplicate, remove, adapt, close, edit, restore }
         </>
       ) : (
         <>
-          {!library.length && <p className="hint">书架还空着。开始第一幕，故事会自动保存在这里。</p>}
+          {unfinished.map((d) => {
+            const title = d.book?.title || d.seed.name || '未命名的故事';
+            return (
+              <article className="book-row draft-row" key={d.id}>
+                <button
+                  className="volume sample"
+                  aria-label={'继续创作「' + title + '」'}
+                  onClick={() => reopen(d)}
+                >
+                  <Feather />
+                  <span>
+                    <small>草稿　·　{dateLabel(d.updated)}</small>
+                    <strong>{title}</strong>
+                    <small>{d.book ? '故事开始之前' : '人物与世界'}　·　继续创作</small>
+                  </span>
+                  <ChevronRight />
+                </button>
+                <button
+                  className="bare"
+                  aria-label={'删除草稿「' + title + '」'}
+                  onClick={() => askDiscard(d)}
+                >
+                  <Trash2 />
+                </button>
+              </article>
+            );
+          })}
+          {!library.length && !unfinished.length && (
+            <p className="hint">书架还空着。创作草稿和开始后的故事都会自动保存在这里。</p>
+          )}
           {library.map((s) => (
             <article key={s.id} className="book-row">
               <button className="volume" onClick={() => open(s)}>
@@ -249,6 +295,30 @@ function Shelf({ library, open, duplicate, remove, adapt, close, edit, restore }
           </section>
         </>
       )}
+      {deleting && (
+        <Panel
+          title="删除这份草稿？"
+          close={() => askDiscard(undefined)}
+          foot={
+            <>
+              <button className="bare" onClick={() => askDiscard(undefined)}>
+                保留
+              </button>
+              <button
+                className="primary destructive"
+                onClick={() => {
+                  discard(deleting);
+                  askDiscard(undefined);
+                }}
+              >
+                删除草稿
+              </button>
+            </>
+          }
+        >
+          <p>这份草稿的设定和画作将从此浏览器删除。已开始的故事不受影响。</p>
+        </Panel>
+      )}
       {backingUp && (
         <Panel
           title="保存完整备份？"
@@ -304,11 +374,13 @@ function Shelf({ library, open, duplicate, remove, adapt, close, edit, restore }
 function Cover({
   fresh,
   shelf,
+  count,
   latest,
   resume,
 }: {
   fresh: () => void;
   shelf: () => void;
+  count: number;
   latest?: Save;
   resume: () => void;
 }) {
@@ -352,6 +424,11 @@ function Cover({
           <button className="cover-alt" onClick={shelf}>
             <Library />
             我的书架
+            {count > 0 && (
+              <small className="draft-count" aria-hidden="true">
+                草稿 {count}
+              </small>
+            )}
             <ChevronRight />
           </button>
         </nav>
@@ -376,6 +453,8 @@ export function NovelApp() {
   const [s, openBook] = useState<Save>();
   const [legacy, adapt] = useState<GameState>();
   const [draft, edit] = useState<Save>();
+  const [resumed, recover] = useState<Workspace>();
+  const [unfinished, sync] = useState<Draft[]>([]);
   const [shelf, list] = useState(() => !!readingByLink());
   const [busy, status] = useState('');
   const lock = useRef<AbortController | null>(null);
@@ -383,6 +462,13 @@ export function NovelApp() {
   const fail = (e: unknown) => say(e instanceof Error ? e.message : '操作未完成，请重试');
   useEffect(() => {
     let active = true;
+    drafts()
+      .then((rows) => {
+        if (active) sync(rows);
+      })
+      .catch((e) => {
+        if (active) fail(e);
+      });
     books()
       .then((values) => {
         if (active) order(values);
@@ -415,14 +501,33 @@ export function NovelApp() {
       }
     }
   };
-  const start = (record?: GameState, base?: Save) => {
+  const start = (record?: GameState, base?: Save, workspace?: Workspace) => {
     list(false);
     adapt(record);
     edit(base);
+    recover(workspace);
     go('setup');
   };
+  const reopen = (row: Draft) =>
+    run('打开草稿…', async (signal) => {
+      const workspace = await recoverDraft(row.id);
+      const record = workspace.legacyId
+        ? (await getAllSessions()).find((g) => g.sessionId === workspace.legacyId)
+        : undefined;
+      signal.throwIfAborted();
+      if (workspace.legacyId && !record) throw new Error('找不到用于续写的原版存档。草稿仍然保留。');
+      start(record, undefined, workspace);
+    });
+  const discard = (row: Draft) =>
+    run('删除草稿…', async () => {
+      await dropDraft(row);
+      sync((old) => old.filter((d) => d.id !== row.id));
+    });
   const read = (save: Save) => {
     list(false);
+    recover(undefined);
+    edit(undefined);
+    adapt(undefined);
     openBook(save);
     go('reader');
   };
@@ -440,9 +545,10 @@ export function NovelApp() {
     });
   const showShelf = () =>
     run('整理书架…', async (signal) => {
-      const updated = await books();
+      const [updated, work] = await Promise.all([books(), drafts()]);
       signal.throwIfAborted();
       order(updated);
+      sync(work);
       list(true);
     });
   const resume = () =>
@@ -456,20 +562,35 @@ export function NovelApp() {
   const home = () => {
     go('cover');
     openBook(undefined);
+    recover(undefined);
+    edit(undefined);
+    adapt(undefined);
+    drafts().then(sync).catch(fail);
     books().then(order).catch(fail);
   };
   return (
     <Context.Provider value={{ ...prefs, settings: () => show(true), run, fail }}>
       {screen === 'cover' && (
-        <Cover fresh={() => start()} shelf={showShelf} latest={library[0]} resume={resume} />
+        <Cover
+          fresh={() => start()}
+          shelf={showShelf}
+          latest={library[0]}
+          resume={resume}
+          count={unfinished.length}
+        />
       )}
-      {screen === 'setup' && <Setup home={home} open={amend} legacy={legacy} draft={draft} />}
+      {screen === 'setup' && (
+        <Setup home={home} open={amend} legacy={legacy} draft={draft} resumed={resumed} />
+      )}
       {screen === 'reader' && s && (
         <Reader key={s.id} s={s} amend={amend} home={home} branch={() => duplicate(s)} shelf={showShelf} />
       )}
       {shelf && (
         <Shelf
           library={library}
+          unfinished={unfinished}
+          reopen={reopen}
+          discard={discard}
           open={(record) => {
             read(record);
             list(false);

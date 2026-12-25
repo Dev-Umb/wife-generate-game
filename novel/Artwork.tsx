@@ -13,6 +13,7 @@ import {
   type CanvasKind,
 } from '../services/illustration.ts';
 import type { Emotion, Expressions } from '../story/types.ts';
+import type { Study } from '../services/setupDraft.ts';
 import { Field, Panel, SettingsButton, Tabs, useGame } from './ui.tsx';
 
 export interface ArtworkProps {
@@ -26,6 +27,8 @@ export interface ArtworkProps {
   item?: { label: string; image?: string };
   begin?: CanvasKind;
   faces?: Expressions;
+  study?: Study;
+  remember?: (study?: Study) => void;
   mood?: Emotion;
   apply: (kind: CanvasKind, image: string, signal: AbortSignal, face?: Emotion) => Promise<void>;
   close: () => void;
@@ -33,9 +36,9 @@ export interface ArtworkProps {
 const labels = { portrait: '角色立绘', background: '背景', scene: '本幕插画', item: '物品绘制' };
 export function Artwork(props: ArtworkProps) {
   const { art, run, fail } = useGame();
-  const { item, portrait, background, frame, scene, close } = props;
-  const [kind, toKind] = useState<CanvasKind>(item ? 'item' : props.begin || 'portrait');
-  const [slot, pickSlot] = useState<Emotion | ''>('');
+  const { item, portrait, background, frame, scene, close, study, remember } = props;
+  const [kind, toKind] = useState<CanvasKind>(item ? 'item' : study?.kind || props.begin || 'portrait');
+  const [slot, pickSlot] = useState<Emotion | ''>(study?.face || '');
   const [guide, setGuide] = useState(false);
   const eligible = canGuide(art, kind, portrait) && (kind === 'scene' || !!slot);
   const guided = eligible && guide;
@@ -46,6 +49,7 @@ export function Artwork(props: ArtworkProps) {
     item: item?.image || '',
     ...(portrait === artist ? artistFaces : {}),
     ...props.faces,
+    ...(study ? { [study.face || study.kind]: study.image } : {}),
   });
   const key = kind === 'portrait' && slot ? slot : kind;
   const builtInFace = slot ? artistFaces[slot] : undefined;
@@ -60,10 +64,11 @@ export function Artwork(props: ArtworkProps) {
       k === 'portrait' && face
         ? '表情立绘。镜头构图、衣装保持一致，此刻的神情是「' +
             expressionNames[face] +
-            '」，用眉眼和自然的姿态表现。'
+            '」，用眉眼和自然的姿态表现。若有参考图，保持原有画布、位置、拍摄距离、服装和面部特征，只调整表情。人物之外的区域必须全透明。'
         : ''
     );
-  const [prompt, setPrompt] = useState(() => promptFor(kind));
+  const [prompt, setPrompt] = useState(() => study?.prompt || promptFor(kind));
+  const hasStudy = study && (study.face || study.kind) === key;
   const file = useRef<HTMLInputElement>(null);
   const upload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const selected = event.target.files?.[0];
@@ -83,10 +88,13 @@ export function Artwork(props: ArtworkProps) {
       );
       signal.throwIfAborted();
       image(result);
+      if (kind === 'portrait' || kind === 'background')
+        remember?.({ kind, face: (kind === 'portrait' && slot) || undefined, image: result, prompt });
     });
   const apply = () =>
     run('保存画作…', async (signal) => {
       await props.apply(kind, current, signal, kind === 'portrait' && slot ? slot : undefined);
+      if (hasStudy) remember?.();
       close();
     });
   const options = scene
@@ -121,7 +129,11 @@ export function Artwork(props: ArtworkProps) {
           choose={(k) => {
             setGuide(false);
             toKind(k);
-            setPrompt(promptFor(k));
+            setPrompt(
+              study?.kind === k && (k !== 'portrait' || (study.face || '') === slot)
+                ? study.prompt
+                : promptFor(k)
+            );
           }}
         />
       )}
@@ -139,7 +151,11 @@ export function Artwork(props: ArtworkProps) {
                   const face = e.target.value as Emotion | '';
                   setGuide(false);
                   pickSlot(face);
-                  setPrompt(promptFor('portrait', face));
+                  setPrompt(
+                    study?.kind === 'portrait' && (study.face || '') === face
+                      ? study.prompt
+                      : promptFor('portrait', face)
+                  );
                 }}
               >
                 <option value="">常驻立绘</option>
@@ -197,6 +213,24 @@ export function Artwork(props: ArtworkProps) {
               : ''}
           </p>
           <div className="actions minor">
+            {hasStudy && (
+              <button
+                className="bare"
+                onClick={() => {
+                  image(
+                    kind === 'background'
+                      ? background
+                      : slot
+                        ? (props.faces?.[slot] ?? (portrait === artist ? artistFaces[slot] : '') ?? '')
+                        : portrait
+                  );
+                  remember?.();
+                  setPrompt(promptFor(kind));
+                }}
+              >
+                舍弃草图
+              </button>
+            )}
             {current && (
               <a download={labels[kind]} href={current} className="bare">
                 <Download />
@@ -223,7 +257,13 @@ export function Artwork(props: ArtworkProps) {
           </div>
         </div>
       </div>
-      {!item && <p className="hint">每次采用当前页的一张画。未采用的草稿在关闭后丢弃。</p>}
+      {!item && (
+        <p className="hint">
+          {remember
+            ? '开场前会在本机暂存最近生成的一张草图。选「采用」才会带入故事。'
+            : '每次采用当前页的一张画。未采用的草稿在关闭后丢弃。'}
+        </p>
+      )}
     </Panel>
   );
 }

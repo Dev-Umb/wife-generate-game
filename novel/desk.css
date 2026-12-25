@@ -85,6 +85,36 @@
 .editor-title {
   padding: clamp(21px, 4vh, 48px) 0 13px;
 }
+.draft-line,
+.draft-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.draft-line small {
+  margin-left: auto;
+  color: #865732;
+  font-size: 11px;
+}
+.draft-row .volume,
+.draft-row .volume span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.draft-row .volume.sample {
+  padding: 0;
+}
+.bookmarks .draft-count {
+  font: 11px var(--sans);
+  color: #ffdfad;
+  white-space: nowrap;
+  letter-spacing: 0;
+}
+.bookmarks .cover-alt:has(.draft-count) {
+  gap: 10px;
+  padding-inline: min(4vw, 20px);
+}
 .editor-title h1 {
   margin: 6px 0 8px;
   font-size: clamp(26px, 2.65vw, 38px);

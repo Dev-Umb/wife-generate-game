@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Dice5, Feather, Palette, RotateCw, Sparkle } from 'lucide-react';
 import { JOBS_MAP, PERSONALITY_MAP, RACES_MAP, WORLD_OPTIONS } from '../story/presets.ts';
 import {
@@ -15,8 +15,9 @@ import { createBook } from '../story/director.ts';
 import { newSave, play } from '../story/engine.ts';
 import { artist, paper } from '../services/illustration.ts';
 import { fromLegacy, legacySeed } from '../services/novelStore.ts';
+import { makeWriter, type Study, type Workspace } from '../services/setupDraft.ts';
 import { Artwork } from './Artwork.tsx';
-import { Field, Mark, SettingsButton, Tabs, useGame, type Amend } from './ui.tsx';
+import { Field, Mark, Panel, SettingsButton, Tabs, useGame, type Amend } from './ui.tsx';
 import type { GameState } from '../types.ts';
 
 export const sample: Seed = {
@@ -181,17 +182,56 @@ interface Props {
   open: Amend;
   legacy?: GameState;
   draft?: Save;
+  resumed?: Workspace;
 }
-export function Setup({ home, open, legacy, draft }: Props) {
-  const { run, text, suggestions } = useGame();
-  const [seed, edit] = useState<Seed>(() => (legacy ? legacySeed(legacy) : draft?.seed || { ...sample }));
-  const [book, preview] = useState<Book | null>(null);
-  const [portrait, show] = useState(legacy ? legacy.waifuImage || '' : (draft?.portrait ?? artist));
-  const [faces, pose] = useState<Expressions>(draft?.faces || {});
-  const [ground, setGround] = useState(legacy ? legacy.initialSceneImage || '' : (draft?.background ?? ''));
-  const [placeArt, keepPlaceArt] = useState(!!draft);
+export function Setup({ home, open, legacy, draft, resumed }: Props) {
+  const { run, text, suggestions, fail } = useGame();
+  const [seed, edit] = useState<Seed>(
+    () => resumed?.seed ?? (legacy ? legacySeed(legacy) : draft?.seed || { ...sample })
+  );
+  const [book, preview] = useState<Book | null>(resumed?.book ?? null);
+  const [portrait, show] = useState(
+    resumed?.art.portrait ?? (legacy ? legacy.waifuImage || '' : (draft?.portrait ?? artist))
+  );
+  const [faces, pose] = useState<Expressions>(resumed?.art.faces ?? draft?.faces ?? {});
+  const [ground, setGround] = useState(
+    resumed?.art.ground ?? (legacy ? legacy.initialSceneImage || '' : (draft?.background ?? ''))
+  );
+  const [placeArt, keepPlaceArt] = useState(resumed?.placeArt ?? !!draft);
+  const [places] = useState(
+    () =>
+      resumed?.art.places ??
+      Object.fromEntries(Object.entries(draft?.frames ?? {}).filter(([key]) => key.startsWith('place:')))
+  );
   const [studio, draw] = useState(false);
-  const [generated, take] = useState<Book>();
+  const [study, remember] = useState<Study | undefined>(resumed?.art.study);
+  const [generated, take] = useState<Book | undefined>(resumed?.generated);
+  const [writer] = useState(() => makeWriter(resumed));
+  const [unsaved, warn] = useState(false);
+  const [status, setStatus] = useState(resumed ? '草稿已恢复' : '');
+  const art = useMemo(
+    () => ({ portrait, ground, faces, places, study }),
+    [portrait, ground, faces, places, study]
+  );
+  const manuscript = useMemo(
+    () => ({ seed, book, generated, placeArt, legacyId: legacy?.sessionId }),
+    [seed, book, generated, placeArt, legacy]
+  );
+  const last = useRef({ art, manuscript });
+  useEffect(() => {
+    if (last.current.art === art && last.current.manuscript === manuscript) return;
+    const revision = { art, manuscript };
+    last.current = revision;
+    setStatus('正在保存…');
+    writer.save(manuscript, art).then(
+      () => {
+        if (last.current === revision) setStatus('草稿已存到书架');
+      },
+      () => {
+        if (last.current === revision) setStatus('草稿未保存，请检查其他标签页或存储空间');
+      }
+    );
+  }, [art, manuscript, writer]);
   const submit = () =>
     run('构思人物与世界…', async (signal) => {
       const data = cleanSeed(seed);
@@ -236,19 +276,24 @@ export function Setup({ home, open, legacy, draft }: Props) {
         ? { ...fromLegacy(legacy, ready), seed: actual, portrait, background: ground }
         : newSave(actual, ready, portrait, ground);
       state.faces = faces;
-      if (draft && placeArt)
+      if (placeArt)
         for (const p of state.places) {
           const key = 'place:' + p;
-          if (draft.frames[key]) state.frames[key] = draft.frames[key];
+          if (places[key]) state.frames[key] = places[key];
         }
       await open(
         await play(state, command('begin'), createModel(text), progress, signal, { suggestions }),
         signal
       );
+      try {
+        await writer.finish();
+      } catch {
+        fail(new Error('故事已保存，草稿可能在另一页修改过，请到书架确认。'));
+      }
     });
   const left = () => {
     if (book) preview(null);
-    else home();
+    else void writer.flush().then(home, () => warn(true));
   };
   const update = (s: Seed) => {
     if (portrait === artist && (s.name !== seed.name || s.appearance !== seed.appearance)) show('');
@@ -280,12 +325,16 @@ export function Setup({ home, open, legacy, draft }: Props) {
             <button className="glass" onClick={() => draw(true)}>
               <Palette />
               立绘与背景
+              {study && <small>有草图</small>}
             </button>
           </div>
         </aside>
         <section className="editor" aria-label="创作故事">
           <div className="editor-title">
-            <span className="eyebrow">{book ? '02　/　PROLOGUE' : '01　/　ORIGIN'}</span>
+            <div className="draft-line">
+              <span className="eyebrow">{book ? '02　/　PROLOGUE' : '01　/　ORIGIN'}</span>
+              <small role="status">{status}</small>
+            </div>
             <h1>{book ? '故事开始之前' : legacy ? '从旧日续写' : '从一次相遇开始'}</h1>
             <p>
               {book
@@ -296,7 +345,7 @@ export function Setup({ home, open, legacy, draft }: Props) {
             </p>
           </div>
           <div className="editor-content" key={book ? 'book' : 'seed'}>
-            {!book && draft && Object.keys(draft.frames).some((k) => k.startsWith('place:')) && (
+            {!book && Object.keys(places).length > 0 && (
               <label className="option-line">
                 <input type="checkbox" checked={placeArt} onChange={(e) => keepPlaceArt(e.target.checked)} />
                 沿用同名地点的背景画
@@ -322,6 +371,8 @@ export function Setup({ home, open, legacy, draft }: Props) {
                     edit(seed.name || seed.world ? emptySeed() : { ...sample });
                     show(seed.name || seed.world ? '' : artist);
                     pose({});
+                    remember(undefined);
+                    take(undefined);
                     setGround('');
                     keepPlaceArt(false);
                   }}
@@ -356,9 +407,29 @@ export function Setup({ home, open, legacy, draft }: Props) {
           </footer>
         </section>
       </div>
+      {unsaved && (
+        <Panel
+          title="草稿没有保存"
+          close={() => warn(false)}
+          foot={
+            <>
+              <button className="bare" onClick={home}>
+                放弃未保存的改动
+              </button>
+              <button className="primary" onClick={() => warn(false)}>
+                继续编辑
+              </button>
+            </>
+          }
+        >
+          <p>请检查本机存储空间，或确认草稿是否在其他标签页改过。仍可下载画作，或独立进入第一天。</p>
+        </Panel>
+      )}
       {studio && (
         <Artwork
           portrait={portrait}
+          study={study}
+          remember={remember}
           faces={faces}
           background={ground}
           look={book?.look || seed.appearance || [seed.name, seed.race, seed.job].join(' ')}

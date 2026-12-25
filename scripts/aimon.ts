@@ -6,7 +6,7 @@ const base = 'https://aimon.umb.ink/v1';
 const hostPattern = /^(127\.0\.0\.1|localhost):(?:3000|4173)$/;
 const loopback = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const modelName = /^[a-zA-Z0-9_.-]{1,100}$/;
-const maxArt = 12 * 1024 * 1024;
+const maxArt = 8 * 1024 * 1024;
 
 /** Only a single inline portrait. Never follow a reference URL, path or
  * filename supplied by the browser, even on a trusted loopback request. */
