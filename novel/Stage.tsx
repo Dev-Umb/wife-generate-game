@@ -30,6 +30,7 @@ function useCutout(src: string) {
 }
 interface Props {
   background?: string;
+  illustration?: boolean;
   portrait?: string;
   name?: string;
   mood?: Emotion;
@@ -41,6 +42,7 @@ interface Props {
 }
 export function Stage({
   background,
+  illustration,
   portrait = '',
   name,
   mood = 'calm',
@@ -102,6 +104,7 @@ export function Stage({
       className={[
         'stage',
         home ? 'jacket' : 'story-stage',
+        illustration ? 'illustrated' : '',
         'clock-' + period,
         'feel-' + mood,
         remote ? 'remote' : '',

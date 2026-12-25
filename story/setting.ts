@@ -217,7 +217,7 @@ export function stage(s: Save, c: Command) {
 export function outOfFrame(s: Save, action: string) {
   if (s.remote) return false;
   const arrivals =
-    /走进|走入|走到|跑进|跑到|钻进|冲进|冲到|踏进|踏入|进入|回到|前往|抵达|来到|赶到|闯进|跨进|跨入|拐进|骑到|驶入|驶进/;
+    /(?:走|跑|冲|钻|踏|闯|跨|拐|驶|溜|折|绕|赶|转|挤|迈|踱|躲|搬|蹿|闪|逃|退|跳)(?:进|到|入)|进入|回到|前往|抵达|来到|骑到|直奔|奔赴|(?:^|她|他|终于|刚|又|已经|转身|径直|直接|人|都|现在|特意|偷偷)(?:到了|去了)$/;
   if (
     !unreal.test(action) &&
     /(?:转身离开|冲出|跑出|离开了).{0,36}(?:直奔|冲进|跑进|拐进|走进|钻进|抵达|赶到).{1,24}(?:敲|拍|推门|开门|进门|走到|递交|买下|坐下|排队|刷卡|按铃)/.test(
@@ -279,9 +279,14 @@ export function outOfFrame(s: Save, action: string) {
             /敲|推开|钻|迈进|进去|踏进|买|卖|柜台|门铃|坐下|拉开/.test(
               action.slice(action.indexOf(clause) + clause.length)
             )));
+      const present =
+        /(?:正|已经|站|坐|等|蹲|守|停|躲|留|待|跑|落|依然|现在|此刻)在了?$/.test(before) &&
+        !/^(?:的)?(?:照片|方向|倒影|海报|名字|字样|传单|画面|回忆|招牌|模型|旧址|剪影|地图)/.test(after);
       if (
-        (visits || arrivals.test(before)) &&
-        !/看着|提起|听说|仿佛|没能|无法|不要|不能|不想|别去|决定|想去|正要|回忆|想起|离开|那天/.test(before)
+        (visits || present || arrivals.test(before)) &&
+        !/看着|提起|听说|仿佛|没能|无法|不要|不能|不想|别去|决定|想去|正要|回忆|想起|离开|那天|要去|还没|没有|没去|已经离开/.test(
+          before
+        )
       )
         return true;
     }

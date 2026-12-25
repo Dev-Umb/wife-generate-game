@@ -321,6 +321,14 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
     return '只用小说正文，不能出现系统说明';
   const elapsed = timeIssue(c.text, scene.action, scene.line);
   if (elapsed) return elapsed;
+  const action = c.text.replace(/[“「『"][^”」』"\n]*[”」』"]/g, '');
+  if (
+    /我(?:们)?(?:今天|早上|一早)?(?:准时|按时|如约)(?:到|去|来|赶|抵达|走到|出现在)/.test(action) &&
+    /你(?:们)?(?:今天|这次|怎么|又|已经|可|足足|都|还是|可真|整整){0,3}(?:迟到了?|来晚了|晚到|晚了(?:半|一|两|几|\d))/.test(
+      prose
+    )
+  )
+    return '玩家已经按时抵达，不能改成迟到。写见面后当下的反应。';
   const drift = clockIssue(s.period, scene.action, s);
   if (drift) return drift;
   const setting = settingIssue(s, c, scene);
@@ -347,6 +355,36 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
   )
     return '这样的要挟违背了她的性格或玩家界限。留住她说话的脾气，把笑点放在自己身上。';
   if (s.remote && scene.line) {
+    // No sensory clues travel in an ordinary text message. The world
+    // may have its own communication rules; a supplied clip or a call
+    // likewise differs from a blind guessing game.
+    const blindGuess = /你猜|猜猜|猜一次/.test(c.text) && !/猜的是|猜的什么|当时猜|猜过|之前猜/.test(c.text);
+    if (blindGuess && /(?:^|[，。！？…])(?:那|这次|这回)?你(?:可|又|倒是)?猜错/.test(scene.line))
+      return '正在猜的是角色本人。用你的口吻只猜一样东西，玩家还没有揭晓。';
+    const exceptionalSense = [s.seed.world, s.seed.rules, s.book.law]
+      .join('。')
+      .split(/[。，！？\n]/)
+      .some(
+        (rule) =>
+          /传音|读心|共享感|千里眼|顺风耳|通感|感应|心灵相通/.test(rule) &&
+          !/不能|禁止|无法|不准|不得|不会|不可|没有/.test(rule)
+      );
+    if (
+      !quoting &&
+      !exceptionalSense &&
+      !/视频|照片|语音|通话|电话|直播|录音|听筒|镜头|传音|读心|共享感|千里眼|顺风耳|通感|感应|心灵相通/.test(
+        c.text
+      ) &&
+      /(?:^|[，。！？…])我(?:现在|刚刚?|这就|已经|都|明明)?(?:看见|看到|听见|听到|闻到|瞧见)(?:了)?/.test(
+        scene.line
+      ) &&
+      (blindGuess ||
+        /(?:看到|看见|听到|听见|闻到|瞧见)(?:了)?你(?:那边|身边|身后|正|在|手里|脚边)/.test(scene.line)) &&
+      !/之前|昨天|那天|那时|那晚|当时|上次|以前|要是|如果|曾经|我这里|我这边|刚才发|发来的|想象|好像|仿佛/.test(
+        scene.line
+      )
+    )
+      return '双方只在发消息。看不到也听不到玩家那边的现场。只依据对方发来的文字回应。';
     // Distinguish a vocative ("妈，…") from talking about someone
     // ("我妈今天…"). A family role or nickname can be player-authored.
     const role = scene.line.match(

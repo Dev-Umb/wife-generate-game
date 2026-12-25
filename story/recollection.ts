@@ -3,13 +3,18 @@ import { FormatError, type Model } from './model.ts';
 import { timeOf, type Command, type Emotion, type Save, type Turn } from './types.ts';
 import { disputesScene, matchesSubject, namingSubject } from './testimony.ts';
 
+const asksPastGuess = (text: string) =>
+  /(?:当时|那次|那回|当初|上次|之前|那晚|刚才).{0,5}猜(?:的|过|了|成|是)/.test(text);
+
 /** Reserve the small answer context for questions about joint experience.
  * “昨天我去了海边。今天去不去？” still needs an actual decision. */
 export function asksForEvent(s: Save, c: Command) {
+  const formerGuess = asksPastGuess(c.text);
   if (
     c.kind !== 'talk' ||
     disputesScene(c.text) ||
-    /你猜|猜猜|以后想|假设|要不要|可不可以|愿意吗|更正|先别说|别告诉|怎么办|该怎么|你会怎么|怎么才能|怎么才好|怎么做才|怎么用|怎么去|要怎么|假如|如果明天/.test(
+    (!formerGuess && /你猜|猜猜/.test(c.text)) ||
+    /以后想|假设|要不要|可不可以|愿意吗|更正|先别说|别告诉|怎么办|该怎么|你会怎么|怎么才能|怎么才好|怎么做才|怎么用|怎么去|要怎么|假如|如果明天/.test(
       c.text
     )
   )
@@ -34,6 +39,7 @@ export function asksForEvent(s: Save, c: Command) {
 }
 
 function narrator(q: string) {
+  if (asksPastGuess(q) && /你.{0,5}猜/.test(q) && !/[?？].+[?？]/.test(q)) return '你';
   const refs = [
     ...q.matchAll(
       /([我你])(?:当时|刚才|那天|上次|以前|之前|自己|亲口)?(?:为什么|为啥)?(?:说|答应|提到|告诉|讲过|许诺|写过)/g
@@ -58,8 +64,7 @@ function parts(t: Turn, speaker?: string) {
 /** Retrieve candidate scenes, not several whole days spliced together.
  * A date narrows the pool. Within it, invite the closest neighbours as
  * the answer to an exchange is often in the turn following the cue. */
-export function moments(s: Save, q: string) {
-  const day = recollectionDay(s, q);
+function rankedMoments(s: Save, q: string, day = recollectionDay(s, q)) {
   if (day !== undefined && (day < 1 || day > s.day)) return [];
   const subject = namingSubject(q);
   const accessible = s.turns.filter(
@@ -74,11 +79,21 @@ export function moments(s: Save, q: string) {
       )
   );
   const pool = accessible.map((t) => {
-    const words = grams([...Object.values(parts(t)), ...t.scene.cues, t.remote ? '' : t.location].join(' '));
+    const words = grams(
+      [
+        ...Object.values(parts(t)),
+        ...t.scene.cues,
+        ...(t.scene.anchors ?? []),
+        t.remote ? '' : t.location,
+      ].join(' ')
+    );
     const score =
       terms.filter((w) => words.has(w)).length +
       (ranked.has('scene:' + t.id) || ranked.has('about:' + t.id) ? 3 : 0) +
-      ([...objects].some((w) => words.has(w)) ? 5 : 0);
+      (asksPastGuess(q) && /我.{0,4}猜/.test(t.scene.line) ? 6 : 0) +
+      // A counted object can index the noun in reverse order too
+      // (a letter / the envelope, a handle / the handle of an umbrella).
+      ([...objects].some((w) => words.has(w) || words.has(w[1] + w[0])) ? 5 : 0);
     return { t, score };
   });
   const candidates = pool
@@ -97,7 +112,46 @@ export function moments(s: Save, q: string) {
     chars -= cost;
     if (chosen.length === 9) break;
   }
-  return chosen.sort((a, b) => a.at - b.at);
+  return chosen;
+}
+
+/** A long first question must not consume every slot. Keep the common
+ * time frame when it was stated only once. A second explicit date wins
+ * for that part. Return real admissible turns in chronological order. */
+function questionPools(s: Save, q: string) {
+  const parts = focusedQuestion(q).match(/[^?？]+[?？]/g) || [];
+  if (parts.length < 2) return [rankedMoments(s, q)];
+  const pair = parts.slice(-2);
+  const firstDate = recollectionDay(s, pair[0]);
+  return pair.map((part, i) =>
+    rankedMoments(
+      s,
+      part,
+      recollectionDay(s, part) ??
+        (i === 1 && !/后来|其实|实际上|最终|最后|之后|另一天/.test(part) ? firstDate : undefined)
+    )
+  );
+}
+
+function together(pools: Turn[][]) {
+  if (pools.length === 1) return pools[0].slice().sort((a, b) => a.at - b.at);
+  const chosen = new Set<Turn>();
+  let budget = 3100;
+  for (let i = 0; i < 9 && chosen.size < 9; i++) {
+    for (const pool of pools) {
+      const t = pool[i];
+      if (!t || chosen.has(t) || chosen.size >= 9) continue;
+      const cost = t.text.length + t.scene.action.length + t.scene.line.length;
+      if (cost > budget) continue;
+      budget -= cost;
+      chosen.add(t);
+    }
+  }
+  return [...chosen].sort((a, b) => a.at - b.at);
+}
+
+export function moments(s: Save, q: string) {
+  return together(questionPools(s, q));
 }
 interface Answer {
   first: string;
@@ -238,10 +292,25 @@ async function resolvesAmbiguity(
  * words in one scene. Never cite an index, proposed option or private turn. */
 export async function recallEvent(model: Model, s: Save, c: Command, signal?: AbortSignal) {
   const speaker = narrator(c.text);
-  const pool = moments(s, c.text).filter((t) => Object.values(parts(t, speaker)).some(Boolean));
+  const pools = questionPools(s, c.text);
+  const pool = together(pools).filter((t) => Object.values(parts(t, speaker)).some(Boolean));
   if (!pool.length) return;
   const ids = ['0', ...pool.map((_, i) => String(i + 1))];
-  const two = (c.text.match(/[?？]/g) || []).length >= 2;
+  const two = pools.length > 1;
+  // Give each question its own short list. An index can direct attention
+  // to a conversation but is never allowed to substantiate a quote.
+  const questions = two
+    ? focusedQuestion(c.text)
+        .match(/[^?？]+[?？]/g)!
+        .slice(-2)
+    : [];
+  const focus = pools.map((p, i) => ({
+    问题: questions[i],
+    先看编号: p
+      .filter((t) => pool.includes(t))
+      .slice(0, 3)
+      .map((t) => String(pool.indexOf(t) + 1)),
+  }));
   let fix = '';
   for (let i = 0; i < 2; i++) {
     try {
@@ -264,8 +333,10 @@ export async function recallEvent(model: Model, s: Save, c: Command, signal?: Ab
               地点: t.remote ? '传讯' : t.location,
               ...parts(t, speaker),
             })),
-            现在问: focusedQuestion(c.text),
-            需要答复: two ? '有两个问题，答案都要说出来，尽量引用同一段原话' : '直接回答，只说有据可查的部分',
+            现在问: two ? focus : focusedQuestion(c.text),
+            需要答复: two
+              ? '有两个问题。逐项按提示编号找最直接的证据，再合成一句话。问当时猜什么就摘猜想本身。问其实是什么就找后来的揭晓，看双方的原话。'
+              : '直接回答，只说有据可查的部分',
             人称:
               speaker === '我'
                 ? '过往片段已经转成你回答时的人称。请直接沿用过往片段里的你我，称玩家为你，称自己为我。只复述与问题有关的部分。'
@@ -295,15 +366,24 @@ export async function recallEvent(model: Model, s: Save, c: Command, signal?: Ab
         if (speaker !== '我' && ![...grams(quote)].some((w) => norm(a.line).includes(w))) return;
         return source;
       };
-      const disclaims =
-        /哪记得|记不|想不起来|忘记了|不知道|不记得|没记住|不清楚|没看见|没听过|没印象|说不准|我猜/.test(
-          a.line
+      const oldGuess =
+        asksPastGuess(c.text) &&
+        [evidence(a.first, a.quote), two ? evidence(a.second, a.extra) : undefined].some(
+          (t) => t && /我.{0,4}猜/.test(t.scene.line)
         );
+      const disclaims =
+        /哪记得|记不|想不起来|忘记了|不知道|不记得|没记住|不清楚|没看见|没听过|没印象|说不准/.test(a.line) ||
+        (!oldGuess && /我猜/.test(a.line));
       if (
         (a.first === '0' && (!a.quote || disclaims)) ||
         (two && a.second === '0' && (!a.extra || disclaims))
-      )
+      ) {
+        if (two && !i && (a.quote || a.extra)) {
+          fix = '有一问没找到。重新按问题分别核对，先检查各自最相关的编号，再检查相邻片段。';
+          continue;
+        }
         return;
+      }
       const first = evidence(a.first, a.quote),
         second = two ? evidence(a.second, a.extra) : undefined;
       if (

@@ -264,6 +264,15 @@ dialog.playback {
 .story-stage.feel-pensive .light {
   background: #1b315156;
 }
+/* A full scene already has its own lighting. Preserve that lighting and
+   the author's framing. Leave the gradient behind the reading controls. */
+.stage.story-stage.illustrated .land {
+  filter: none;
+  transform: none;
+}
+.stage.story-stage.illustrated .light {
+  display: none;
+}
 .reader .add-art {
   position: absolute;
   right: var(--edge);
@@ -371,6 +380,12 @@ dialog.playback {
 }
 .prose .action {
   color: #f7f8fd;
+}
+.prose .action,
+.prose .spoken,
+.coda .spoken,
+.coda blockquote {
+  text-wrap: balance;
 }
 .prose .spoken,
 .coda .spoken {

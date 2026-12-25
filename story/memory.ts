@@ -111,6 +111,16 @@ export function literalCues(text: string) {
 // Exclude those turns from old archives as well.
 export const privateTurn = (t: Turn) => (t.remote && !t.scene.line) || soloPrefix.test(t.text);
 
+/** Playback only. The role and shared transcript see t.text, never a
+ * sender's accompanying unspoken thoughts or off-site activity. */
+export function playerView(s: Save, t: Turn) {
+  if (privateTurn(t)) return t.text;
+  return (
+    s.episodes.find((e) => e.owner === 'player' && e.notedAt === t.id && e.id === 'context:' + t.id)?.body ||
+    t.text
+  );
+}
+
 export function rememberTurn(t: Turn): Episode {
   return {
     id: 'scene:' + t.id,

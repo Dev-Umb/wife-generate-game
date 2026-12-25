@@ -66,6 +66,8 @@ export interface Command {
   itemId?: string;
   /** Explicitly start a private action, even if the pair were together. */
   alone?: boolean;
+  /** The caller has separated a sent message from the player's own actions. */
+  delivered?: boolean;
 }
 
 export type Emotion = 'calm' | 'glad' | 'pensive' | 'surprised' | 'firm' | 'shy';

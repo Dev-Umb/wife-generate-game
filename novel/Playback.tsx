@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Feather, X } from 'lucide-react';
 import { expressionFor } from '../services/illustration.ts';
 import { forkAt } from '../services/novelStore.ts';
-import { privateTurn } from '../story/memory.ts';
+import { privateTurn, playerView } from '../story/memory.ts';
 import { leftScene } from '../story/commands.ts';
 import { timeOf, weekOf, type Save } from '../story/types.ts';
 import { pad, useGame, type Amend } from './ui.tsx';
@@ -55,6 +55,7 @@ export function Playback({ s, restore, close }: { s: Save; restore: Amend; close
       <main className="page reader replay">
         <Stage
           background={cg || place}
+          illustration={!!cg}
           portrait={cg ? '' : expressionFor(s.portrait, s.faces, p.mood)}
           name={s.book.name}
           mood={p.mood}
@@ -100,7 +101,7 @@ export function Playback({ s, restore, close }: { s: Save; restore: Amend; close
           <div className="prose" key={t.id} tabIndex={0}>
             {t.text && (
               <p className="utterance">
-                {s.seed.player || '我'}　{t.text}
+                {s.seed.player || '我'}　{playerView(s, t)}
               </p>
             )}
             {p.action && <p className="action">{p.action}</p>}

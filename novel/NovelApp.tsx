@@ -55,6 +55,15 @@ interface ShelfProps {
 // Fixed local archives only. The query string cannot supply a file or URL.
 const readings = [
   {
+    key: 'applause',
+    title: '请别替我鼓掌',
+    chapter: '开张了',
+    label: '翻开钟弥与杜弦的实玩',
+    caption: '钟弥 × 杜弦　·　41 幕',
+    detail: '屋顶的魔术师只想要陌生观众的赏钱。偏偏停下来看她的，是三年前一起等车的那个人。',
+    file: new URL('../docs/playthrough/applause.afterseven.json', import.meta.url),
+  },
+  {
     key: 'week',
     title: '明年秋天，最后一炉',
     chapter: '半个脆皮',

@@ -58,9 +58,95 @@ export function parting(c: Command) {
 }
 
 export function messaging(c: Command) {
+  if (c.delivered) return true;
   return /发(?:给|了?(?:一?条)?(?:消息|短信|信息)|去)|打电话|传话|寄信|告诉你|留言|写信|联系你|打给你|回你|跟你说/.test(
     c.text
   );
+}
+
+const plain = (text: string) => text.replace(/[“「『‘"]([^”」』’"\n]*)[”」』’"]/g, ' ');
+const future =
+  /如果|要是|假如|明天|明晚|后天|昨天|上次|以后|改天|等会|待会|下回|打算|有空|本来|本想|希望|要不|想去|准备去|要去|(?:不|别|没)去/;
+const companion = (s: Save) => [s.book.name, '你', '她', '他'].filter(Boolean);
+const reunion = /^(?:碰头|碰面|见面|会合|汇合|重逢|见了面|碰了头)/;
+function meets(s: Save, words: string) {
+  return companion(s).some((p) =>
+    ['和', '跟', '同', '与'].some((link) => {
+      const phrase = link + p;
+      const at = words.indexOf(phrase);
+      return at >= 0 && reunion.test(words.slice(at + phrase.length));
+    })
+  );
+}
+
+/** Only an actual rendezvous changes an existing separation. Passing by a
+ * place, inviting someone, or saying that you're waiting doesn't. */
+export function meetsHere(s: Save, c: Command, place?: string) {
+  if (!s.remote || c.alone || !['talk', 'advance', 'move'].includes(c.kind)) return false;
+  for (const line of plain(c.text).split(/[。！；!;\n]/)) {
+    const prefix = line.split(/碰头|碰面|见面|会合|汇合|重逢|见了面|碰了头/, 1)[0];
+    if (
+      future.test(prefix) ||
+      /要不要|约好|没能|或许|可能|打算|想和|想跟|想与|想同|准备|还没|不想|没见|(?:不|没|没有|不用|别|不再|不必|不愿|不打算)(?:和|跟|同|与)|取消|下周|下个月|明年/.test(
+        prefix
+      ) ||
+      /[?？]|[吧吗]$|(?:碰头|碰面|见面|会合|汇合)(?:之前|以前|的话|未遂|失败|没成功)/.test(line.trim())
+    )
+      continue;
+    if (!/^(?:我|今天我|此刻我|来到|到达|抵达)/.test(line.trim())) continue;
+    if (
+      meets(s, line) &&
+      ((place && line.includes(place)) ||
+        line.includes(s.location) ||
+        /在这里|在这儿|在此|当场|碰了头|见了面/.test(line))
+    )
+      return true;
+  }
+  return false;
+}
+
+/** A quoted message has two audiences. The player can read their entire
+ * input in their journal. Only what was sent enters the companion's turn.
+ * A message directed to some other named person is never a reunion. */
+export function addressedMessages(s: Save, c: Command) {
+  if (c.alone || !['talk', 'move', 'advance', 'leave'].includes(c.kind)) return;
+  const toRole: string[] = [];
+  let privatePart = false;
+  const redacted = c.text.replace(
+    /([^。！；？!?，,\n“”「」『』"]{1,65})[：:\s]*[“「『"]([^”」』"\n]+)[”」』"]/gu,
+    (all: string, prefix: string, body: string) => {
+      const lead = prefix.trim();
+      if (
+        !body.trim() ||
+        /^(?:她|他|你|您|对方)/.test(lead) ||
+        !/(?:发|回|捎|传|留|寄)[^。！]{0,12}(?:消息|短信|信息|语音|微信|邮件|短讯|口信|私信)|打(?:了个|了)?电话|留言|发去|发给|传讯/.test(
+          lead
+        )
+      )
+        return all;
+      const recipient = lead.match(
+        /(?:给|向|联系)(.{1,18}?)(?=发|回|打|传|留|寄|捎|的(?:短信|消息)|[：:]?$)/
+      )?.[1];
+      const role = recipient
+        ? companion(s).includes(recipient)
+        : companion(s).some((p) => lead.includes('回' + p)) ||
+          (s.remote && /^(?:我)?(?:发|回复|回了|打了|传讯)/.test(lead));
+      if (
+        future.test(lead) ||
+        /没发|还没|不发|没有|打算|准备|想发|想给|刚要|差点|写好没|草稿/.test(lead) ||
+        (recipient && !role)
+      ) {
+        // A draft or a message explicitly addressed to a different
+        // person is not addressed to the companion, even in chat mode.
+        privatePart = true;
+        return lead.replace(/[：:]\s*$/, '');
+      }
+      if (role) toRole.push(body.trim());
+      return all;
+    }
+  );
+  if (privatePart || toRole.length)
+    return { delivered: toRole.join('\n') || undefined, redacted: privatePart ? redacted : undefined };
 }
 
 /** Travelling or looking around after leaving is private unless the player
@@ -89,17 +175,15 @@ export function atDoor(s: Save, c: Command) {
  * No generative inference here: an invitation is not a trip. */
 export function travelInProse(s: Save, c: Command) {
   if (!['talk', 'advance', 'leave', 'act', 'quiet'].includes(c.kind) || !c.text) return;
-  const clauses = c.text.replace(/[“「『‘"]([^”」』’"\n]*)[”」』’"]/g, ' ').split(/[。！；!;\n]/);
+  const clauses = plain(c.text).split(/[。！；!;\n]/);
   let found: string | undefined;
   for (const clause of clauses) {
-    if (
-      /如果|要是|假如|明天|后天|昨天|上次|以后|改天|等会|待会|下回|打算|有空|本来|本想|希望|要不|(?:不|别|没)去|[?？]|[吗呢吧]$/.test(
-        clause.trim()
-      )
-    )
-      continue;
+    // Future plans after a comma cannot undo a completed arrival. A
+    // conditional premise before the trip still governs the rest of it.
+    if (/[,，]\s*(?:可以|行不行|好不好|行|好|成|如何|怎么样)[吗呢吧？?]*$/.test(clause.trim())) continue;
     let playerSubject = false;
     for (const fragment of clause.split(/[，,]/)) {
+      if (future.test(fragment) || /[?？]|[吗呢吧]$/.test(fragment.trim())) break;
       if (/^(?:我|我们)(?!的)/.test(fragment.trim())) playerSubject = true;
       else if (
         /^(?:她|他|大家|你|他们|她们)/.test(fragment.trim()) ||
@@ -136,7 +220,7 @@ export function travelInProse(s: Save, c: Command) {
         continue;
       }
       const move = movement.match(
-        /^(?:(?:今天|今早|今晚|清早|清晨|早晨|早上|上午|午前|中午|午后|下午|傍晚|薄暮|晚上|夜里|夜晚|深夜|现在|这会儿|轮到|然后|于是|随后|已经|就|先|还|直接|改|独自|自己|一个人|一早|正|我(?:们)?))*?(?:前往|走进|走到|来到|抵达|到了|回到|回去|赶到|留在|守着|守在|去了|去|回|到)(.+)$/u
+        /^(?:(?:今天|今早|今晚|清早|清晨|早晨|早上|上午|午前|中午|午后|下午|傍晚|薄暮|晚上|夜里|夜晚|深夜|现在|这会儿|轮到|然后|于是|随后|已经|就|先|还|直接|改|独自|自己|一个人|一早|正|准时|如约|按时|我(?:们)?))*?(?:前往|走进|走到|来到|抵达|到了|回到|回去|赶到|留在|守着|守在|去了|去|回|到)(.+)$/u
       );
       if (
         !move ||
@@ -152,9 +236,10 @@ export function travelInProse(s: Save, c: Command) {
             .filter(
               (x) =>
                 text.startsWith(x) &&
-                /^(?:$|了|去|看|坐|替|等|帮|给|买|吃|请|打|听|迎|借|取|接|拿|找|上班|休息|干活|工作|值班|整理|交|陪|送|守|修|读|听|看看|试|聊|敲)/.test(
+                (/^(?:$|了|去|看|坐|替|等|帮|给|买|吃|请|打|听|迎|借|取|接|拿|找|问|上班|休息|干活|工作|值班|整理|交|陪|送|守|修|读|试|聊|敲)/.test(
                   text.slice(x.length)
-                )
+                ) ||
+                  (/^[和跟与同]/.test(text.slice(x.length)) && meets(s, text.slice(x.length))))
             )
             .map((x) => ({ place, matched: x.length }));
         })

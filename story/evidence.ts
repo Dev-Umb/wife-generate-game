@@ -410,7 +410,8 @@ export async function readBack(
   c: Command,
   scene: Scene,
   evidence: Turn[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  trail?: { context: Record<string, unknown>; quotes: string[] }
 ) {
   const ref = s.turns.filter((t) => !isMuted(s, t.id)).slice(-5);
   // A legacy draft can contradict an earlier, confirmed handover. A reader
@@ -481,6 +482,7 @@ export async function readBack(
           ? priorEffects.map((x) => [x.day, x.key, x.evidence])
           : undefined,
         本轮声称: scene.goalStatus,
+        相关记录: trail?.context,
         达成条件: s.criterion?.goal === s.goal ? s.criterion : undefined,
         玩家约束: s.threads.filter((t) => t.state === 'open' && !isMuted(s, t.source)).map((t) => t.text),
         当前场合: [s.day, s.remote ? '远程联系' : s.location, c.kind, timeOf(s.period)],
@@ -569,7 +571,10 @@ export async function readBack(
   if (
     (check.verdict === 'contradiction' || check.verdict === 'stall') &&
     !!check.past &&
-    !contains([...rules, c.text, ...stated, ...paid, ...s.threads.map((t) => t.text)], check.past) &&
+    !contains(
+      [...rules, c.text, ...stated, ...paid, ...(trail?.quotes ?? []), ...s.threads.map((t) => t.text)],
+      check.past
+    ) &&
     (await followedBy(model, s, c, scene, check.past, signal))
   )
     return missed;
@@ -589,6 +594,7 @@ export async function readBack(
         s.location,
         ...stated,
         ...paid,
+        ...(trail?.quotes ?? []),
         ...priorEffects.map((x) => x.evidence),
         c.text,
         ...(done ? [done.scene.action, done.scene.line] : []),

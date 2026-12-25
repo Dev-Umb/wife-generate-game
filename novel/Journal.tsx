@@ -1,7 +1,15 @@
 import React, { useState } from 'react';
 import { BookLock, Download, EyeOff, GitBranch, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react';
 import { forkAt } from '../services/novelStore.ts';
-import { episodeText, isMuted, norm, original, privateTurn, chapterSources } from '../story/memory.ts';
+import {
+  episodeText,
+  isMuted,
+  norm,
+  original,
+  privateTurn,
+  playerView,
+  chapterSources,
+} from '../story/memory.ts';
 import { lastTurn, newId, timeOf, type Episode, type Save } from '../story/types.ts';
 import { expressionNames } from '../services/illustration.ts';
 import { exportText, Field, pad, Panel, Tabs, useGame, type Amend } from './ui.tsx';
@@ -25,7 +33,7 @@ export function publicTranscript(s: Save, includeSolo = false) {
   const body = ['《' + s.book.title + '》', s.book.name + '　×　' + (s.seed.player || '我'), ''];
   for (const t of s.turns) {
     if (!includeSolo && privateTurn(t)) continue;
-    body.push('【' + t.scene.title + '】', original(t), '');
+    body.push('【' + t.scene.title + '】', original(includeSolo ? { ...t, text: playerView(s, t) } : t), '');
     if (t.kind === 'resolve') {
       const ch = s.chapters.find((c) => c.week === Math.ceil(t.day / 7));
       if (ch) {
@@ -191,18 +199,19 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
           {tab === 'log' ? (
             <>
               <p className="hint">导出会按顺序收录所有共同经历，不含手写私记和幕后设定。</p>
-              {s.turns.some(privateTurn) && (
+              {(s.turns.some(privateTurn) ||
+                s.episodes.some((e) => e.owner === 'player' && e.id.startsWith('context:'))) && (
                 <label className="option-line">
                   <input
                     type="checkbox"
                     checked={includeSolo}
                     onChange={(e) => setIncludeSolo(e.target.checked)}
                   />
-                  同时导出独行片段（包含你独自说过的话和做过的事）
+                  同时导出独行片段（含传讯时没有发给对方的内容）
                 </label>
               )}
               {s.turns
-                .filter((t) => match(t.scene.title + original(t)))
+                .filter((t) => match(t.scene.title + original(t) + playerView(s, t)))
                 .map((t) => (
                   <article key={t.id} className="log">
                     <small>
@@ -213,7 +222,7 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
                     {s.frames[t.id] && <img src={s.frames[t.id]} alt={t.scene.title} loading="lazy" />}
                     {t.text && (
                       <p className="mine">
-                        {s.seed.player || '我'}　{t.text}
+                        {s.seed.player || '我'}　{playerView(s, t)}
                       </p>
                     )}
                     <p>{t.scene.action}</p>

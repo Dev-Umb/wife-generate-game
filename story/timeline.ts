@@ -253,6 +253,14 @@ const estranged = /冷战|生.{0,4}气|别扭|闹翻|闹僵|吵架|绝交|不理
 const wishful =
   /如果|要是|没有|还没|并没|(?:没|不|别)(?:能|肯|想|愿意|曾|会)?(?:和好|和解|原谅)|可能|大概|万一|假如|能否|希望|试着|怎么才能|想要|打算|准备|才会|要能|[?？]/;
 const restored = (v: string) => reunited.test(v) && !wishful.test(v);
+// These change an ongoing relationship. A later lesson or assignment
+// should build on it even if a different moment won the daily summary.
+const affiliation =
+  /拜(?:了|过|完)?师|收(?:下|了)?徒|正式入职|正式入会|入队了|获聘|辞去|离职了|签了合同|正式签约|成了.{0,8}搭档|正式交往|分手了|收养了/;
+const changedRole = (text: string) =>
+  affiliation.test(text) &&
+  !wishful.test(text) &&
+  !/拒绝|不愿|难以|想去|正要|将要|未能|失败|尝试|去拜师|明天|过几天|明晚/.test(text);
 
 /** These are pointers to public scenes. They don't establish truth by
  * themselves. Read actual words, including refusals, never the index text
@@ -272,7 +280,9 @@ export function lifeEvents(s: Save, tonight?: string) {
   );
   if (tonight) ids.add(tonight);
   const change = (text: string) =>
-    restored(text) || (!wishful.test(text) && /又|再次|重新|从此|再也/.test(text) && estranged.test(text));
+    restored(text) ||
+    changedRole(text) ||
+    (!wishful.test(text) && /又|再次|重新|从此|再也/.test(text) && estranged.test(text));
   return s.turns
     .filter((t) => (ids.has(t.id) || change(t.scene.line) || change(t.scene.action)) && !isMuted(s, t.id))
     .slice(-7)

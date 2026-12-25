@@ -31,7 +31,7 @@ import { cacheSuggestions } from '../services/novelStore.ts';
 import { settlement } from '../story/continuity.ts';
 import { playerInput, leftScene } from '../story/commands.ts';
 import { playerOptions } from '../story/options.ts';
-import { privateTurn, chapterSources } from '../story/memory.ts';
+import { privateTurn, playerView, chapterSources } from '../story/memory.ts';
 import { createModel } from '../story/model.ts';
 import { Stage } from './Stage.tsx';
 import { Field, pad, Panel, SettingsButton, useGame, type Amend } from './ui.tsx';
@@ -80,8 +80,8 @@ function Prose({ s }: { s: Save }) {
   return (
     <div className="prose" onClick={showAll}>
       {t.text && (
-        <p className="utterance" title={t.text}>
-          {s.seed.player || '我'}　{t.text}
+        <p className="utterance" title={playerView(s, t)}>
+          {s.seed.player || '我'}　{playerView(s, t)}
         </p>
       )}
       {action && (
@@ -245,6 +245,7 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
       <Stage
         portrait={foreground ? '' : portrait}
         background={foreground || background}
+        illustration={!!foreground}
         name={s.book.name}
         mood={scene.mood}
         motion={motion}

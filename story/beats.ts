@@ -7,6 +7,7 @@ import { activePlan, containsTopic, restingTopics } from './attention.ts';
 import { skipsTime, elapsedDirection, lifeEvents, currentInterests } from './timeline.ts';
 import type { Model } from './model.ts';
 import { initiative, agencyContext, arrivalBeat } from './arc.ts';
+import { stage } from './setting.ts';
 
 interface Beat {
   choice: string;
@@ -75,6 +76,7 @@ export function freeDay(s: Save, c: Command) {
   const facts = canon(s);
   const later = s.turns.slice(s.turns.indexOf(decided) + 1).filter((t) => !isMuted(s, t.id));
   const resting = restingTopics(s);
+  const here = stage(s, c);
   return {
     角色: [s.book.name, s.book.voice, s.seed.race],
     故事基调: s.seed.tone,
@@ -83,6 +85,7 @@ export function freeDay(s: Save, c: Command) {
     第三人表态: facts.第三人表态仅限当时明确同意的范围,
     世界: [s.seed.world || s.book.world, s.seed.rules, s.book.law, s.seed.limits],
     此地: s.remote ? '分开，角色只能发送消息' : s.location,
+    就地决定: here && [here.限制, here.异地设施不在眼前, here.同地最后画面只供确认物件],
     时段: timeOf(s.period),
     惦记的事: currentInterests(s),
     物件去向: facts.物件去向,
@@ -90,6 +93,7 @@ export function freeDay(s: Save, c: Command) {
     已经改变的处境: lifeEvents(s)
       .filter((e) => e.day > decided.day)
       .slice(-3),
+    关系演变: '已经建立的关系仍然有效。接着写在新关系里做什么，无需重复相识、确立关系或加入团体。',
     可以联系的配角: s.book.cast,
     眼下想做的事: result && decided.day < s.day && c.kind !== 'divert' ? activePlan(s, resting) : undefined,
     本人最近说过: later
@@ -141,7 +145,12 @@ export function planBeat(model: Model, s: Save, c: Command, signal?: AbortSignal
       name: 'decision',
       instruction:
         '你是角色的行动规划者。根据世界法则、现在的条件和她自己的目标，思考她独自会选择做什么。尊重玩家的选择和界限。不要要求玩家参与或代替玩家。只提出她有能力亲手做的事情，符合职业常识，别把玩家谈过的私事当成解法。' +
-        constraint,
+        constraint +
+        (s.remote
+          ? ''
+          : '当前镜头始终在「' +
+            s.location +
+            '」。行动和后果都要在这里发生。不得切到其他场所或把别人工作地点的设备搬来。若要找异地的人，先从这里联系。'),
       data:
         freeDay(s, c) ??
         (skipsTime(c.text)
