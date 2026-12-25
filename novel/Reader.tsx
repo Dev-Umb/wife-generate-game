@@ -1,0 +1,492 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  BookMarked,
+  Check,
+  ChevronLeft,
+  Compass,
+  Ellipsis,
+  Feather,
+  Image as Picture,
+  MapPin,
+  Menu,
+  Moon,
+  Palette,
+  Send,
+  Sunrise,
+  Users,
+} from 'lucide-react';
+import {
+  command,
+  dayOf,
+  isClosed,
+  lastTurn,
+  timeOf,
+  weekOf,
+  type Command,
+  type Save,
+} from '../story/types.ts';
+import { play } from '../story/engine.ts';
+import { settlement } from '../story/continuity.ts';
+import { playerInput } from '../story/commands.ts';
+import { createModel } from '../story/model.ts';
+import { Stage } from './Stage.tsx';
+import { Field, pad, Panel, SettingsButton, useGame, type Amend } from './ui.tsx';
+import { Journal, type JournalTab } from './Journal.tsx';
+import { World, type WorldTab } from './World.tsx';
+import { Artwork } from './Artwork.tsx';
+import { expressionFor } from '../services/illustration.ts';
+
+type Overlay = 'world' | 'art' | 'log' | 'end' | 'menu' | 'interact' | null;
+interface Props {
+  s: Save;
+  amend: Amend;
+  home: () => void;
+  branch: () => void;
+  shelf: () => void;
+}
+
+function Prose({ s }: { s: Save }) {
+  const t = lastTurn(s),
+    { motion } = useGame();
+  const { action, line } = t.scene;
+  const words = Array.from(action + line);
+  const [n, set] = useState(
+    motion && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : words.length
+  );
+  const full = n >= words.length;
+  const showAll = () => set(words.length);
+  useEffect(() => {
+    if (full) return;
+    const advance = () => set((prev) => Math.min(words.length, prev + 1));
+    const shortcut = (e: KeyboardEvent) => {
+      if (e.code === 'Space' && (e.target === document.body || e.target === document.documentElement)) {
+        e.preventDefault();
+        showAll();
+      }
+    };
+    const tick = window.setInterval(advance, 23);
+    window.addEventListener('keydown', shortcut);
+    return () => {
+      window.clearInterval(tick);
+      window.removeEventListener('keydown', shortcut);
+    };
+  }, [full, words.length]);
+  const a = Array.from(action),
+    l = Array.from(line);
+  return (
+    <div className="prose" onClick={showAll}>
+      {t.text && (
+        <p className="utterance" title={t.text}>
+          {s.seed.player || '我'}　{t.text}
+        </p>
+      )}
+      {action && (
+        <p className="action">
+          {a.slice(0, n)}
+          <span className="unread">{a.slice(n)}</span>
+        </p>
+      )}
+      {line && (
+        <p className="spoken">
+          {n >= a.length ? '「' : ''}
+          {l.slice(0, Math.max(n - a.length, 0))}
+          <span className="unread">{l.slice(Math.max(n - a.length, 0))}</span>
+          {full ? '」' : ''}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function Reader({ s, amend, home, branch, shelf }: Props) {
+  const { run, motion, text } = useGame();
+  const [overlay, toggle] = useState<Overlay>(null);
+  const [artOnly, showArt] = useState(false);
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (
+        event.repeat ||
+        event.isComposing ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        document.querySelector('dialog[open]') ||
+        (event.target instanceof HTMLElement &&
+          event.target.matches('input,textarea,select,[contenteditable]'))
+      )
+        return;
+      if (event.code === 'KeyH') showArt((visible) => !visible);
+      if (event.code === 'Escape') showArt(false);
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
+  const [worldPage, viewWorld] = useState<WorldTab>('map');
+  const [logPage, viewLog] = useState<JournalTab>('log');
+  const [sketch, paint] = useState('');
+  const [input, type] = useState('');
+  const [lastWord, after] = useState('');
+  const [startPlace, chooseStart] = useState('');
+  const area = useRef<HTMLTextAreaElement>(null);
+  const close = () => toggle(null);
+  const world = (page: WorldTab) => {
+    viewWorld(page);
+    toggle('world');
+  };
+  const journal = (page: JournalTab) => {
+    viewLog(page);
+    toggle('log');
+  };
+  const art = (id = '') => {
+    paint(id);
+    toggle('art');
+  };
+  const turn = lastTurn(s),
+    scene = turn.scene;
+  const week = weekOf(s.day),
+    today = dayOf(s.day),
+    ending = isClosed(s),
+    final = today === 7;
+  const chapter = s.chapters.at(-1);
+  const decided = settlement(s);
+  const title = week === 1 ? s.book.title : s.chapters[week - 2]?.nextTitle;
+  const foreground = s.frames[turn.id];
+  const portrait = expressionFor(s.portrait, s.faces, scene.mood);
+  const background = s.frames['place:' + s.location] || s.background;
+  const item = s.items.find((i) => i.id === sketch);
+  const send = (c: Command) =>
+    run('翻到下一页…', async (signal, progress) => {
+      const next = await play(s, c, createModel(text), progress, signal);
+      await amend(next, signal);
+      type('');
+      after('');
+      chooseStart('');
+      close();
+    });
+  const talk = () => input.trim() && send(playerInput(s, input));
+  const nextDay = () => {
+    after(input);
+    toggle('end');
+  };
+  const actButton = ending ? '开启下一章' : final ? '收束本章' : '下一天';
+  const newItem = s.items.find((i) => i.id === turn.id);
+  const activeThread = s.threads.find((t) => t.source === turn.id && t.state === 'open');
+  return (
+    <main className={'page reader' + (artOnly ? ' art-only' : '')}>
+      <Stage
+        portrait={foreground ? '' : portrait}
+        background={foreground || background}
+        name={s.book.name}
+        mood={scene.mood}
+        motion={motion}
+        period={turn.period}
+        remote={s.remote}
+        click={ending || artOnly ? undefined : () => toggle('interact')}
+      />
+      {artOnly && (
+        <button autoFocus className="restore-text" onClick={() => showArt(false)} aria-label="恢复阅读">
+          <span>轻触画面，恢复阅读</span>
+        </button>
+      )}
+      <header className="top reader-head">
+        <button onClick={() => toggle('menu')} className="round" aria-label="故事菜单">
+          <Menu />
+        </button>
+        <div className="day">
+          <small>DAY</small>
+          <strong>{pad(s.day)}</strong>
+          <div>
+            <span>{title}</span>
+            <div className="markers" aria-label={'第 ' + week + ' 章，第 ' + today + ' 日'}>
+              {Array.from({ length: 7 }, (_, i) => (
+                <i key={i} data-now={i + 1 === today} data-read={i + 1 <= today} />
+              ))}
+            </div>
+          </div>
+        </div>
+        <nav>
+          <button className="bare" onClick={() => world('map')} aria-label="探索">
+            <Compass />
+            <span>探索</span>
+          </button>
+          <button className="bare" onClick={() => journal('log')} aria-label="手账">
+            <BookMarked />
+            <span>手账</span>
+          </button>
+          <button className="bare" onClick={() => art()} aria-label="画室">
+            <Palette />
+            <span>画室</span>
+          </button>
+        </nav>
+      </header>
+      <button className="where" onClick={() => world('map')}>
+        <MapPin />
+        {s.location}　·　{timeOf(s.period)}
+        {s.remote ? (scene.line ? '　/　传讯' : '　/　独行') : ''}
+      </button>
+      {!portrait && !foreground && !s.remote && (
+        <button className="add-art glass" onClick={() => art()}>
+          <Picture />
+          添加立绘
+        </button>
+      )}
+      {!ending && (
+        <section className="reading" aria-label="当前场景">
+          <header className="scene-label">
+            <button onClick={() => world('profile')} className="speaker">
+              {s.remote && !scene.line ? s.seed.player || '独行' : s.book.name}
+            </button>
+            <span className="hairline" />
+            <h2>{scene.title}</h2>
+            <button
+              className="bare save-state"
+              onClick={() => journal(s.remote && !scene.line ? 'player' : 'shared')}
+              title="查看记忆索引"
+            >
+              <Check />
+              已记下
+            </button>
+          </header>
+          <Prose key={turn.id} s={s} />
+          {(newItem || activeThread || scene.discovery) && (
+            <div className="clues">
+              {newItem && <button onClick={() => world('items')}>＋ {newItem.label}</button>}
+              {activeThread && <button onClick={() => world('threads')}>记下约定</button>}
+              {scene.discovery && <button onClick={() => world('map')}>发现 {scene.discovery}</button>}
+            </div>
+          )}
+          <div className="suggest">
+            {scene.options.map((o, i) => (
+              <button
+                key={o}
+                onClick={() => {
+                  type(s.remote && !scene.line ? '/独行 ' + o : o);
+                  area.current?.focus();
+                }}
+              >
+                <i>{pad(i + 1)}</i>
+                {o}
+              </button>
+            ))}
+          </div>
+          <footer className="composer">
+            <button className="bare more" onClick={() => world('act')} aria-label="更多行动">
+              <Ellipsis />
+              <span>行动</span>
+            </button>
+            <div className="compose">
+              <textarea
+                ref={area}
+                rows={1}
+                aria-label="自由行动"
+                maxLength={1200}
+                value={input}
+                placeholder={s.remote ? '发送消息，或输入 /独行 加动作…' : '说些什么，或写下你的行动…'}
+                onChange={(e) => type(e.target.value)}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === 'Enter' &&
+                    !e.nativeEvent.isComposing &&
+                    e.keyCode !== 229 &&
+                    !e.shiftKey &&
+                    !e.repeat
+                  ) {
+                    e.preventDefault();
+                    talk();
+                  }
+                }}
+              />
+              <button aria-label="发送" onClick={talk} disabled={!input.trim()}>
+                <Send />
+              </button>
+            </div>
+            <button onClick={nextDay} className="day-next">
+              {final ? <Feather /> : <Moon />}
+              {actButton}
+            </button>
+          </footer>
+        </section>
+      )}
+      {ending && chapter && (
+        <section className="coda">
+          <small className="eyebrow">CHAPTER　{pad(week)}　/　FIN</small>
+          <h1>{chapter.title}</h1>
+          {scene.action && <p>{scene.action}</p>}
+          {scene.line && <p className="spoken">「{scene.line}」</p>}
+          <p className="echo">
+            {
+              { achieved: '如愿', deferred: '留待以后', released: '放下', open: '未竟', advanced: '未竟' }[
+                decided?.scene.goalStatus || 'open'
+              ]
+            }
+            　·　{s.goal}
+          </p>
+          {decided && decided.id !== turn.id && decided.scene.goalProof && (
+            <blockquote>
+              <small>第 {pad(decided.day)} 日</small>
+              <br />
+              {decided.scene.goalProof}
+            </blockquote>
+          )}
+          {chapter.after && ![scene.action, scene.line].some((p) => p.includes(chapter.after)) && (
+            <blockquote>{chapter.after}</blockquote>
+          )}
+          <p className="echo">{chapter.echo && '留下的记忆　' + chapter.echo}</p>
+          <label className="next-place">
+            新章起点
+            <select value={startPlace || s.location} onChange={(e) => chooseStart(e.target.value)}>
+              {s.places.map((place) => (
+                <option key={place} value={place}>
+                  {place}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="actions">
+            <button className="glass" onClick={() => journal('log')}>
+              <BookMarked />
+              回看这一周
+            </button>
+            <button
+              className="primary"
+              onClick={() => send({ ...command('continue'), destination: startPlace || s.location })}
+            >
+              {actButton}
+              <ArrowRight />
+            </button>
+          </div>
+        </section>
+      )}
+      {overlay === 'world' && (
+        <World s={s} close={close} send={send} amend={amend} tab={worldPage} sketch={art} />
+      )}
+      {overlay === 'log' && <Journal s={s} amend={amend} close={close} start={logPage} />}
+      {overlay === 'end' && (
+        <Panel
+          caption={'DAY　' + pad(s.day)}
+          title={final ? '如何告别这一章？' : '把今天写进回忆'}
+          close={close}
+          foot={
+            <>
+              <button className="bare" onClick={close}>
+                <ChevronLeft />
+                再留一会儿
+              </button>
+              <button
+                className="primary"
+                onClick={() => send(command(final ? 'resolve' : 'advance', lastWord.trim()))}
+              >
+                {final ? <Feather /> : <Sunrise />}
+                {final ? '写下结局' : '去下一天'}
+              </button>
+            </>
+          }
+        >
+          <p>
+            {final
+              ? '角色会根据自己的愿望和你的选择作出决定。你们的记忆会延续到下一章。'
+              : s.book.name + '会趁你不在时安排自己的生活。下一次见面，也许已经有事情悄悄变了。'}
+          </p>
+          <Field
+            label={final ? '你最后的选择 · 可留白' : '带到明天的话或行动 · 可留白'}
+            value={lastWord}
+            rows={3}
+            max={1200}
+            placeholder={final ? '这次由你自己决定。' : '留白，让角色自己行动。'}
+            set={after}
+          />
+        </Panel>
+      )}
+      {overlay === 'menu' && (
+        <Panel title={title} caption={'CHAPTER　' + pad(week)} close={close}>
+          <p className="hint">
+            已自动保存至本机 · 第 {s.day} 日，第 {s.turns.length} 幕
+          </p>
+          <div className="link-list">
+            <button onClick={() => world('profile')}>人物与世界</button>
+            <button onClick={() => world('threads')}>约定与界限</button>
+            <button onClick={() => journal('shared')}>记忆索引</button>
+            <button
+              onClick={() => {
+                close();
+                showArt(true);
+              }}
+              aria-keyshortcuts="H"
+            >
+              隐藏文字看画面
+            </button>
+            <button onClick={branch}>从这里创建分支</button>
+            <button
+              onClick={() => {
+                close();
+                shelf();
+              }}
+            >
+              打开书架
+            </button>
+            <SettingsButton />
+            <button onClick={home}>返回标题页</button>
+          </div>
+        </Panel>
+      )}
+      {overlay === 'interact' && (
+        <Panel title={s.book.name} caption="INTERACTION" close={close}>
+          <p className="hint">
+            {decided ? '本章的愿望' : '此刻的愿望'}　{s.goal}
+          </p>
+          <div className="action-list">
+            <button onClick={() => send(command('act'))}>
+              <Users />
+              让角色行动
+            </button>
+            <button onClick={() => send(command('quiet'))}>
+              <Moon />
+              静静相伴
+            </button>
+            <button
+              onClick={() => {
+                close();
+                area.current?.focus();
+              }}
+            >
+              <Feather />
+              写下动作
+            </button>
+            <button onClick={() => art()}>
+              <Picture />
+              调整立绘
+            </button>
+          </div>
+        </Panel>
+      )}
+      {overlay === 'art' && (
+        <Artwork
+          portrait={s.portrait}
+          faces={s.faces}
+          mood={scene.mood}
+          background={background}
+          look={s.book.look}
+          style={s.seed.style}
+          stage={[s.book.world, s.location, timeOf(s.period)].join(' ')}
+          frame={foreground}
+          scene={[s.location, timeOf(s.period), scene.action].join(' ')}
+          item={item}
+          close={close}
+          apply={async (kind, image, signal, face) => {
+            const next = structuredClone(s);
+            if (kind === 'portrait' && face) next.faces = { ...s.faces, [face]: image };
+            else if (kind === 'portrait') next.portrait = image;
+            else if (kind === 'item') next.items.find((i) => i.id === sketch)!.image = image;
+            else {
+              const key = kind === 'scene' ? turn.id : 'place:' + s.location;
+              if (image) next.frames[key] = image;
+              else delete next.frames[key];
+            }
+            await amend(next, signal);
+          }}
+        />
+      )}
+    </main>
+  );
+}

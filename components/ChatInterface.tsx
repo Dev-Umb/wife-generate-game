@@ -30,13 +30,13 @@ export const ChatInterface: React.FC<Props> = ({
   }, [messages, isThinking]);
 
   const handleSend = () => {
-    if (!input.trim()) return;
+    if (isThinking || !input.trim()) return;
     onSendMessage(input);
     setInput('');
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       handleSend();
     }
@@ -46,6 +46,7 @@ export const ChatInterface: React.FC<Props> = ({
   const [viewingImage, setViewingImage] = useState<string | null>(null);
 
   const handleAction = (type: 'move' | 'leave' | 'fast_forward') => {
+      if (isThinking) return;
       setShowActions(false);
       if (type === 'move') {
           onSendMessage("我想去别的地方逛逛。（切换场景）");

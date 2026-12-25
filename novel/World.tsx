@@ -1,0 +1,303 @@
+import React, { useState } from 'react';
+import { turningPoints } from '../story/arc.ts';
+import {
+  ArrowUpRight,
+  ChevronRight,
+  Compass,
+  Forward,
+  MapPin,
+  MessageCircle,
+  Milestone,
+  Moon,
+  Palette,
+  Play,
+  Route,
+  Users,
+} from 'lucide-react';
+import {
+  command,
+  dayOf,
+  isClosed,
+  lastTurn,
+  timeOf,
+  type Save,
+  type Command,
+  type Thread,
+} from '../story/types.ts';
+import { Field, Panel, Tabs, useGame, type Amend } from './ui.tsx';
+import { settlement } from '../story/continuity.ts';
+import { setAgreement } from '../story/commitments.ts';
+
+const tabs = { map: '去别处', act: '行动', profile: '设定', items: '行囊', threads: '约定' };
+export type WorldTab = keyof typeof tabs;
+interface Props {
+  s: Save;
+  tab: WorldTab;
+  close: () => void;
+  amend: Amend;
+  send: (c: Command) => void;
+  sketch: (itemId: string) => void;
+}
+export function World({ s, tab, close, send, amend, sketch }: Props) {
+  const [page, pick] = useState<WorldTab>(tab);
+  const [place, target] = useState('');
+  const [remark, write] = useState('');
+  const { run } = useGame();
+  const locked = isClosed(s);
+  const b = s.book;
+  const last = lastTurn(s);
+  const decided = settlement(s);
+  const change = (t: Thread, state: Thread['state']) =>
+    run('更新约定…', (signal) => {
+      const changed = { ...t };
+      setAgreement(changed, last.id, state);
+      return amend({ ...s, threads: s.threads.map((x) => (x.id === t.id ? changed : x)) }, signal);
+    });
+  const mark = () =>
+    run('记下约定…', (signal) =>
+      amend(
+        {
+          ...s,
+          threads: [
+            ...s.threads,
+            { id: last.id, text: last.text, source: last.id, state: 'open', day: last.day },
+          ],
+        },
+        signal
+      )
+    );
+  const go = (destination: string, meet = false) =>
+    send({ ...command(meet ? 'meet' : 'move', remark.trim()), destination });
+  return (
+    <Panel title="世界手册" caption={'DAY ' + s.day + '　/　' + timeOf(s.period)} extra="wide" close={close}>
+      <Tabs values={tabs} selected={page} choose={pick} label="世界手册" />
+      {locked && <p className="hint">本章已收束。进入下一章后可继续行动。</p>}
+      {page === 'map' && (
+        <>
+          <div className="location-list">
+            {s.places.map((p, i) => (
+              <div key={p}>
+                <button className="place" onClick={() => go(p)} disabled={p === s.location || locked}>
+                  {p === s.location ? <MapPin /> : <Milestone />}
+                  <span>
+                    <small>
+                      {p === s.location ? '此刻在这里' : i >= b.places.length ? '旅途中发现' : '目的地'}
+                    </small>
+                    {p}
+                  </span>
+                  {p !== s.location && <ChevronRight />}
+                </button>
+                {s.remote && (
+                  <button className="bare" disabled={locked} onClick={() => go(p, true)}>
+                    <Users />
+                    在此会合
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+          <Field label="想去地图外的地方" placeholder="写一个新的地名" value={place} set={target} max={36} />
+          <p className="hint">
+            也可以直接输入「/去 地名」。
+            {s.remote
+              ? '独自旅行时，双方仍然分开。'
+              : '输入「/独行」加上你的动作即可单独离开，内容只记在你的手记。'}
+          </p>
+          <button
+            className="subtle"
+            disabled={locked || !place.trim() || place.trim() === s.location}
+            onClick={() => go(place.trim())}
+          >
+            <Compass />
+            探索新地点
+          </button>
+        </>
+      )}
+      {page === 'act' && (
+        <>
+          <Field
+            label="出发前想说的话或动作 · 可留白"
+            value={remark}
+            set={write}
+            rows={2}
+            max={600}
+            placeholder="可一起写下动作。选择独自行动时，对方看不到这里的内容。"
+          />
+          <div className="action-list">
+            <button disabled={locked} onClick={() => send(command('act', remark))}>
+              <Play />
+              <span>
+                让角色行动<small>看看{b.name}会自己做什么。</small>
+              </span>
+            </button>
+            {!s.remote && (
+              <button disabled={locked} onClick={() => send({ ...command('quiet', remark), alone: true })}>
+                <Compass />
+                <span>
+                  独自行动<small>直接离开。你在这里写的内容不会告诉对方。</small>
+                </span>
+              </button>
+            )}
+            <button disabled={locked} onClick={() => send(command('quiet', remark))}>
+              <Moon />
+              <span>
+                {s.remote ? '独自行动' : '静静相伴'}
+                <small>{s.remote ? '留在你的手记里，对方不会知道。' : '留一段没有对白的时光。'}</small>
+              </span>
+            </button>
+            {s.remote ? (
+              <button disabled={locked} onClick={() => go(s.location, true)}>
+                <Users />
+                <span>
+                  在这里重逢<small>也可以在地图上另选会合地点。</small>
+                </span>
+              </button>
+            ) : (
+              <button disabled={locked} onClick={() => send(command('leave', remark))}>
+                <Route />
+                <span>
+                  暂时分别<small>各自生活，在故事允许的方式下远程联系。</small>
+                </span>
+              </button>
+            )}
+            <button disabled={locked} onClick={() => send(command('divert', remark))}>
+              <Forward />
+              <span>
+                跳出这一幕<small>略过反复解释的细节，让一个决定产生后果。</small>
+              </span>
+            </button>
+            <button disabled={locked} onClick={() => pick('map')}>
+              <Compass />
+              <span>
+                换个地方<small>选择目的地或自由探索。</small>
+              </span>
+            </button>
+            <button
+              disabled={locked}
+              onClick={() => send(command(dayOf(s.day) === 7 ? 'resolve' : 'advance', remark))}
+            >
+              <ArrowUpRight />
+              <span>
+                {dayOf(s.day) === 7 ? '收束本章' : '结束今天'}
+                <small>角色会根据现在的处境继续过自己的生活。</small>
+              </span>
+            </button>
+          </div>
+        </>
+      )}
+      {page === 'profile' && (
+        <>
+          <h3>{b.name}</h3>
+          <dl className="profile">
+            {Object.entries({
+              本章愿望: s.goal,
+              已经发生: turningPoints(s)
+                .filter((x) => ['step', 'choice', 'setback'].includes(x.kind || ''))
+                .slice(-4)
+                .map((t) => '第 ' + t.day + ' 日 · ' + t.quote)
+                .join('\n'),
+              愿望的去向:
+                decided?.scene.goalProof && '第 ' + decided.day + ' 日 · ' + decided.scene.goalProof,
+              身份: b.identity,
+              个性: b.voice,
+              工作以外的生活: s.seed.interests,
+              形象: b.look,
+              我: [s.seed.player, s.seed.playerRole].filter(Boolean).join(' · '),
+              初始关系: b.relation,
+              世界: s.seed.world || b.world,
+              城市日常: b.world === s.seed.world ? '' : b.world,
+              世界规则: b.law,
+              故事起点: s.seed.premise || b.premise,
+              配角: [s.seed.cast, ...b.cast].filter(Boolean).join('\n'),
+              基调: s.seed.tone,
+              界限: s.seed.limits,
+              共同知道: s.known.join('\n'),
+            }).map(
+              ([key, v]) =>
+                v && (
+                  <div key={key}>
+                    <dt>{key}</dt>
+                    <dd>{v}</dd>
+                  </div>
+                )
+            )}
+          </dl>
+        </>
+      )}
+      {page === 'items' && (
+        <>
+          {!s.items.length && (
+            <p className="hint">行囊还是空的。只有在故事里真正交到你手里的东西才会收进来。</p>
+          )}
+          {s.items.map((i) => (
+            <article key={i.id} className="entry">
+              <h3>{i.label}</h3>
+              {i.image && <img className="item-photo" alt={i.label} src={i.image} />}
+              <div className="actions">
+                <button
+                  className="subtle"
+                  disabled={locked}
+                  onClick={() => send({ ...command('use'), itemId: i.id })}
+                >
+                  <ArrowUpRight />
+                  使用
+                </button>
+                <button className="bare" onClick={() => sketch(i.id)}>
+                  <Palette />
+                  绘制
+                </button>
+              </div>
+            </article>
+          ))}
+        </>
+      )}
+      {page === 'threads' && (
+        <>
+          <p className="hint">
+            从你的原话中记下明确的约定或要求。可以手动纠正状态，取消的约定不再作为有效承诺。
+          </p>
+          {last.text &&
+            !(last.remote && !last.scene.line) &&
+            !s.threads.some((t) => t.source === last.id) &&
+            !locked && (
+              <div className="entry">
+                <p>{last.text}</p>
+                <button className="bare" onClick={mark}>
+                  <MessageCircle />
+                  记下刚才这句话
+                </button>
+              </div>
+            )}
+          {!s.threads.length && <p className="hint">目前还没有约定。</p>}
+          {s.threads
+            .slice()
+            .reverse()
+            .map((t) => (
+              <div key={t.id} className="entry">
+                <small>
+                  第 {t.day} 日　{{ open: '有效', resolved: '已兑现', cancelled: '已取消' }[t.state]}
+                </small>
+                <p>{t.text}</p>
+                <div className="actions">
+                  {t.state === 'open' ? (
+                    <>
+                      <button className="bare" onClick={() => change(t, 'resolved')}>
+                        已兑现
+                      </button>
+                      <button className="bare" onClick={() => change(t, 'cancelled')}>
+                        取消约定
+                      </button>
+                    </>
+                  ) : (
+                    <button className="bare" onClick={() => change(t, 'open')}>
+                      恢复有效
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+        </>
+      )}
+    </Panel>
+  );
+}

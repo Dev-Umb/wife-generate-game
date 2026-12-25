@@ -1,0 +1,159 @@
+import { askAimon, endpoint, geminiURL, sendJson } from '../story/model.ts';
+import type { ArtConfig, Emotion, Expressions } from '../story/types.ts';
+
+export type CanvasKind = 'portrait' | 'background' | 'scene' | 'item';
+export const paper = '/art/twilight.png';
+export const artist = '/art/artist.png';
+export const artistFaces: Expressions = {
+  glad: '/art/artist-glad.png',
+  pensive: '/art/artist-pensive.png',
+  firm: '/art/artist-firm.png',
+  surprised: '/art/artist-surprised.png',
+  shy: '/art/artist-shy.png',
+};
+export const expressionNames: Record<Emotion, string> = {
+  calm: '平静',
+  glad: '开心',
+  pensive: '沉思',
+  surprised: '惊讶',
+  firm: '坚定',
+  shy: '害羞',
+};
+export function expressionFor(portrait: string, faces: Expressions | undefined, mood: Emotion) {
+  const builtin = portrait === artist ? artistFaces[mood] : undefined;
+  return (faces?.[mood] ?? builtin) || portrait;
+}
+export function builtInPortrait(url: string) {
+  return url === artist || Object.values(artistFaces).includes(url);
+}
+const formats = ['image/png', 'image/webp', 'image/jpeg'];
+const maxBytes = 12 * 1024 * 1024;
+
+export function fileImage(blob: Blob): Promise<string> {
+  if (!formats.includes(blob.type) || blob.size > maxBytes)
+    throw new Error('请选择 12 MB 内的 PNG、WebP 或 JPG');
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('无法读取这张图'));
+    reader.readAsDataURL(blob);
+  });
+}
+function inline(data: unknown, mime = 'image/png') {
+  if (
+    !formats.includes(mime) ||
+    typeof data !== 'string' ||
+    data.length < 24 ||
+    data.length > (maxBytes * 4) / 3 ||
+    !/^[A-Za-z0-9+/=\s]+$/.test(data)
+  )
+    throw new Error('绘图服务没有返回有效图片');
+  return 'data:' + mime + ';base64,' + data;
+}
+export async function checkedImage(url: string) {
+  const image = new Image();
+  image.src = url;
+  try {
+    await image.decode();
+  } catch {
+    throw new Error('无法解码图片，保留原画');
+  }
+  if (image.naturalWidth * image.naturalHeight > 26000000) throw new Error('图片像素过大，请换一张');
+  return url;
+}
+export function artPrompt(kind: CanvasKind, look: string, scene: string, style: string, extra = '') {
+  const composition = {
+    portrait:
+      '原创单人角色立绘，正面四分之三视角，发顶和双肩完整，取景到大腿，眼睛看向观众，轮廓清晰，人物居中。干净的浅色单色背景，无道具遮脸。',
+    background: '纯景空镜，无人。宽银幕，丰富的前中远景，留出人物站位，精致的天空与环境光。',
+    scene: '电影感宽银幕故事插画，抓住动作与情绪的转折，具有纵深的完整环境。',
+    item: '单件物品的概念插画，主体居中，方形构图，简洁背景。',
+  };
+  return [
+    '原创日系视觉小说，手绘动画电影质感，细腻赛璐璐，通透光影。',
+    composition[kind],
+    (kind === 'portrait' || kind === 'scene') && look && '成年角色外貌及衣装：' + look,
+    kind !== 'portrait' && scene,
+    style,
+    extra,
+    '所有出场者均为虚构的衣着完整的成年人，非写实。无文字、无水印、无界面、无边框。',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export async function illustrate(config: ArtConfig, kind: CanvasKind, prompt: string, signal?: AbortSignal) {
+  const { provider, key, model, base } = config;
+  const portrait = kind === 'portrait',
+    square = kind === 'item';
+  const auth: Record<string, string> = key ? { Authorization: 'Bearer ' + key } : {};
+  const stop = AbortSignal.timeout(300000);
+  const timer = signal ? AbortSignal.any([stop, signal]) : stop;
+  if (provider === 'aimon') {
+    const size = portrait ? '1024x1536' : square ? '1024x1024' : '1536x1024';
+    const data = await askAimon({ kind: 'art', model, prompt, size }, timer, 300000);
+    return inline(data.result);
+  }
+  if (provider === 'local') {
+    const result = await sendJson('/__after-seven/draw', { kind, prompt }, {}, timer, 300000);
+    if (result?.error) throw new Error(result.error);
+    return inline(result?.image);
+  }
+  if (provider === 'gemini') {
+    if (!key) throw new Error('请在设置中填写绘图用的 Gemini 密钥');
+    const result = await sendJson(
+      geminiURL(model),
+      {
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          responseModalities: ['TEXT', 'IMAGE'],
+          imageConfig: {
+            aspectRatio: portrait ? '3:4' : square ? '1:1' : '16:9',
+            ...(/gemini-3/.test(model) ? { imageSize: config.size } : {}),
+          },
+        },
+      },
+      { 'x-goog-api-key': key },
+      timer,
+      300000
+    );
+    const image = result?.candidates?.[0]?.content?.parts?.find(
+      (part: { inlineData?: unknown }) => part.inlineData
+    )?.inlineData;
+    return inline(image?.data, image?.mimeType);
+  }
+  const api = endpoint(base);
+  if (provider === 'openai') {
+    const result = await sendJson(
+      api + '/images/generations',
+      {
+        model,
+        prompt,
+        n: 1,
+        size: portrait ? '1024x1536' : square ? '1024x1024' : '1536x1024',
+        ...(portrait && /^gpt-image-1/.test(model)
+          ? { background: 'transparent', output_format: 'png' }
+          : {}),
+      },
+      auth,
+      timer,
+      300000
+    );
+    return inline(result?.data?.[0]?.b64_json);
+  }
+  const [width, height] = portrait ? [768, 1024] : square ? [1024, 1024] : [1280, 720];
+  const ticket = await sendJson(api, { data: [prompt, height, width] }, auth, timer);
+  if (!ticket.event_id) throw new Error('请填写已命名的 Gradio /call 接口');
+  const options: RequestInit = { headers: auth, signal: timer, credentials: 'omit', redirect: 'error' };
+  const stream = await fetch(api + '/' + encodeURIComponent(ticket.event_id), options);
+  if (!stream.ok) throw new Error('无法读取绘图任务');
+  const complete = (await stream.text()).split(/\r?\n\r?\n/).find((row) => /event:\s*complete/.test(row));
+  const content = complete?.match(/^data:\s*(\[.*\])/m)?.[1];
+  if (!content) throw new Error('绘图服务未完成任务');
+  const file = JSON.parse(content)?.[0]?.url;
+  if (!file || new URL(file, api).origin !== new URL(api).origin)
+    throw new Error('请在同一个 Gradio 服务返回图片');
+  const response = await fetch(new URL(file, api), options);
+  if (!response.ok) throw new Error('未取回图片');
+  return fileImage(await response.blob());
+}

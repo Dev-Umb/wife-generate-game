@@ -1,0 +1,134 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Feather, X } from 'lucide-react';
+import { expressionFor } from '../services/illustration.ts';
+import { forkAt } from '../services/novelStore.ts';
+import { privateTurn } from '../story/memory.ts';
+import { timeOf, weekOf, type Save } from '../story/types.ts';
+import { pad, useGame, type Amend } from './ui.tsx';
+import { Stage } from './Stage.tsx';
+
+/** Pure playback. Loading and paging do not write to the shelf, request a
+ * completion or mark a memory as recalled. Branch creation is opt-in. */
+export function Playback({ s, restore, close }: { s: Save; restore: Amend; close: () => void }) {
+  const [index, seek] = useState(0);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const { motion, run } = useGame();
+  const t = s.turns[index];
+  const p = t.scene;
+  const chapter = t.kind === 'resolve' ? s.chapters[weekOf(t.day) - 1] : undefined;
+  const days = [...new Set(s.turns.map((v) => v.day))];
+  const last = s.turns.length - 1;
+  const cg = s.frames[t.id];
+  const place = s.frames['place:' + t.location] || s.background;
+  const back = () => seek((i) => Math.max(i - 1, 0));
+  const forward = () => seek((i) => Math.min(i + 1, last));
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  const branch = () =>
+    run('保留这一幕以前的记忆…', async (signal) => {
+      await restore(forkAt(s, t.id), signal);
+    });
+  return (
+    <dialog
+      className="playback"
+      ref={dialog}
+      aria-label="逐幕回看"
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.target instanceof HTMLSelectElement || e.altKey || e.metaKey || e.ctrlKey) return;
+        if (e.key === 'ArrowLeft') back();
+        else if (e.key === 'ArrowRight') forward();
+        else if (e.key === 'Home') seek(0);
+        else if (e.key === 'End') seek(last);
+        else return;
+        e.preventDefault();
+      }}
+    >
+      <main className="page reader replay">
+        <Stage
+          background={cg || place}
+          portrait={cg ? '' : expressionFor(s.portrait, s.faces, p.mood)}
+          name={s.book.name}
+          mood={p.mood}
+          period={t.period}
+          remote={t.remote}
+          motion={motion}
+        />
+        <header className="top reader-head">
+          <button className="round" aria-label="返回书架" onClick={close}>
+            <X />
+          </button>
+          <div className="day">
+            <small>回看</small>
+            <div>
+              <span>{s.book.title}</span>
+            </div>
+          </div>
+          <select
+            aria-label="跳到某一天"
+            value={t.day}
+            onChange={(e) => seek(s.turns.findIndex((v) => v.day === Number(e.target.value)))}
+          >
+            {days.map((d) => (
+              <option key={d} value={d}>
+                第 {d} 日
+              </option>
+            ))}
+          </select>
+        </header>
+        <span className="where">
+          {t.location}　·　{timeOf(t.period)}
+          {privateTurn(t) ? '　/　独行' : t.remote ? '　/　传讯' : ''}
+        </span>
+        <section className="reading" aria-label="回看原文" aria-live="polite">
+          <header className="scene-label">
+            <span className="speaker">{privateTurn(t) ? s.seed.player || '我' : s.book.name}</span>
+            <span className="hairline" />
+            <h2>{chapter?.title || p.title}</h2>
+            <small>
+              {pad(index + 1)}　/　{pad(s.turns.length)}
+            </small>
+          </header>
+          <div className="prose" key={t.id} tabIndex={0}>
+            {t.text && (
+              <p className="utterance">
+                {s.seed.player || '我'}　{t.text}
+              </p>
+            )}
+            {p.action && <p className="action">{p.action}</p>}
+            {p.line && <p className="spoken">「{p.line}」</p>}
+            {chapter?.echo && <p className="epilogue">本章完　·　{chapter.echo}</p>}
+          </div>
+          <div className="replay-turn">
+            <button className="glass" onClick={back} disabled={index === 0}>
+              <ChevronLeft />
+              上一幕
+            </button>
+            <button className="bare" onClick={branch} title="另存当前进度，不改变原书">
+              <Feather />
+              从这里续写
+            </button>
+            {index < last ? (
+              <button className="primary" onClick={forward}>
+                下一幕
+                <ChevronRight />
+              </button>
+            ) : (
+              <button className="primary" onClick={close}>
+                读完了
+              </button>
+            )}
+          </div>
+          <progress aria-label="回看进度" value={index + 1} max={s.turns.length} />
+        </section>
+      </main>
+    </dialog>
+  );
+}

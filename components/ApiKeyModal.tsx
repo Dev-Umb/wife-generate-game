@@ -55,6 +55,7 @@ export const ApiKeyModal: React.FC<Props> = ({ onSuccess }) => {
           要生成高质量的 4K 角色并启用高级情感引擎，请连接您的 Gemini API Key。
         </p>
         
+        <a href="/" className="relative z-10 block mb-4 text-sm text-pink-200">← 返回第八日</a>
         {!isManualInput ? (
             <div className="space-y-4 relative z-10">
                 <button

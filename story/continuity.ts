@@ -1,0 +1,410 @@
+import { grams, norm, isMuted } from './memory.ts';
+import { weekOf } from './types.ts';
+import { phaseShift, timeIssue } from './timeline.ts';
+import { solo } from './commands.ts';
+import { clockIssue } from './calendar.ts';
+import type { Scene, Save, Command, Turn } from './types.ts';
+
+export function similarity(a: string, b: string, n = 2) {
+  const x = grams(norm(a), n),
+    y = grams(norm(b), n);
+  if (!x.size || !y.size) return 0;
+  let shared = 0;
+  for (const word of x) if (y.has(word)) shared++;
+  return (2 * shared) / (x.size + y.size);
+}
+const question = (line: string) => /[?？]$/.test(line.replace(/[”」\s]+$/g, ''));
+const observe =
+  /(?:端详|观察|打量|察看|翻看|仔细看|检查|审视|研究|细看|凝视|摩挲|抚摸|盯着|目光|注视|发现|看着|辨认|解读|解释|分析|分辨)/;
+const followThrough =
+  /送到|交给|转身离开|完成|换掉|决定|拒绝|装好|接通|放弃|丢掉|成功|离开了|递给|答应|修复了|拆除|摔碎|取消|卖出|交出|按下|启动|写下|收起|合上/;
+function examining(t: string) {
+  return observe.test(t) && !followThrough.test(t);
+}
+
+// The visible evidence is the source of truth. A plausible, invented summary is not.
+export function groundChange(scene: Scene) {
+  if (
+    scene.goalProof &&
+    scene.goalStatus === 'achieved' &&
+    [scene.action, scene.line].some((x) => x.includes(scene.goalProof!))
+  ) {
+    scene.change = scene.goalProof;
+    return;
+  }
+  const shown = scene.action + '。' + scene.line;
+  if (norm(scene.change).length > 4 && norm(shown).includes(norm(scene.change))) return;
+  const sentences = scene.action
+    .split(/[。？！；\n]+/)
+    .map((x) => x.trim())
+    .filter((x) => x.length >= 5);
+  const excerpt = sentences.at(-1) || scene.action || scene.line;
+  scene.change = excerpt.length <= 60 ? excerpt : excerpt.slice(0, 59) + '…';
+}
+export const repeatFocus = (turns: Pick<Turn, 'scene'>[]) => {
+  const tail = turns.slice(-3);
+  if (tail.length < 3) return [];
+  const keys = tail.flatMap((t) => t.scene.cues);
+  return [...new Set(keys.filter((k) => tail.every((t) => t.scene.cues.includes(k))))];
+};
+export function settlement(s: Save) {
+  return s.turns.find(
+    (t) =>
+      !isMuted(s, t.id) &&
+      weekOf(s.day) === weekOf(t.day) &&
+      ['achieved', 'released', 'deferred'].includes(t.scene.goalStatus || '')
+  );
+}
+/** Check the cited sentence, not an unrelated time or gesture elsewhere
+ * in the scene. A postponement without a date leaves this week playable. */
+export function decisionEvidence(status: Scene['goalStatus'], proof: string) {
+  if (status === 'achieved') return true;
+  if (
+    /[?？]|不(?:会|肯|想|打算|曾|会再|愿意?)?放弃|没(?:有|打算)?放弃|不会推迟|不延期|取消延期|不再推迟|谁说|假如|如果/.test(
+      proof
+    )
+  )
+    return false;
+  const later =
+    /下(?:个)?周|下礼拜|下星期|下(?:个)?月|下季|明年|下个季度|无限期|这周.{0,10}不|本周.{0,10}不|下次开学/.test(
+      proof
+    );
+  if (status === 'deferred') return later;
+  if (
+    status !== 'released' ||
+    later ||
+    /暂时|暂且|改天|改日|改期|迟点|回头再|以后再|过两天|下回|下次|再试|[今明后]天|今晚|这次|今天先|先算了|稍后|还会|再说/.test(
+      proof
+    )
+  )
+    return false;
+  return /放弃|不再|不打算再|不会再|再也不|决定不|作废|撕碎|撕了|撕掉|丢掉|扔掉|打消|就此打住|到此为止|永远不|彻底不/.test(
+    proof
+  );
+}
+/** A change of topic or someone's guess doesn't close the character's goal.
+ * Keep a verbatim receipt for every lasting decision in the chapter. */
+export function groundGoal(s: Save, c: Command, scene: Scene) {
+  const proof = scene.goalProof?.trim() || '';
+  const status = scene.goalStatus;
+  if (!['achieved', 'released', 'deferred'].includes(status || '')) {
+    scene.goalProof = '';
+    return;
+  }
+  const exact = proof.length >= 3 && [scene.action, scene.line].some((x) => x.includes(proof));
+  if (settlement(s) || !exact || !decisionEvidence(status, proof)) {
+    scene.goalProof = '';
+    scene.goalStatus = 'open';
+  }
+}
+const stopPhrases = /好像|似乎|仿佛|忍不住|终于|看着|慢慢|小心翼翼|没有|什么|这个|那个|从来|不可|知道|不是/g;
+export function repeatedAction(s: Save, scene: Scene) {
+  const remove = [s.location, s.book.name, s.seed.player, ...s.places].filter((x) => x.length >= 2);
+  const core = (line: string) =>
+    remove.reduce((str, name) => str.replaceAll(name, ' '), line).replace(stopPhrases, ' ');
+  const parts = grams(core(scene.action), 8);
+  if (!parts.size) return false;
+  return s.turns.slice(-28).some((t) => {
+    if (isMuted(s, t.id)) return false;
+    const existing = grams(core(t.scene.action), 8);
+    return Array.from(parts).some((k) => existing.has(k));
+  });
+}
+// Consequential verbs with the same object and destination often survive a
+// paraphrase even when the rest of the prose is entirely different.
+const verbs = [
+  /嵌入|嵌进|嵌回|装进|装回|装入|安上|塞入|塞进|插入|插进|镶进|镶入/,
+  /拆下|取下|摘下|卸下|拔出|取出/,
+  /递给|交给|交到|递到|塞给|送给/,
+  /贴上|贴在|贴到|贴回|粘到|粘在/,
+  /写下|写上|填上|填入|刻上|刻下/,
+  /修好|修复|修完|修补好|补好/,
+  /锁上|锁住|关上|关紧|关好|关闭|合上/,
+  /扔进|扔到|丢到|丢进|投入|投进|放进|放回|放入/,
+  /挂在|挂上|挂回|挂到/,
+  /寄出|寄给|寄往|发给|发送到|发往|递交|提交/,
+];
+function objects(action: string) {
+  return verbs.flatMap((verb, i) =>
+    action.split(/[。！？\n；]/).flatMap((line) => {
+      const match = verb.exec(line);
+      if (!match || /没有|没能|还没|并未|准备|打算|想要|不再|另一|新的|第二|最后一|下一/.test(line))
+        return [];
+      const pos = match.index;
+      const before = line
+        .slice(Math.max(0, pos - 14), pos)
+        .split(/[把将着，]/)
+        .at(-1)!
+        .replace(/(?:又|再次|重新|轻轻|小心|缓缓|用力)+$/, '');
+      const after = line
+        .slice(pos + match[0].length)
+        .split(/[，。]/)[0]
+        .replace(/^(?:了|那|一|这|你|她|个|枚|张|条|只|块|些|本)+/, '');
+      return [{ i, before: before.slice(-2), after: grams(after.slice(0, 12)) }];
+    })
+  );
+}
+function replaysEvent(s: Save, a: string) {
+  const events = objects(a);
+  if (!events.length) return false;
+  return s.turns
+    .filter((t) => !isMuted(s, t.id))
+    .slice(-4)
+    .some((t) =>
+      objects(t.scene.action).some((prev) =>
+        events.some((curr) => {
+          if (prev.i !== curr.i) return false;
+          const sameObject =
+            prev.before.length === 2 &&
+            prev.before === curr.before &&
+            !/她|他|你|我|头|手|身|后|地|上|里|住|来|过/.test(curr.before);
+          const terms = [...curr.after].filter(
+            (w) => prev.after.has(w) && !/[边里上的中下了]|小心|重新/.test(w)
+          );
+          return (sameObject && terms.length >= 1) || terms.length >= 3;
+        })
+      )
+    );
+}
+
+function playerAgency(s: Save, c: Command, a: string) {
+  const offered = [
+    c.text,
+    ...s.turns
+      .slice(-2)
+      .filter((t) => !isMuted(s, t.id))
+      .map((t) => t.text),
+  ].join(' ');
+  const handover =
+    /(?<!给|向|替|帮|朝|为)你(?:刚刚|亲手|特地|刚才|刚|方才|上次|先前)?(?:递来|递过|递给|递出|寄来|送来|送给|交给|交出|塞给|传来|拿出的|发来的|掏出|手中接过)|从你(?:的)?(?:手里|手中|手上)(?:取|接|拿)/;
+  if (c.kind !== 'use' && handover.test(a) && !/(?:递|寄|送|给你|拿给|传给|塞|交|发给|掏出)/.test(offered))
+    return '玩家只谈到了物品，没交出来。不要写玩家递来任何东西，角色不能接触它。';
+  if (
+    /你(?:主动|立刻|已经|终于|也)?(?:点头答应|保证了|同意了|答应了|许诺了|拥抱了|承诺了|点了点头|吻了|拉住了她)/.test(
+      a
+    ) &&
+    !/答应|保证|同意|许诺|抱|承诺|点头|吻|拉住/.test(c.text)
+  )
+    return '你给玩家安排了没有做出的决定或亲密行为，请删除';
+  if (
+    /(?:^|[。！？\n，])你(?:又|突然|径直|随手|一把|赶紧|先|轻轻)?(?:将|把|伸手|拿起|按下|接过|跳上|放下|拉开|递出|抓起|走到|推开|抬手|点头|摇头|端起|举起|打开|低下头|从.+掏出)/.test(
+      a
+    ) &&
+    !['use', 'move', 'meet'].includes(c.kind) &&
+    !/(?:我|^)(?:先|也|随手|来|要|会|轻轻|帮你)?(?:将|把|伸|拿|按|接|跳|放|拉|递|抓|走|推|抬|点|摇|端|举|打|低|从)/.test(
+      c.text
+    )
+  )
+    return '不能用第二人称替玩家完成行动。主角做事时用她的名字或“她”。';
+  return '';
+}
+export const changesSubject = (c: Command) =>
+  c.kind === 'divert' ||
+  /别再解释|不要再解释|别重复|说过了|说点别的|换个话题|换条路|不想聊这个|翻篇|不要再说|别再提|跳出这|换一个话题/.test(
+    c.text
+  );
+export function stepsBack(c: Command) {
+  return (
+    c.kind === 'talk' &&
+    !/[?？]|别等|不想等|要不要|如果|等我|等你答案|等一下|等一等/.test(c.text) &&
+    /(?:我|自己|一旁|旁边|坐在|站在|退后|安静|默默|靠在|远远|静静).{0,24}(?:等(?:待|着|候)?|旁观|不打扰|不插手|不出声|静静听|看她|给她留|让她自己|不催|不说话)|你(?:自己)?(?:来决定|做主|决定吧)|我不替你/.test(
+      c.text
+    )
+  );
+}
+export function pacing(s: Save, c: Command, tail: Turn[] = s.turns.slice(-4)) {
+  const tired = repeatFocus(tail);
+  const staticSet = tail.length === 4 && tail.every((t) => t.location === s.location);
+  const overExplained = tail.slice(-3).filter((t) => examining(t.scene.action)).length >= 2;
+  const intervention =
+    ['divert', 'advance', 'continue', 'resolve', 'act'].includes(c.kind) ||
+    (c.kind === 'talk' &&
+      (stepsBack(c) || tired.length > 0 || (staticSet && /继续|然后呢|接下来|接着|后来呢/.test(c.text)))) ||
+    overExplained ||
+    phaseShift(tail, c.text) ||
+    changesSubject(c) ||
+    /快进|直接跳过/.test(c.text);
+  const avoidQuestion = tail.length >= 2 && tail.slice(-2).every((t) => question(t.scene.line));
+  return {
+    累次出现的线索: tired,
+    转换: intervention,
+    节奏: intervention
+      ? '跳过解释和检查。从一个已经落地的决定或配角的实际行动切入。顺着玩家的新方向，让旧问题退场。'
+      : tired.length || staticSet
+        ? '这个场景已充分描述。让角色采取会产生后果的新行动，或让配角、外部变化打断惯性。'
+        : '从最后一步接起，允许温柔的闲聊。细微关系变化也算进展。',
+    收尾: avoidQuestion ? '角色本轮直接做决定或陈述，禁止以提问作结。' : '避免每回合反问玩家。',
+  };
+}
+
+// A repeated conditional demand sometimes reverses verb/object order
+// ("把某物拆了" vs "拆掉某物") and is invisible to substring checks.
+function repeatedDemand(tail: Turn[], line: string, player: string) {
+  const condition = /要是|不然|否则|要不我|那我就|要不然|我就|就把|就不|再.{0,6}就/;
+  if (!condition.test(line) || /还记得|再说|重复|刚才说|之前说/.test(player)) return false;
+  const verbs = /[拆撕毁烧丢扔砸抢摔收赔罚交卖退没换扣]/g;
+  const simplify = (v: string) =>
+    v.replace(/你的|我的|我会|我就|要是|不然|否则|那就|再不|的话|明天|就把|给我|帮我|别再/g, ' ');
+  const keys = grams(simplify(line));
+  return tail.some((t) => {
+    const old = t.scene.line;
+    if (!condition.test(old)) return false;
+    return (line.match(verbs) ?? []).some(
+      (verb) =>
+        old.includes(verb) &&
+        [...grams(simplify(old))].some(
+          (term) =>
+            keys.has(term) &&
+            !player.includes(term) &&
+            !/[把我你她的了是再就不也那这来给]/.test(term) &&
+            [line, old].every((x) => Math.abs(x.indexOf(verb) - x.indexOf(term)) <= 6)
+        )
+    );
+  });
+}
+
+/** Guardrail over visible prose AND the state delta. No literal plot beats here. */
+export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = false): string {
+  const prose = scene.action + ' ' + scene.line;
+  if (
+    !scene.title ||
+    !scene.change ||
+    (!scene.action && ((!s.remote && c.kind !== 'talk') || !scene.line)) ||
+    (!scene.line && c.kind === 'talk' && !s.remote)
+  )
+    return '缺少场景、回应或可核实的变化';
+  if (
+    /\<(?:think|script)|作为(?:一个)?(?:AI|语言模型)|输出JSON|<\|im_|\[object Object\]|埋下.{0,14}伏笔|这改变了原本|这(?:个|一)(?:举动|动作|选择|坐|幕)让原本|推动了?剧情|改变了.{0,24}(?:关系|局面|焦点|话题)|彻底切断了.{0,18}(?:日常|联系)|揭开了.{0,8}序幕/i.test(
+      prose
+    )
+  )
+    return '只用小说正文，不能出现系统说明';
+  const elapsed = timeIssue(c.text, scene.action, scene.line);
+  if (elapsed) return elapsed;
+  const drift = clockIssue(s.period, scene.action);
+  if (drift) return drift;
+  if (/明晚早场|明早晚场|今晚早场|清晨的夕阳|午夜的太阳刚刚升起/.test(prose))
+    return '场次与时间前后矛盾。依据原来的约定更正时段。';
+  if (
+    !/外语|英文|英语|双语|混用|夹杂/.test(s.seed.persona + s.seed.tone + c.text) &&
+    (prose.match(/[a-z]{5,}/g) || []).some(
+      (word) => ![s.book, s.seed, c.text].some((x) => JSON.stringify(x).includes(word))
+    )
+  )
+    return '正文里夹了未设定的外语单词。请用自然中文重写这一幕';
+  if (c.kind === 'quiet' && scene.line) return '此刻玩家只想安静，line 必须为空';
+  if (
+    c.kind === 'act' &&
+    !s.remote &&
+    !scene.line &&
+    ((!scene.action.includes(s.book.name) && !/[她他]/.test(scene.action)) || observe.test(scene.action))
+  )
+    return '角色还没行动，不能只有环境变化。让她自己做一件影响当下的决定，写出结果。';
+  const agency = playerAgency(s, c, scene.action);
+  if (agency) return agency;
+  // Deliberately reciting a name, address or time the player requested is
+  // allowed to use the exact original words. No scene action may be replayed.
+  if (quoting && !scene.action && c.kind === 'talk' && scene.line) return '';
+  if (s.remote) {
+    if (solo(s, c)) {
+      if (
+        scene.line ||
+        scene.action.includes(s.book.name) ||
+        /她(?:走来|伸手|低头|在你身旁|拉住你)|递给你/.test(scene.action)
+      )
+        return '两人分开，独自行动。只能看见当地环境或旁人，写现场，不写任何她的消息或动作。';
+      if (c.kind === 'move' && !norm(scene.action).includes(norm(s.location).slice(-3)))
+        return '没有到达目的地。第一句必须写出「' + s.location + '」，只在当地展开。';
+      const last = s.turns.at(-1);
+      if (
+        last?.remote &&
+        !last.scene.line &&
+        last.location === s.location &&
+        similarity(scene.action, last.scene.action) > 0.26
+      )
+        return '这个景物已出现过，换一个对象。请从玩家此刻的行动引出一个新后果。';
+    } else if (
+      scene.action ||
+      !scene.line ||
+      /牵起你|搂住你|握住你的手|走到你身旁|拍了拍你/.test(scene.line)
+    ) {
+      return '双方分开，只写她此刻发来的原话。旁白必须留空。';
+    }
+  }
+  const tail = s.turns.filter((t) => !isMuted(s, t.id)).slice(-7);
+  const recent = tail.slice(-3);
+  const repeatedGesture = scene.action.match(
+    /(?:塞回|塞进|丢回|丢进|贴回|挂回|放回|锁好|叠好|踹了|踢了|擦干|关上|合上|收起|翻开|低头看|撕开|折成|展开|修好|嵌入|推回|抱着|捏着|摩挲|抚摸|摆弄|掏出|压低|攥着|指尖|拍在|伏在)[\p{Script=Han}]{2}/gu
+  );
+  if (repeatedGesture?.some((x) => recent.some((t) => t.scene.action.includes(x))))
+    return '刚刚做过“' + repeatedGesture[0] + '”。别重复收拾或摆弄道具，换一个行动或直接说话。';
+  if (repeatedDemand(tail, scene.line, c.text))
+    return '对同一件事又提了相同条件。不要重复要挟、打赌或讨价还价，回应玩家这次说的新内容。';
+  if (repeatedAction(s, scene))
+    return '上一幕中已有相同的动作短句。该动作已完成，请改写成这个结果带来的新局面';
+  if (replaysEvent(s, scene.action))
+    return '换了措辞又做了一次同样的动作。转向这个动作产生的生活后果，不能重复搬动、修理或交付同一物品';
+  if (
+    c.kind === 'quiet' &&
+    /(?:^|[，。！？])你(?:在|把|将|又|也|想|拿|走|伸|坐|说|低|放|点|抬)/.test(scene.action)
+  )
+    return '玩家并未选择行动，只描写角色，不给玩家安排行为';
+  if (examining(scene.action) && recent.filter((t) => examining(t.scene.action)).length >= 2)
+    return '已经重复观察或解释。禁止再出现任何检查、发现、注视。让一个人做完一件事';
+  const repeated = repeatFocus([...recent.slice(-2), { scene }]);
+  if (repeated.length >= 2 && !followThrough.test(scene.action) && c.kind !== 'talk')
+    return '连续三幕围绕同一批线索。结清现有动作，让另一个人或地点产生实质变化';
+  const sentences = prose
+    .split(/[，。！？；!?\n]/)
+    .map(norm)
+    .filter((x) => x.length >= 8);
+  const dialogue = norm(scene.line);
+  const opening = (line: string) => norm(line.split(/[，。！？、…\n]/)[0]);
+  const lead = opening(scene.line);
+  const previous = recent.at(-1)?.scene.line;
+  if (
+    previous &&
+    lead.length >= 2 &&
+    lead === opening(previous) &&
+    (changesSubject(c) || lead.length >= 5 || similarity(scene.line, previous) > 0.28)
+  )
+    return '连续两次用相同的话头作相似回答。请换一个切入点。先回应玩家要求的新方向，不能重复刚才的答复';
+  const chunks = Array.from({ length: Math.max(0, dialogue.length - 8) }, (_, i) => dialogue.slice(i, i + 9));
+  if (recent.some((t) => chunks.some((k) => norm(t.scene.line).includes(k))))
+    return '沿用了上次的整段说法，换一种表达，不要重复同一个梗';
+  const repeatedLines = s.turns
+    .slice(-30)
+    .some(
+      (t) => !isMuted(s, t.id) && norm(scene.line).length >= 10 && norm(t.scene.line) === norm(scene.line)
+    );
+  if (repeatedLines) return '对白已出现过。不要重演过去的反应';
+  if (
+    (c.kind === 'divert' || c.kind === 'resolve') &&
+    examining(scene.action) &&
+    !followThrough.test(scene.line)
+  )
+    return '不允许观察或解读。直接给出一个不可撤回的选择或结果';
+  for (const t of tail) {
+    const old = t.scene;
+    const prev = old.action + old.line;
+    if (norm(scene.change) === norm(old.change) || similarity(scene.change, old.change) > 0.68)
+      return '同一进展已经发生过。写出它的后果或另一条线的进展';
+    if (
+      (scene.action && norm(scene.action) === norm(old.action)) ||
+      similarity(scene.action, old.action) > 0.53 ||
+      similarity(prose, prev) > 0.47 ||
+      sentences.some((x) => norm(prev).includes(x))
+    )
+      return '重复了先前的动作或景物。跳过描写，直接转到新动作完成后的局面';
+    if (norm(scene.line).length > 5 && similarity(scene.line, old.line) > 0.62)
+      return '这句对白已经说过。换个角度回应，别再索要同一个答案';
+  }
+  if (
+    c.kind !== 'resolve' &&
+    question(scene.line) &&
+    tail.length >= 2 &&
+    tail.slice(-2).every((t) => question(t.scene.line))
+  )
+    return '已经连续提问，改用明确的行动或陈述作结';
+  return '';
+}

@@ -1,0 +1,352 @@
+import React, { useState } from 'react';
+import { ArrowLeft, ArrowRight, Dice5, Feather, Palette, RotateCw, Sparkle } from 'lucide-react';
+import { JOBS_MAP, PERSONALITY_MAP, RACES_MAP, WORLD_OPTIONS } from '../story/presets.ts';
+import {
+  command,
+  emptySeed,
+  times,
+  type Book,
+  type Expressions,
+  type Save,
+  type Seed,
+} from '../story/types.ts';
+import { createModel } from '../story/model.ts';
+import { createBook } from '../story/director.ts';
+import { newSave, play } from '../story/engine.ts';
+import { artist, paper } from '../services/illustration.ts';
+import { fromLegacy, legacySeed } from '../services/novelStore.ts';
+import { Artwork } from './Artwork.tsx';
+import { Field, Mark, SettingsButton, Tabs, useGame, type Amend } from './ui.tsx';
+import type { GameState } from '../types.ts';
+
+export const sample: Seed = {
+  ...emptySeed(),
+  name: '林雾',
+  job: '给地方杂志画插画的自由画师，26 岁',
+  persona: '记得住很多无用的小事。遇到难题，先讲一个很冷的笑话。讨厌别人替她做决定。',
+  world: '海边小城。电车沿着坡道开下去，末站是一座快停业的露天电影院。',
+  appearance: '深蓝黑色齐颌短发，蓝眼睛，金色星星发夹。白衬衫敞开，深蓝内搭，炭灰长裤，手里一本蓝色速写本。',
+  tone: '夏末的生活喜剧。克制，亲切，允许停顿。',
+};
+const tabs = { begin: '相遇', character: '人物', world: '世界' };
+type EditorTab = keyof typeof tabs;
+const cleanSeed = (seed: Seed) =>
+  Object.fromEntries(Object.entries(seed).map(([k, v]) => [k, v.trim()])) as unknown as Seed;
+
+function SeedEditor({ seed, setSeed }: { seed: Seed; setSeed: (s: Seed) => void }) {
+  const [tab, pick] = useState<EditorTab>('begin');
+  const world = WORLD_OPTIONS.find((w) => seed.world.includes(w.id))?.id || 'Random';
+  const field = (
+    key: keyof Seed,
+    label: string,
+    placeholder: string,
+    rows?: number,
+    options?: string[],
+    max = 320
+  ) => (
+    <Field
+      label={label}
+      value={seed[key] ?? ''}
+      set={(v) => setSeed({ ...seed, [key]: v })}
+      placeholder={placeholder}
+      rows={rows}
+      list={options}
+      max={max}
+    />
+  );
+  return (
+    <>
+      <Tabs label="故事设定" values={tabs} selected={tab} choose={pick} />
+      {tab === 'begin' && (
+        <>
+          <div className="columns">
+            {field('player', '你的称呼', '如何称呼你？', 0, [], 24)}
+            {field('name', '角色名字', '留白，等一次意外的相遇', 0, [], 24)}
+          </div>
+          {field('world', '世界观', '现实、魔法，或一座每年都会换名字的城市…', 2, undefined, 600)}
+          {field('desire', '角色自己的愿望', '即使你没有出现，这个人也想做的事', 2)}
+          {field('premise', '故事大框架', '写下开端或长期矛盾，把结局留给选择。', 3, undefined, 680)}
+        </>
+      )}
+      {tab === 'character' && (
+        <>
+          <div className="columns">
+            {field('race', '种族', '可自由输入', 0, RACES_MAP[world])}
+            {field('job', '身份与年龄', '例如 28 岁，夜班电台主持', 0, JOBS_MAP[world])}
+          </div>
+          {field('persona', '性格与口吻', '独特的习惯、缺点或说话方式', 0, PERSONALITY_MAP)}
+          {field('interests', '工作以外的生活', '喜欢却不擅长的事、旧友、习惯或放不下的事。可以留白。', 2)}
+          {field('appearance', '外貌与衣装', '发色、五官、身形、服装和配饰', 2)}
+          {field('style', '绘画风格', '水彩、复古赛璐璐、铅笔线稿…')}
+          {field('playerRole', '你扮演谁', '职业、经历或角色已经知道的事', 2)}
+          {field('relation', '你们的初始关系', '陌生人、通信多年的笔友、搭档…')}
+        </>
+      )}
+      {tab === 'world' && (
+        <>
+          <div className="chips">
+            {WORLD_OPTIONS.slice(1).map((w) => (
+              <button key={w.id} onClick={() => setSeed({ ...seed, world: w.id })}>
+                {w.id}
+              </button>
+            ))}
+          </div>
+          {field('world', '世界观', '地点、年代、文化和日常生活', 2, undefined, 600)}
+          {field('rules', '不可打破的世界规则', '技术的边界、魔法的代价或现实条件', 2)}
+          <div className="columns">
+            {field('start', '开场地点', '从哪里见面？', 0, undefined, 36)}
+            {field('places', '其他地点', '用顿号分隔')}
+          </div>
+          <label className="field">
+            <span>开场时段</span>
+            <select
+              value={seed.startTime || ''}
+              onChange={(e) => setSeed({ ...seed, startTime: e.target.value })}
+            >
+              <option value="">从故事推断</option>
+              {times.map((t) => (
+                <option key={t}>{t}</option>
+              ))}
+            </select>
+          </label>
+          {field('cast', '配角与势力', '名字、来历、立场和各自的诉求', 2)}
+          {field('tone', '文风与氛围', '清淡的日常、轻喜剧或公路片…')}
+          {field('limits', '不想出现的内容', '希望避开的情节和相处界限')}
+        </>
+      )}
+    </>
+  );
+}
+function BookEditor({ book, setBook }: { book: Book; setBook: (b: Book) => void }) {
+  const field = (k: keyof Book, label: string, rows = 2) => (
+    <Field
+      label={label}
+      value={Array.isArray(book[k]) ? book[k].join('\n') : (book[k] ?? '')}
+      set={(v) => setBook({ ...book, [k]: k === 'cast' || k === 'places' ? v.split('\n') : v })}
+      rows={rows}
+      max={700}
+    />
+  );
+  return (
+    <div className="proof">
+      <div className="columns">
+        {field('title', '篇名', 0)}
+        {field('name', '角色', 0)}
+      </div>
+      {field('identity', '身份')}
+      {field('goal', '这周的愿望')}
+      {field('premise', '故事开端')}
+      <details>
+        <summary>调整人物与世界</summary>
+        {field('voice', '性格与口吻')}
+        {field('interests', '工作以外的生活')}
+        {field('look', '外观')}
+        {field('relation', '双方关系')}
+        {field('world', '世界')}
+        {field('law', '世界法则')}
+        <label className="field">
+          <span>开场时段</span>
+          <select
+            value={book.startTime || times[0]}
+            onChange={(e) => setBook({ ...book, startTime: e.target.value })}
+          >
+            {times.map((t) => (
+              <option key={t}>{t}</option>
+            ))}
+          </select>
+        </label>
+        {field('places', '可去的地方 · 每行一处，第一处为开场', 4)}
+        {field('cast', '配角 · 每行一人', 3)}
+      </details>
+      <details>
+        <summary>查看幕后设定 · 含剧透</summary>
+        {field('past', '个人经历')}
+        {field('conflict', '内心矛盾')}
+        {field('secret', '尚未告诉你的事')}
+        {field('first', '开场行动')}
+      </details>
+    </div>
+  );
+}
+
+interface Props {
+  home: () => void;
+  open: Amend;
+  legacy?: GameState;
+  draft?: Save;
+}
+export function Setup({ home, open, legacy, draft }: Props) {
+  const { run, text } = useGame();
+  const [seed, edit] = useState<Seed>(() => (legacy ? legacySeed(legacy) : draft?.seed || { ...sample }));
+  const [book, preview] = useState<Book | null>(null);
+  const [portrait, show] = useState(legacy ? legacy.waifuImage || '' : (draft?.portrait ?? artist));
+  const [faces, pose] = useState<Expressions>(draft?.faces || {});
+  const [ground, setGround] = useState(legacy ? legacy.initialSceneImage || '' : (draft?.background ?? ''));
+  const [studio, draw] = useState(false);
+  const [generated, take] = useState<Book>();
+  const submit = () =>
+    run('构思人物与世界…', async (signal) => {
+      const data = cleanSeed(seed);
+      const next = await createBook(createModel(text), data, signal);
+      signal.throwIfAborted();
+      take(next);
+      preview(next);
+    });
+  const begin = () =>
+    run('揭开第一幕…', async (signal, progress) => {
+      if (!book || !generated) return;
+      const source = cleanSeed(seed);
+      const ready: Book = {
+        ...book,
+        cast: book.cast.map((t) => t.trim()).filter(Boolean),
+        places: [...new Set(book.places.map((t) => t.trim()).filter(Boolean))],
+      };
+      if (
+        ![book.name, book.title, book.world, book.goal, book.first, ...book.places].every((t) => t.trim()) ||
+        !ready.places.length
+      )
+        throw new Error('请填好篇名、姓名、愿望、世界、开场行动和地点，清掉空白地点行。');
+      const actual = {
+        ...source,
+        name: ready.name,
+        desire: ready.goal,
+        appearance: ready.look,
+        relation: ready.relation,
+        rules: ready.law,
+        world: ready.world !== generated.world ? ready.world : source.world,
+        premise: ready.premise !== generated.premise ? ready.premise : source.premise,
+        job: ready.identity !== generated.identity ? ready.identity : source.job,
+        race: ready.identity !== generated.identity ? '' : source.race,
+        persona: ready.voice !== generated.voice ? ready.voice : source.persona,
+        interests: ready.interests !== generated.interests ? ready.interests : source.interests,
+        places: book.places !== generated.places ? ready.places.join('、') : source.places,
+        cast: book.cast !== generated.cast ? ready.cast.join('\n') : source.cast,
+        start: ready.places[0],
+        startTime: ready.startTime || times[0],
+      };
+      const state = legacy
+        ? { ...fromLegacy(legacy, ready), seed: actual, portrait, background: ground }
+        : newSave(actual, ready, portrait, ground);
+      state.faces = faces;
+      await open(await play(state, command('begin'), createModel(text), progress, signal), signal);
+    });
+  const left = () => {
+    if (book) preview(null);
+    else home();
+  };
+  const update = (s: Seed) => {
+    if (portrait === artist && (s.name !== sample.name || s.appearance !== sample.appearance)) show('');
+    edit(s);
+  };
+  return (
+    <main className="setup page">
+      <img className="land" src={ground || paper} alt="" />
+      <header className="top">
+        <button className="bare" onClick={left}>
+          <ArrowLeft />
+          {book ? '返回设定' : '标题页'}
+        </button>
+        <Mark />
+        <SettingsButton />
+      </header>
+      <div className="setup-body">
+        <aside className="preview">
+          {portrait && (
+            <img
+              className={portrait === artist ? 'preview-actor' : 'preview-photo'}
+              alt="当前立绘"
+              src={portrait}
+            />
+          )}
+          <div className="preview-info">
+            <small className="eyebrow">CHARACTER　/　01</small>
+            <h2>{book?.name || seed.name || '尚未相识'}</h2>
+            <button className="glass" onClick={() => draw(true)}>
+              <Palette />
+              立绘与背景
+            </button>
+          </div>
+        </aside>
+        <section className="editor" aria-label="创作故事">
+          <div className="editor-title">
+            <span className="eyebrow">{book ? '02　/　PROLOGUE' : '01　/　ORIGIN'}</span>
+            <h1>{book ? '故事开始之前' : legacy ? '从旧日续写' : '从一次相遇开始'}</h1>
+            <p>
+              {book
+                ? '可以改写起点。此刻，第七天的结局还不存在。'
+                : legacy
+                  ? '承接原来的交谈、回忆和物品，生成一份独立的新存档。'
+                  : '写下你在意的部分。其余留白，交给模型补全。'}
+            </p>
+          </div>
+          <div className="editor-content" key={book ? 'book' : 'seed'}>
+            {book ? (
+              <BookEditor book={book} setBook={preview} />
+            ) : (
+              <SeedEditor seed={seed} setSeed={update} />
+            )}
+          </div>
+          <footer className="editor-foot">
+            {book ? (
+              <button className="bare" onClick={submit}>
+                <RotateCw />
+                重新构思
+              </button>
+            ) : (
+              !legacy && (
+                <button
+                  className="bare"
+                  onClick={() => {
+                    edit(seed.name || seed.world ? emptySeed() : { ...sample });
+                    show(seed.name || seed.world ? '' : artist);
+                    pose({});
+                    setGround('');
+                  }}
+                >
+                  {seed.name || seed.world ? (
+                    <>
+                      <Dice5 />
+                      全部留白
+                    </>
+                  ) : (
+                    <>
+                      <Sparkle />
+                      载入林雾
+                    </>
+                  )}
+                </button>
+              )
+            )}
+            <button className="primary" onClick={book ? begin : submit}>
+              {book ? (
+                <>
+                  <Feather />
+                  进入第一天
+                </>
+              ) : (
+                <>
+                  生成设定
+                  <ArrowRight />
+                </>
+              )}
+            </button>
+          </footer>
+        </section>
+      </div>
+      {studio && (
+        <Artwork
+          portrait={portrait}
+          faces={faces}
+          background={ground}
+          look={book?.look || seed.appearance || [seed.name, seed.race, seed.job].join(' ')}
+          style={seed.style}
+          stage={book ? [book.world, book.places[0]].join(' ') : seed.world + ' ' + seed.start}
+          close={() => draw(false)}
+          apply={async (kind, img, _, face) =>
+            face ? pose({ ...faces, [face]: img }) : kind === 'portrait' ? show(img) : setGround(img)
+          }
+        />
+      )}
+    </main>
+  );
+}

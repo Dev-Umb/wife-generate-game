@@ -1,0 +1,237 @@
+/** Persisted domain types. Model secrets and uncommitted drafts never enter a Save. */
+export interface Seed {
+  player: string;
+  playerRole: string;
+  name: string;
+  race: string;
+  job: string;
+  persona: string;
+  interests?: string;
+  appearance: string;
+  style: string;
+  world: string;
+  rules: string;
+  premise: string;
+  desire: string;
+  relation: string;
+  tone: string;
+  limits: string;
+  places: string;
+  cast: string;
+  start: string;
+  startTime?: string;
+}
+
+export interface Book {
+  title: string;
+  name: string;
+  identity: string;
+  voice: string;
+  interests?: string;
+  look: string;
+  past: string;
+  world: string;
+  law: string;
+  premise: string;
+  goal: string;
+  conflict: string;
+  secret: string;
+  relation: string;
+  places: string[];
+  cast: string[];
+  first: string;
+  startTime?: string;
+}
+
+export type Kind =
+  | 'begin'
+  | 'talk'
+  | 'move'
+  | 'leave'
+  | 'meet'
+  | 'act'
+  | 'quiet'
+  | 'advance'
+  | 'resolve'
+  | 'continue'
+  | 'use'
+  | 'divert';
+
+export interface Command {
+  id: string;
+  kind: Kind;
+  text: string;
+  /** Only explicit navigation may relocate the player. */
+  destination?: string;
+  itemId?: string;
+  /** Explicitly start a private action, even if the pair were together. */
+  alone?: boolean;
+}
+
+export type Emotion = 'calm' | 'glad' | 'pensive' | 'surprised' | 'firm' | 'shy';
+export type Expressions = Partial<Record<Emotion, string>>;
+export type GoalStatus = 'open' | 'advanced' | 'achieved' | 'released' | 'deferred';
+export interface Scene {
+  title: string;
+  action: string;
+  line: string;
+  change: string;
+  mood: Emotion;
+  options: string[];
+  cues: string[];
+  anchors?: string[];
+  goalStatus?: GoalStatus;
+  goalProof?: string;
+  /** The independent reader chooses a visible sentence, never a synopsis. */
+  pivot?: { kind: 'step' | 'setback' | 'choice'; quote: string };
+  next: string;
+  item: string;
+  discovery: string;
+  bond: 'closer' | 'apart' | 'steady';
+}
+
+export interface Reflection {
+  summary: string;
+  cues: string[];
+  // Offstage events are private. Only a deliberately shared scene is player-facing.
+  personal: string;
+  index: string;
+  keys: string[];
+  intent: string;
+  friction: string;
+  pressure: string;
+  evidence?: string;
+  stance?: string;
+  nextTime?: string;
+}
+
+export interface Chapter {
+  week: number;
+  title: string;
+  outcome: string;
+  after: string;
+  echo: string;
+  nextGoal: string;
+  nextTitle: string;
+}
+
+export interface Turn {
+  id: string;
+  kind: Kind;
+  day: number;
+  period: number;
+  location: string;
+  remote: boolean;
+  text: string;
+  scene: Scene;
+  recalled: string[];
+  at: number;
+  model: string;
+  attempts: number;
+  /** Only changing scalar state is captured. Plans once per day, goals once
+   * per chapter. Images, scenes and diary bodies are never duplicated. */
+  checkpoint?: { score: number; plan?: Save['plan']; criterion?: Save['criterion'] };
+}
+
+export type Owner = 'shared' | 'character' | 'about' | 'player';
+export interface Episode {
+  id: string;
+  owner: Owner;
+  day: number;
+  title: string;
+  cues: string[];
+  /** Store either references to real turns or the original standalone text. */
+  source: string[];
+  body?: string;
+  notedAt?: string;
+  impression?: { source: string; quote: string; idea: string };
+  pinned?: boolean;
+  suppressed?: boolean;
+  supersededBy?: string;
+}
+export interface Thread {
+  id: string;
+  text: string;
+  day: number;
+  source: string;
+  kind?: 'private' | 'share';
+  state: 'open' | 'resolved' | 'cancelled';
+  resolution?: string;
+  changes?: { at: string; state: Thread['state']; resolution?: string }[];
+}
+
+export interface Save {
+  version: 1;
+  id: string;
+  revision: number;
+  updated: number;
+  parent?: string;
+  seed: Seed;
+  book: Book;
+  day: number;
+  period: number;
+  remote: boolean;
+  location: string;
+  places: string[];
+  goal: string;
+  criterion?: { goal: string; necessary: string; insufficient: string };
+  /** Today's private goal and obstacle. Never presented as an accomplished fact. */
+  plan: { intent: string; friction: string; pressure: string };
+  turns: Turn[];
+  episodes: Episode[];
+  chapters: Chapter[];
+  items: { id: string; label: string; day: number; image?: string }[];
+  threads: Thread[];
+  score: number;
+  portrait: string;
+  faces?: Expressions;
+  background: string;
+  frames: Record<string, string>;
+  /** Imported legacy secrets the player has already seen. */
+  known: string[];
+}
+
+export interface TextConfig {
+  provider: 'llama' | 'openai' | 'gemini' | 'aimon';
+  base: string;
+  model: string;
+  key: string;
+}
+export interface ArtConfig {
+  provider: 'local' | 'gemini' | 'openai' | 'gradio' | 'aimon';
+  base: string;
+  model: string;
+  key: string;
+  size: '1K' | '2K' | '4K';
+}
+
+export type Progress = (label: string) => void;
+export const weekOf = (day: number) => Math.floor((day - 1) / 7) + 1;
+export const dayOf = (day: number) => ((day - 1) % 7) + 1;
+export const isClosed = (s: Save) => s.chapters.length >= weekOf(s.day);
+export const times = ['清晨', '午前', '午后', '薄暮', '夜晚', '深夜'];
+export const timeOf = (p: number) => times[Math.min(p, times.length - 1)];
+export const lastTurn = (s: Save) => s.turns[s.turns.length - 1];
+export const newId = () => crypto.randomUUID();
+export const command = (kind: Kind, text = ''): Command => ({ id: newId(), kind, text });
+export const emptySeed = (): Seed => ({
+  player: '',
+  playerRole: '',
+  name: '',
+  race: '',
+  job: '',
+  persona: '',
+  interests: '',
+  appearance: '',
+  style: '',
+  world: '',
+  rules: '',
+  premise: '',
+  desire: '',
+  relation: '',
+  tone: '',
+  limits: '',
+  places: '',
+  cast: '',
+  start: '',
+});

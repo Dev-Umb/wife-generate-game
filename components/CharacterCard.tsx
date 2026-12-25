@@ -59,6 +59,8 @@ const CollapsibleText: React.FC<{ text: string; maxLines?: number; className?: s
 };
 
 export const CharacterCard: React.FC<Props> = ({ profile, image, affection, hasContactInfo, unlockedSecrets = [] }) => {
+  const deepRevealed = !!profile.secret && unlockedSecrets.includes(profile.secret);
+  const fragments = unlockedSecrets.filter(s => s !== profile.secret);
   // Image viewer state
   const [showImageViewer, setShowImageViewer] = useState(false);
 
@@ -193,11 +195,11 @@ export const CharacterCard: React.FC<Props> = ({ profile, image, affection, hasC
         {/* Memory Fragments Card */}
         <div className="bg-slate-800/50 rounded-2xl p-4 border border-white/5 backdrop-blur-sm">
           <h3 className="text-slate-400 text-[10px] uppercase tracking-widest font-bold mb-2">
-              记忆碎片 ({unlockedSecrets.length}/10)
+              记忆碎片 ({fragments.length}/10)
           </h3>
           <div className="grid grid-cols-5 gap-1.5">
               {Array.from({ length: 10 }).map((_, i) => {
-                  const isUnlocked = i < unlockedSecrets.length;
+                  const isUnlocked = i < fragments.length;
                   return (
                       <div 
                           key={i}
@@ -206,27 +208,27 @@ export const CharacterCard: React.FC<Props> = ({ profile, image, affection, hasC
                               ? 'bg-purple-600 border-purple-400 text-white shadow-lg shadow-purple-500/30' 
                               : 'bg-slate-700/50 border-slate-600/50 text-slate-500'
                           }`}
-                          title={isUnlocked ? unlockedSecrets[i] : (affection < 100 ? "需好感度 > 100 且触发剧情解锁" : "需在剧情中找到线索解锁")}
+                          title={isUnlocked ? fragments[i] : (affection < 100 ? "需好感度 > 100 且触发剧情解锁" : "需在剧情中找到线索解锁")}
                       >
                           {isUnlocked ? (i + 1) : <span className="opacity-30">🔒</span>}
                       </div>
                   );
               })}
           </div>
-          {unlockedSecrets.length > 0 && (
+          {fragments.length > 0 && (
               <div className="mt-2 text-[10px] text-purple-200 bg-purple-900/30 p-2 rounded border border-purple-500/20 italic">
-                  最新解锁: "{unlockedSecrets[unlockedSecrets.length - 1]}"
+                  最新解锁: "{fragments[fragments.length - 1]}"
               </div>
           )}
         </div>
 
         {/* Deep Secret Card */}
         <div className={`rounded-2xl p-4 border backdrop-blur-sm ${
-          affection > 500 
+          deepRevealed
             ? 'bg-pink-900/20 border-pink-500/30' 
             : 'bg-slate-800/30 border-white/5'
         }`}>
-          {affection > 500 ? (
+          {deepRevealed ? (
               <>
                   <h3 className="text-pink-400 text-[10px] uppercase tracking-widest font-bold mb-1">深藏的秘密 (已解锁)</h3>
                   <CollapsibleText 

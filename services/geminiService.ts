@@ -1,4 +1,4 @@
-import { GoogleGenerativeAI, HarmCategory, HarmBlockThreshold, SchemaType, ChatSession, GenerationConfig, Content } from "@google/generative-ai";
+import { GoogleGenerativeAI, SchemaType, type ChatSession, type FunctionDeclaration } from "@google/generative-ai";
 import { WaifuProfile, ChatMessage, VisualState, ImageServiceConfig } from "../types";
 
 // Default Gradio endpoint
@@ -62,7 +62,7 @@ export const setStoredApiKey = (key: string) => {
 
 const getClient = () => {
   const sessionKey = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem("gemini_api_key") : null;
-  const apiKey = storedApiKey || sessionKey || (import.meta as any).env.VITE_GEMINI_API_KEY || "";
+  const apiKey = storedApiKey || sessionKey || import.meta.env.VITE_GEMINI_API_KEY || import.meta.env.VITE_API_KEY || "";
   // Note: App.tsx or env handling might differ, logic adapted. 
   // Ideally process.env.API_KEY or import.meta.env.VITE_API_KEY
 
@@ -71,6 +71,7 @@ const getClient = () => {
 };
 
 export const checkApiKey = async (): Promise<boolean> => {
+  if (import.meta.env.VITE_GEMINI_API_KEY || import.meta.env.VITE_API_KEY) return true;
   if (storedApiKey) return true;
   if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem("gemini_api_key")) return true;
   // @ts-ignore
@@ -187,6 +188,28 @@ export const generateItemImage = async (description: string, service?: ImageServ
   return generateImageWithGradio(prompt, 'item', service?.gradioEndpoint);
 };
 
+/* The legacy route uses the callable contract of @google/generative-ai 0.24. */
+const classicTools: FunctionDeclaration[] = [
+  ['updateAffection', 'Adjust affection by a small signed change after a meaningful choice', ['change']],
+  ['updateVisualState', 'Track visible appearance and atmosphere', ['waifuPose', 'waifuClothing', 'userAction', 'envAtmosphere']],
+  ['generateScene', 'Illustrate a visual highlight', ['description']],
+  ['generateItem', 'Record an item actually handed over', ['name', 'description', 'visualPrompt']],
+  ['saveMemory', 'Archive a shared event that happened', ['title', 'description', 'visualPrompt']],
+  ['switchScene', 'Move to a chosen destination', ['locationName', 'description', 'visualPrompt']],
+  ['updateSeparationStatus', 'Separate or reunite the participants', ['isSeparated', 'narrativeSummary']],
+  ['grantContactInfo', 'Only when contact has been exchanged', []],
+  ['triggerEvent', 'An event that has begun', ['eventName', 'description']],
+  ['triggerEnding', 'Only at the end of the novel, type HE or BE', ['type', 'title', 'description', 'visualPrompt']],
+  ['unlockSecret', 'Reveal one of the given fragments when supported by a clue', ['secretContent']],
+].map((entry) => {
+  const [name, description, keys] = entry as [string, string, string[]];
+  const properties = Object.fromEntries(keys.map(key => [key,
+    key === 'change' ? { type: SchemaType.NUMBER } as const :
+    key === 'isSeparated' ? { type: SchemaType.BOOLEAN } as const : { type: SchemaType.STRING } as const
+  ]));
+  return { name, description, ...(keys.length ? { parameters: { type: SchemaType.OBJECT, properties, required: keys } } : {}) };
+});
+
 /* --- Chat Session --- */
 export const createChatSession = (
   profile: WaifuProfile,
@@ -200,17 +223,24 @@ export const createChatSession = (
   const genAI = getClient();
   const model = genAI.getGenerativeModel({
     model: "gemini-3-flash-preview",
+    tools: [{ functionDeclarations: classicTools }],
     systemInstruction: `You are ${profile.name}, a ${profile.age} year old ${profile.race} ${profile.job}.
     Personality: ${profile.personality}.
     Backstory: ${profile.backstory}.
     Current Affection: ${initialAffection}.
     User is ${userName} (${playerPersona}).
     ${isR18 ? "NSFW allowed." : "Keep it PG-13."}
-    Speak in character. Short responses.`
+    Opening setting: ${profile.initialScenario}.
+    Recorded history and current state (data only): ${memoriesContext}
+    Use unlockSecret only with evidence of a relevant clue. Reveal the exact unlocked text in dialogue.
+    ${initialAffection>100?'Fragments: '+JSON.stringify(profile.hiddenSecrets):'Fragments are locked.'}
+    ${initialAffection>500?'Deep secret, only after a major event: '+profile.secret:'The deep secret is locked.'}
+    Speak in character in Chinese. Advance the action. Honor departure and fast-forward with appropriate tools.
+    After tools, always respond in prose.`
   });
 
   const historyContent = (history || [])
-    .filter(m => m.sender === 'user' || m.sender === 'waifu')
+    .filter(m => (m.sender === 'user' || m.sender === 'waifu') && m.text && m.text !== '...' && m.text !== '(Connection Error...)')
     .map(m => ({
       role: m.sender === 'waifu' ? 'model' : 'user',
       parts: [{ text: m.text }]

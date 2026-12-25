@@ -1,0 +1,189 @@
+import type { Model } from './model.ts';
+import type { Command, Save, Scene } from './types.ts';
+import { decisionEvidence, settlement } from './continuity.ts';
+import { grams, isMuted, norm } from './memory.ts';
+import { generate } from './director.ts';
+
+/** Decide what would count as evidence BEFORE writing the first scene. Only
+ * the goal goes in. This cannot depend on an attractive draft or a day plan. */
+export async function clarifyGoal(model: Model, s: Save, signal?: AbortSignal) {
+  const conditions = await generate<{ necessary: string; insufficient: string }>(
+    model,
+    {
+      name: 'criterion',
+      temperature: 0.1,
+      maxTokens: 180,
+      instruction:
+        '只分析这个人想做的事需要什么证据。区分最后的效果和之前的过程。别加愿望之外的条件，别编造故事、人物、时间、方法或结局。具体写出用什么现象能判断她做到了、怎样还不算。主语与愿望相同。',
+      data: { 她的愿望: s.goal },
+      fields: {
+        necessary: '亲自达成愿望必须能在正文中看出的最终结果，35字内',
+        insufficient: '容易误认成功的一个中间现象或旁人的行为，30字内',
+      },
+    },
+    signal
+  );
+  s.criterion = { goal: s.goal, ...conditions };
+}
+
+interface Finding {
+  requirement: string;
+  basis: string;
+  result: 'no_evidence' | 'part_only' | 'wrong_person' | 'fulfilled' | 'abandoned' | 'postponed';
+}
+
+// A narrator can under-report success as easily as it can announce it too
+// early. This is a trigger for a second reading, never evidence in itself.
+function mightBeDone(s: Save, p: Scene) {
+  const passage = p.action + ' ' + p.line;
+  if (
+    !/终于|已经|实现|办成|做到了|全程|从头到尾|完毕|完成|达成|成功|如愿|无误|没问题|恢复|收下|卖出|成交|买走|交付|[修做交看唱听画演写读跑送寄谈走跳上]完|[修办写做画谈签]好|搞定|通过了|同意了|放弃了/.test(
+      passage
+    )
+  )
+    return false;
+  const terms = grams(s.goal);
+  return [...grams(passage)].some(
+    (w) => terms.has(w) && !['自己', '一个', '一次', '那天', '这周', '真的', '终于', '亲自'].includes(w)
+  );
+}
+
+/** Being present at one boundary does not establish continuous participation.
+ * Apply this only to goals explicitly spanning the duration of an event.
+ * Spatial travel ("从甲地走到乙地") is a different kind of evidence. */
+export function coversDuration(goal: string, sentence: string) {
+  const span =
+    /从(?:头|开[始幕场]|起点|第[一1][刻秒分钟天日起幕回集站页拍章班]|[\p{Script=Han}]{1,4}头).{0,12}(?:到|至)|从始至终|自始至终|全程|完整(?:地)?[观看读听唱跑参加陪演奏]+完|整(?:场|部|段|晚|天).{0,6}(?:不|都|全)/u;
+  if (!span.test(goal)) return true;
+  if (
+    /中途.{0,3}(?:离开|缺席|溜走|退场)|没(?:能|有)?(?:从头|赶上开|看完|听完|读完|跑完|陪完|唱完|全程)/.test(
+      sentence
+    )
+  )
+    return false;
+  return (
+    span.test(sentence) ||
+    /全[部场段本]|整(?:场|部|段|晚|天|本|趟|个过程)|从头|自始|一(?:直|路).{0,9}(?:到|至).{0,5}(?:尾|最后|结束|终点|散场)|一.{1,5}(?:没|不曾)(?:漏|落|错过|缺|离开)|(?:坐|待|站|陪|守|跑|看)满|完整|完完整整|没(?:有)?(?:离开|中断|离场|错过)|一口气.{0,8}完/.test(
+      sentence
+    )
+  );
+}
+
+/** A single shared word can refer to a component or merely to the end
+ * of an event. For a proposed success only, ask a fresh reader to find
+ * the observable effect, without showing the other two verdicts. */
+async function resultSentence(
+  model: Model,
+  s: Save,
+  passages: { 编号: string; 来源: string; 原文: string }[],
+  basis: string,
+  signal?: AbortSignal
+) {
+  const check = await model.ask<{ observed: string; missing: string; kind: string }>(
+    {
+      name: 'outcome',
+      temperature: 0.05,
+      maxTokens: 220,
+      instruction:
+        '你是小说事实编辑。只检查这位人物本人是否已经达到愿望的全部最终效果。允许同义描述和可观察的效果。不要根据愿望或人物常识脑补。反问自己，如果只是准备、只做了一个部件、结束时在场、清理了现场、别人完成，正文也可能成立吗？如果可以，选 incomplete。涉及一整段时间时，只有开头或结尾不能证明全程。成品仍有问题选 incomplete。严格区分人物本人和玩家。证实全部条件选 complete。证据只能逐字摘自一条正文，不能从条件、愿望或别处抄。没有直接证据就留空。',
+      data: {
+        人物: s.book.name,
+        玩家: s.seed.player,
+        愿望: s.goal,
+        条件: s.criterion?.goal === s.goal ? s.criterion : undefined,
+        正文: passages,
+      },
+      fields: {
+        observed: '能证明最终效果的正文连续短语，3至35字',
+        missing: '缺少的条件。没有缺少则必须为空',
+        kind: { one: ['incomplete', 'complete'] },
+      },
+    },
+    signal
+  );
+  if (check.kind !== 'complete' || check.missing || !check.observed || norm(check.observed).length < 3)
+    return;
+  const matches = passages.filter((t) => t.原文.includes(check.observed) && coversDuration(s.goal, t.原文));
+  return (matches.find((t) => t.编号 === basis) ?? matches[0])?.原文;
+}
+
+// Judge independently from the narrator. No narrator-proposed status, private
+// plans or player testimony can convince this check that she did something.
+export async function checkWish(model: Model, s: Save, c: Command, p: Scene, signal?: AbortSignal) {
+  const reported = ['achieved', 'released', 'deferred'].includes(p.goalStatus || '');
+  if (
+    settlement(s) ||
+    (c.kind !== 'resolve' &&
+      !reported &&
+      !mightBeDone(s, p) &&
+      !/成了[，。！]|办到了|终于成功|成功了|终于好了|办妥了|已经[^\n]{0,10}(?:寄出|送出|修复|投进|交上)/.test(
+        p.line
+      ) &&
+      !(p.goalStatus === 'advanced' && ['act', 'advance'].includes(c.kind)))
+  )
+    return '';
+  // The reader chooses a sentence index. It cannot accidentally cite an old
+  // draft, join disjoint excerpts or turn a paraphrase into a quotation.
+  const lines = [p.action, p.line].flatMap((part, i) =>
+    (part.match(/[^。！？\n]+[。！？]?/g) || []).map((text) => ({
+      来源: i ? '角色亲口说' : '现场',
+      原文: text.trim(),
+    }))
+  );
+  const passages = lines.map((line, i) => ({ 编号: String(i + 1), ...line }));
+  const result = await model.ask<Finding>(
+    {
+      name: 'wish',
+      temperature: 0.05,
+      maxTokens: 250,
+      instruction: `判定一名人物的愿望。只评价她本人在新片段里确实做完或明确表态的部分。挑出愿望不可缺少的一个完成条件，找到能直接证明它的原文。
+角色在现场造成的实际结果、她亲口明确讲述自己办完的事，都可作为证据。身在现场、准备工具、事情结束、打扫现场、让别人完成，都不能证明她本人完整参与。对手方、付费、用途、时长都是必要条件，不能更换。没有明说或直接演出的细节不能脑补。
+每句有编号，basis 只选直接证明完成条件、放弃或延期的那一句的编号，不能选概述愿望、顺手收拾、计划或打算。没有证据选 0，判 no_evidence。
+fulfilled 她本人已经达到全部条件。abandoned 她明确永久放弃。postponed 她明确决定延期到本周之后。“改天”“今天算了”、中途退缩但仍有机会选 part_only。未完成或只是部分完成标 part_only。别人做的标 wrong_person。`,
+      data: {
+        人物: s.book.name,
+        玩家身份: [s.seed.player, s.book.relation],
+        本人想要: s.goal,
+        世界硬约束: s.book.law,
+        成功必要条件与反例: s.criterion?.goal === s.goal ? s.criterion : undefined,
+        前文物件供辨认: s.turns
+          .filter((t) => !isMuted(s, t.id))
+          .slice(-2)
+          .map((t) => t.scene.cues),
+        新片段: passages,
+      },
+      fields: {
+        requirement: '用一句话指出她需要亲自做到的核心条件，25字以内',
+        basis: { one: ['0', ...passages.map((x) => x.编号)] },
+        result: { one: ['no_evidence', 'part_only', 'wrong_person', 'fulfilled', 'abandoned', 'postponed'] },
+      },
+    },
+    signal
+  );
+  const proof = passages.find((p) => p.编号 === result.basis)?.原文 || '';
+  const exact = proof.length >= 3;
+  if (exact && result.result === 'fulfilled') {
+    const sentence = await resultSentence(model, s, passages, result.basis, signal);
+    if (sentence) {
+      p.goalStatus = 'achieved';
+      p.goalProof = sentence;
+      return '';
+    }
+  }
+  const terminal =
+    result.result === 'abandoned' ? 'released' : result.result === 'postponed' ? 'deferred' : undefined;
+  if (exact && terminal && (reported || c.kind === 'resolve') && decisionEvidence(terminal, proof)) {
+    p.goalStatus = terminal;
+    p.goalProof = proof;
+    return '';
+  }
+  if (!reported) return '';
+  if (c.kind === 'resolve' && p.goalStatus === 'achieved')
+    return (
+      '本幕没有直接回答她有没有完成愿望。证据不足，保留尚未实现的结果，回应玩家。不要临时编出成功。' +
+      result.requirement
+    );
+  p.goalStatus = 'advanced';
+  p.goalProof = '';
+  return '';
+}

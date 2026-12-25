@@ -1,0 +1,365 @@
+/** Independent Chromium profile. No live provider, user library or external network. */
+import { chromium } from 'playwright';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { canned, uniqueScene, proposal, privateEntry } from './fixtures.ts';
+
+const browser = await chromium.launch({
+  headless: true,
+  executablePath: process.env.CHROME_BIN || undefined,
+});
+const ctx = await browser.newContext({
+  serviceWorkers: 'block',
+  viewport: { width: 1440, height: 900 },
+  reducedMotion: 'reduce',
+});
+const origin = 'http://127.0.0.1:3000';
+const requested = [],
+  errors = [];
+const headers = {
+  'access-control-allow-origin': origin,
+  'access-control-allow-headers': 'content-type,authorization',
+  'access-control-allow-methods': 'POST,OPTIONS',
+};
+const mime = {
+  '.html': 'text/html',
+  '.json': 'application/json',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+};
+let mode = 'ok',
+  release;
+let serial = 0;
+const scenes = [
+  proposal({
+    action: '林雾推开侧门，斜放的板凳险些绊倒她。她拿脚尖捎住凳腿，把它拖上了舞台。',
+    line: '嘘，轻点。今晚我要试试，不演任何人的替身。',
+    title: '空座位',
+    item: '',
+    cues: ['未央', '板凳', '侧门'],
+  }),
+  proposal({ item: '银色纽扣', agreement: '周六去看戏' }),
+  ...Array.from({ length: 6 }, (_, i) => uniqueScene(i)),
+  uniqueScene(7, true),
+  uniqueScene(8),
+];
+await ctx.route('**/*', async (route) => {
+  const req = route.request(),
+    url = new URL(req.url());
+  if (url.origin === origin) {
+    const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+    if (!/^(?:index\.html|mark\.svg|(?:assets|art)\/[\w.-]+)$/.test(file)) return route.abort();
+    return route.fulfill({ path: path.resolve('dist', file), contentType: mime[path.extname(file)] });
+  }
+  if (url.hostname !== '127.0.0.1' || url.port !== '8790' || url.pathname !== '/v1/chat/completions')
+    return route.abort();
+  if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+  const payload = req.postDataJSON();
+  const name = payload.response_format.json_schema.name;
+  if (process.env.STORY_TRACE) {
+    const d = JSON.parse(payload.messages[1].content);
+    console.log('request', name, d.改稿要求 || d.草稿作废原因 || '');
+  }
+  requested.push({ name, payload });
+  let out = canned[name];
+  if (name === 'life') out = privateEntry(JSON.parse(payload.messages[1].content).第几日);
+  if (name === 'scene') {
+    if (mode === 'fail') return route.fulfill({ status: 503, headers, json: { error: 'offline' } });
+    if (mode === 'block') {
+      await new Promise((resolve) => {
+        release = resolve;
+      });
+      return route.abort().catch(() => {});
+    }
+    out = scenes[serial++];
+    // Local decoding enforces exactly one choice for computed fields,
+    // e.g. 'change' is derived from the accepted wording after sampling.
+    if (out) {
+      const properties = payload.response_format.json_schema.schema.properties;
+      out = Object.fromEntries(
+        Object.entries(properties).map(([k, f]) => [
+          k,
+          f.enum?.length === 1 ? f.enum[0] : f.maxItems === 0 ? [] : out[k],
+        ])
+      );
+    }
+  }
+  assert.ok(out, 'Missing fixture ' + name);
+  return route.fulfill({ headers, json: { choices: [{ message: { content: JSON.stringify(out) } }] } });
+});
+const page = await ctx.newPage();
+const init = (p) => {
+  p.setDefaultTimeout(7000);
+  p.on('pageerror', (e) => errors.push(e.message));
+};
+init(page);
+const b = (name, p = page) => p.getByRole('button', { name, exact: typeof name === 'string' });
+const click = (name, p) => b(name, p).click();
+const dialog = (name, p = page) => p.getByRole('dialog', { name, exact: true });
+const idle = async (p = page) => dialog('故事正在继续', p).waitFor({ state: 'hidden' });
+const screenshot = async (name) => {
+  if (process.env.SHOT_DIR) await page.screenshot({ path: path.join(process.env.SHOT_DIR, name + '.png') });
+};
+const fits = async () =>
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+const db = async (p = page) =>
+  p.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const open = indexedDB.open('AfterSevenLibrary');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const conn = open.result,
+            op = conn.transaction('books').objectStore('books').getAll();
+          op.onsuccess = () => {
+            conn.close();
+            resolve(op.result);
+          };
+          op.onerror = () => reject(op.error);
+        };
+      })
+  );
+const readDay = async (day, p = page) =>
+  p.locator('.day strong').getByText(String(day).padStart(2, '0'), { exact: true }).waitFor();
+const free = (p = page) => p.getByRole('textbox', { name: '自由行动' });
+const close = async (p = page) => click('关闭', p);
+const waitForRequest = async (name) => {
+  const end = Date.now() + 5000;
+  while (!requested.some((r) => r.name === name) && Date.now() < end) await page.waitForTimeout(20);
+  assert.ok(requested.some((r) => r.name === name));
+};
+try {
+  await page.goto(origin + '/?read=week');
+  await dialog('逐幕回看').waitFor();
+  assert.equal(requested.length, 0);
+  assert.equal((await db()).length, 0);
+  await page.keyboard.press('Escape');
+  await dialog('我的书架').waitFor();
+  await close();
+  await page.reload();
+  await click('新的故事');
+  await page.getByLabel('你的称呼').fill('夏初');
+  await page.getByLabel('角色自己的愿望').fill('独自上台');
+  await click('人物');
+  await page.getByLabel('工作以外的生活').fill('下雨天喜欢和邻居比跳格子。');
+  await click('生成设定');
+  await click('进入第一天');
+  await free().waitFor();
+  await click('故事菜单');
+  await click('隐藏文字看画面');
+  assert.equal(await free().isVisible(), false);
+  await click('恢复阅读');
+  await free().fill('H');
+  await free().press('h');
+  assert.equal(await free().inputValue(), 'Hh');
+  await free().fill('');
+  const onStage = page.locator('.story-stage .hero img');
+  assert.equal(await onStage.getAttribute('src'), '/art/artist-glad.png');
+  await click('画室');
+  const expression = page.getByLabel('随剧情切换表情');
+  await expression.selectOption('glad');
+  await page.getByLabel('本地图片').setInputFiles(path.resolve('public/art/artist.png'));
+  await page.locator('.easel img[src^="data:image/"]').waitFor();
+  await click('采用「开心」立绘');
+  await idle();
+  await page.locator('.story-stage .hero img[src^="data:image/"]').waitFor();
+  assert.ok((await db())[0].faces.glad.startsWith('data:image/png;'));
+  await click('画室');
+  await expression.selectOption('glad');
+  await click('移除');
+  await click('使用常驻立绘');
+  await idle();
+  await page.locator('.story-stage .hero img[src="/art/artist.png"]').waitFor();
+  await screenshot('reader');
+  await fits();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await screenshot('mreader');
+  await fits();
+  assert.equal((await db()).length, 1);
+  const before = (await db())[0];
+  assert.equal(before.revision, 3);
+  assert.equal(before.turns.length, 1);
+  assert.equal(before.seed.player, '夏初');
+  assert.equal(before.book.interests, '下雨天喜欢和邻居比跳格子。');
+  await click('手账');
+  await click('我的手记');
+  const note = '只有玩家能看到的 MINK-719-X';
+  await page.getByLabel('只给自己看的话').fill(note);
+  await click('记一笔');
+  await idle();
+  await page.locator('.index').filter({ hasText: 'MINK' }).waitFor();
+  await screenshot('journal-phone');
+  await close();
+  const afterNote = (await db())[0];
+  assert.ok(afterNote.episodes.some((e) => e.owner === 'player' && e.body === note));
+  mode = 'block';
+  await free().fill('周六去看戏');
+  const beforeSend = requested.length;
+  const sent = page.waitForRequest(
+    (req) => req.method() === 'POST' && req.url().endsWith('/chat/completions')
+  );
+  await free().press('Enter');
+  await sent;
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(100);
+  assert.equal(requested.length, beforeSend + 1);
+  assert.deepEqual((await db())[0], afterNote);
+  await click('取消生成');
+  release();
+  await idle();
+  assert.equal(await free().inputValue(), '周六去看戏');
+  assert.deepEqual((await db())[0], afterNote);
+  mode = 'fail';
+  await click('发送');
+  await dialog('这一步没完成').waitFor();
+  await click('返回');
+  assert.deepEqual((await db())[0], afterNote);
+  mode = 'ok';
+  await click('发送');
+  await page.getByText('试试', { exact: true }).waitFor();
+  await screenshot('reader-post');
+  const committed = (await db())[0];
+  assert.equal(committed.revision, afterNote.revision + 1);
+  assert.equal(committed.threads[0].text, '周六去看戏');
+  assert.equal(committed.items.length, 1);
+  await click('探索');
+  await click('约定');
+  await click('取消约定');
+  await idle();
+  await close();
+  await page.reload();
+  await click(/继续故事/);
+  await free().waitFor();
+  assert.equal((await db())[0].threads[0].state, 'cancelled');
+  const second = await ctx.newPage();
+  init(second);
+  await second.goto(origin);
+  await click(/继续故事/, second);
+  await free(second).waitFor();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const advance = async (day) => {
+    await click('下一天');
+    await click('去下一天');
+    await idle();
+    await readDay(day);
+  };
+  await advance(2);
+  await waitForRequest('reflect');
+  await click('手账', second);
+  await click('我的手记', second);
+  await second.getByLabel('只给自己看的话').fill('另一个标签页');
+  await click('记一笔', second);
+  const alert = second.getByRole('alert');
+  await alert.waitFor();
+  assert.match(await alert.innerText(), /存档已在其他地方/);
+  await second.close();
+  assert.equal((await db())[0].day, 2);
+  await click('手账');
+  await click('共同记忆');
+  await page.locator('.index').filter({ hasText: '日记索引' }).first().click();
+  assert.match(await page.locator('.original').innerText(), /周六去看戏/);
+  await screenshot('memories');
+  await close();
+  for (let i = 3; i <= 7; i++) await advance(i);
+  await click('收束本章');
+  await click('写下结局');
+  await b('开启下一章').waitFor();
+  const place = await page.getByLabel('新章起点').selectOption({ index: 1 });
+  await screenshot('end');
+  assert.equal((await db())[0].chapters.length, 1);
+  await click('开启下一章');
+  await idle();
+  await readDay(8);
+  assert.equal((await db())[0].location, place[0]);
+  await click('故事菜单');
+  await click('从这里创建分支');
+  await idle();
+  assert.equal((await db()).length, 2);
+  await click('故事菜单');
+  await click('打开书架');
+  await dialog('我的书架').waitFor();
+  await screenshot('library');
+  await page.locator('.book-row').first().getByRole('button', { name: '删除' }).click();
+  await click('确认删除');
+  await idle();
+  assert.equal((await db()).length, 1);
+  assert.equal((await db())[0].id, before.id);
+  const downloadEvent = page.waitForEvent('download');
+  await click('备份');
+  await click('下载完整存档');
+  const file = await (await downloadEvent).path();
+  await idle();
+  const prior = requested.length;
+  await page.getByLabel('存档备份文件').setInputFiles(file);
+  await idle();
+  await readDay(8);
+  const restored = await db();
+  assert.equal(restored.length, 2);
+  assert.equal(restored.find((s) => s.id !== before.id).parent, before.id);
+  assert.equal(requested.length, prior);
+  assert.equal(restored[0].turns.length, restored[1].turns.length);
+  assert.equal(restored[0].episodes.find((e) => e.owner === 'player').body, note);
+  await click('手账');
+  await b('从这里分支').first().click();
+  await screenshot('before-fork');
+  await click('从这一幕继续');
+  await idle();
+  await readDay(1);
+  const branched = await db();
+  assert.equal(branched.length, 3);
+  const prefix = branched.find((x) => x.day === 1);
+  assert.equal(prefix.turns.length, 1);
+  assert.equal(prefix.items.length, 0);
+  assert.equal(prefix.chapters.length, 0);
+  assert.equal(prefix.threads.length, 0);
+  assert.equal(prefix.episodes.find((e) => e.owner === 'player').body, note);
+  assert.equal(requested.length, prior);
+  await click('故事菜单');
+  await click('打开书架');
+  await page.locator('.book-row').filter({ hasText: 'DAY 08' }).first().locator('.volume').click();
+  await readDay(8);
+  assert.ok(!JSON.stringify(requested).includes('MINK'));
+  await click('故事菜单');
+  await click('打开书架');
+  await click('翻开实玩存档');
+  await idle();
+  await dialog('逐幕回看').waitFor();
+  assert.equal(await page.getByLabel('跳到某一天').inputValue(), '1');
+  assert.ok(await b('上一幕').isDisabled());
+  await click('下一幕');
+  await screenshot('sample');
+  await page.keyboard.press('ArrowLeft');
+  assert.ok(await b('上一幕').isDisabled());
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByLabel('跳到某一天').selectOption('7');
+  await screenshot('sample-mobile');
+  await page.keyboard.press('Escape');
+  await dialog('我的书架').waitFor();
+  assert.equal((await db()).length, 3);
+  await page
+    .locator('.book-row')
+    .filter({ hasText: 'DAY 08' })
+    .first()
+    .getByRole('button', { name: '逐幕回看' })
+    .click();
+  await click('下一幕');
+  await click('从这里续写');
+  await idle();
+  await readDay(1);
+  assert.equal((await db()).length, 4);
+  assert.ok((await db()).some((s) => s.turns.length === 2));
+  assert.equal(requested.length, prior);
+  assert.deepEqual(errors, []);
+  console.log(
+    'Passed browser flow: new book, mobile reader, private note, double submit, abort, 503, reload, conflicting tabs, recall, week one, day eight, fork, delete, backup and restore.'
+  );
+} catch (e) {
+  console.error((await page.locator('body').innerText()).slice(-800));
+  await screenshot('browser-error');
+  throw e;
+} finally {
+  release?.();
+  await browser.close();
+}

@@ -1,0 +1,116 @@
+import { norm, grams } from './memory.ts';
+import { timeOf, type Seed, type Book } from './types.ts';
+
+/** Parse explicit recurring time clauses from the author's world. Keep
+ * the original rule next to the window. Only veto an immediate event
+ * naming the same activity, never rehearsal or ordinary conversation. */
+interface Window {
+  source: string;
+  activity: string;
+  valid: number[];
+}
+const periods: [RegExp, number[]][] = [
+  [/凌晨|深夜|午夜|半夜|子时/, [5, 0]],
+  [/清晨|天亮|日出|晨间|早晨|拂晓/, [0, 1]],
+  [/早班|上午|午前|白天|日间/, [0, 1, 2]],
+  [/正午|中午|下午|午后/, [1, 2]],
+  [/薄暮|黄昏|傍晚|落日|日落|夕阳|天黑前/, [3, 4]],
+  [/入夜|夜|晚上|晚间|晚班|天黑/, [4, 5]],
+];
+function windows(seed: Seed, book: Book) {
+  const all: Window[] = [];
+  for (const source of new Set([seed.world, seed.rules, book.law].flatMap((x) => x.split(/[。！？\n；]/)))) {
+    const clause = source.match(
+      /^(?:[^，]*，)?([^，]{1,30}(?:时|期间|以后|过后|之后|之前|才能|才会)|(?:每天|每逢|每到|只在|只限|只有|每)[^，]{1,14})[，,：](.+)$/
+    );
+    if (!clause) continue;
+    const window = periods.find(([pattern]) => pattern.test(clause[1]));
+    if (!window) continue;
+    all.push({ source, activity: clause[2], valid: window[1] });
+  }
+  return all;
+}
+
+/** A narrator describing the light at the present scene is an assertion
+ * about the clock. Quotations and reminiscences don't re-set the clock. */
+export function clockIssue(period: number, action: string) {
+  for (const sentence of action.split(/[。！？\n]/)) {
+    if (
+      /曾经|明天|昨天|昨晚|今天早|回忆|想起|梦里|那天|照片|画上|画里|当年|等到|还没|似的|仿佛|之后|之前|要等|直到|已经过去|盼着|准备|「|“/.test(
+        sentence
+      )
+    )
+      continue;
+    if (
+      (period >= 2 && /晨光|晨雾|朝阳|晨曦|清晨的|拂晓|旭日/.test(sentence)) ||
+      (period < 3 && /暮色|晚霞|落日|日落|夕阳|斜阳|黄昏的|夜幕|星空下|夜色|夜风中/.test(sentence)) ||
+      (period === 5 && /夕阳|落日|晚霞/.test(sentence))
+    )
+      return '现在是' + timeOf(period) + '，现场光线和叙述时间必须与此相合。省略天气、光线和时间。';
+  }
+  return '';
+}
+export function scheduleIssue(seed: Seed, book: Book, period: number, draft: string[]) {
+  for (const rule of windows(seed, book)) {
+    if (rule.valid.includes(period)) continue;
+    const activity = grams(rule.activity, 3);
+    for (const passage of draft.flatMap((x) => x.split(/[。！？\n]/))) {
+      if (
+        !/(?:正在|正要|准备|当场|开始|已经|举行|举办|开幕|进行|宣布|播报|播出|开放|响起|上演|登台|入场|揭晓|开场|出发|开赛|开演)/.test(
+          passage
+        )
+      )
+        continue;
+      if (
+        /为(?:了)?(?:今晚|晚上|明|下)|明天|今晚|今夜|明晚|明早|昨|曾经|过去|当初|上次|每次|以前|原来|听说|下次|刚才说|想起|排练|演练|试|练|彩排|未到|还没|之前|不能|暂停|取消|等到|工具|报名|计划|推迟|稿子/.test(
+          passage
+        )
+      )
+        continue;
+      if ([...grams(passage, 3)].some((x) => activity.has(x) && !/一个|可以|能够|的那个|的时候/.test(x)))
+        return (
+          '当前是' +
+          timeOf(period) +
+          '，这项活动还没到发生的时段。遵守「' +
+          rule.source +
+          '」，改写此时当地的其他事。'
+        );
+    }
+  }
+  return '';
+}
+
+/** If the world explicitly forbids delegation, enforce the named verb
+ * against a positive invitation as well as a completed substitution. */
+export function proxyRequest(seed: Seed, book: Book, passage: string) {
+  const rules = [seed.rules, seed.limits, book.law].join('。');
+  for (const clause of rules.split(/[。；！\n]/)) {
+    if (!/不能|不可|不准|不许|不得|禁止|严禁|绝不/.test(clause)) continue;
+    for (const match of clause.matchAll(/(?:找人|他人|别人|他|由人)?代(?:为)?([\p{Script=Han}])/gu)) {
+      const verb = match[1];
+      if (/替|劳|价|表|理|码|人|言|谢/.test(verb)) continue;
+      for (const part of passage.split(/[。！？\n；]/)) {
+        if (
+          /禁止|不会|不行|不可以|不能|别|没有|不要|没让|不用|不必|不想|拒绝|不需要|没法|不能让|不许|不准|不该|不同意|不愿|代不了/.test(
+            part
+          )
+        )
+          continue;
+        const line = norm(part);
+        if (
+          (/只能你来|只好你来|就让你来|换你来|交给你来/.test(line) && line.includes(verb)) ||
+          ['替我', '帮我', '代我', '替她', '替他', '你来代', '请你代', '让你代', '找人代', '帮忙代'].some(
+            (prefix) => {
+              const start = line.indexOf(prefix);
+              return (
+                start >= 0 && line.slice(start + prefix.length, start + prefix.length + 5).includes(verb)
+              );
+            }
+          )
+        )
+          return '不能把禁止的行为交给别人做。遵守「' + clause + '」。角色要亲自决定和行动。';
+      }
+    }
+  }
+  return '';
+}

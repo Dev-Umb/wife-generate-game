@@ -24,9 +24,9 @@ export const saveSession = async (session: any): Promise<void> => {
     const transaction = db.transaction(STORE_NAME, 'readwrite');
     const store = transaction.objectStore(STORE_NAME);
     // Clone to ensure clean object
-    const request = store.put(JSON.parse(JSON.stringify(session)));
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve();
+    store.put(JSON.parse(JSON.stringify(session)));
+    transaction.onabort = () => { db.close(); reject(transaction.error); };
+    transaction.oncomplete = () => { db.close(); resolve(); };
   });
 };
 
@@ -38,7 +38,8 @@ export const getAllSessions = async (): Promise<any[]> => {
     const store = transaction.objectStore(STORE_NAME);
     // Sort by lastUpdated desc manually after fetch usually, or use index
     const request = store.getAll();
-    request.onerror = () => reject(request.error);
+    transaction.oncomplete = () => db.close();
+    request.onerror = () => { db.close(); reject(request.error); };
     request.onsuccess = () => {
         const results = request.result;
         // Sort by date descending (newest first)
@@ -54,9 +55,9 @@ export const deleteSession = async (sessionId: string): Promise<void> => {
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(STORE_NAME, 'readwrite');
     const store = transaction.objectStore(STORE_NAME);
-    const request = store.delete(sessionId);
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve();
+    store.delete(sessionId);
+    transaction.onabort = () => { db.close(); reject(transaction.error); };
+    transaction.oncomplete = () => { db.close(); resolve(); };
   });
 };
 

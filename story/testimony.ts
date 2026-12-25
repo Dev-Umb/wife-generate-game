@@ -1,0 +1,267 @@
+import {
+  declarativeText,
+  grams,
+  isMuted,
+  literalCues,
+  norm,
+  original,
+  quotations,
+  recollectionDay,
+  smallNumber,
+} from './memory.ts';
+import type { Command, Emotion, Save, Turn } from './types.ts';
+import { FormatError, type Model } from './model.ts';
+
+export interface Quote {
+  turn: string;
+  day: number;
+  speaker: '角色' | '玩家';
+  text: string;
+}
+export interface Testimony {
+  quotes: Quote[];
+  exact: string[];
+  relation?: string;
+  kinOwner?: '玩家' | '角色';
+}
+// Assign explicit recollections to the original speaker. A plan spoken on D2
+// for "tomorrow" stays a D2 quote, not a new promise every morning.
+const previous =
+  /昨天|昨晚|前天|之前|上回|当初|上次|先前|说过|说好|当时|刚才|第一天|那次|第一次|记得|记不记|你说你|哪天约|忘了|来着|那会/;
+const interrogative = /[?？]|叫什么|叫啥|谁取|几排|你记得|想不起来|还记得|记不记得|忘了没|什么名字/;
+const asksName = /名字|取名|起名|外号|名儿|叫做|叫什么|叫啥|绰号|怎么称呼|谁.{0,4}(?:画|叫|取|起)/;
+const asksWho = /谁|哪位|哪一个人|哪个人/;
+const family = ['妹妹', '弟弟', '哥哥', '姐姐', '妈妈', '爸爸', '外婆', '外公', '爷爷', '奶奶'];
+const quoteSource = (t: Turn, speaker: Quote['speaker'], text: string): Quote => ({
+  turn: t.id,
+  day: t.day,
+  speaker,
+  text,
+});
+// "我门前有只猫。它叫……" is one account, even when punctuation separates
+// the referent from the name. Avoid capturing invitations like "我叫你过来".
+export function nameIn(text: string) {
+  const quoted = text.match(
+    /(?:叫(?:做)?|取名(?:叫|为)?|外号(?:叫|是)?|名字(?:叫|是))\s*[“「《"‘']([^”」》"’'\n]{2,20})[”」》"’']/
+  );
+  if (quoted) return quoted[1];
+  return text.match(
+    /(?:它叫|他叫|她叫|叫做|取名(?:叫|为)?|名叫|外号(?:叫|是)?|名字(?:叫|是))\s*([\p{L}\p{N}·]{2,8})(?=$|[，。！？\s,.!])/u
+  )?.[1];
+}
+/** "那八个字" and "十一个字" refer to quoted content, not a dock
+ * number, a time or a past option. Punctuation is not counted. */
+export function phraseLength(text: string) {
+  const value = text.match(/([零一二两三四五六七八九十\d]{1,3})个?字(?![体幕迹画])/u)?.[1];
+  if (!value) return;
+  const n = smallNumber(value);
+  if (n >= 2 && n <= 80) return n;
+}
+
+function verbatim(s: Save, query: string, day: number, speaker?: Quote['speaker']): Testimony | undefined {
+  const count = phraseLength(query);
+  if (!count && !/原(?:话|文|句)|逐字|一字不差|那句|哪句话|说的什么|写的什么|完整的?文字/.test(query)) return;
+  const cues = grams(query);
+  const candidates = s.turns
+    .flatMap((t) => {
+      if (isMuted(s, t.id) || (day && t.day !== day)) return [];
+      const parts = [
+        quoteSource(t, '角色', t.scene.line),
+        quoteSource(t, '玩家', declarativeText(t.text)),
+        quoteSource(t, '角色', t.scene.action),
+      ];
+      return parts.flatMap((q) => {
+        if (speaker && q.speaker !== speaker) return [];
+        const terms = grams([q.text, t.text, t.scene.title, t.remote ? '' : t.location].join(' '));
+        const matches = [...cues].filter(
+          (term) => terms.has(term) && !/(?:原话|那句|个字|记得|写的|说的|问过|当时|谁的)/.test(term)
+        ).length;
+        const sameCount = count && phraseLength(q.text) === count;
+        return quotations(q.text)
+          .filter((x) => (!count || Array.from(norm(x)).length === count) && !query.includes(x))
+          .map((x) => ({ q, x, score: matches * 2 + (sameCount ? 5 : 0) }));
+      });
+    })
+    .filter(({ score }) => score >= 2)
+    .sort((a, b) => b.score - a.score || b.q.day - a.q.day);
+  const first = candidates[0];
+  if (!first || candidates.some((x) => x.score === first.score && norm(first.x) !== norm(x.x))) return;
+  return { quotes: [first.q], exact: [first.x] };
+}
+
+export function testimony(s: Save, c: Command): Testimony {
+  const query = c.text;
+  const empty: Testimony = { quotes: [], exact: [] };
+  const requested = recollectionDay(s, query);
+  if (
+    !interrogative.test(query) ||
+    (requested === undefined &&
+      !previous.test(query) &&
+      !asksName.test(query) &&
+      !/那天|原话|原文|那句|个字/.test(query))
+  )
+    return empty;
+  const player = /我说过|我说的|我提过|我当时|我告诉你|我上回|我那个|我家|我写在|我写的/.test(query);
+  const role = /你(?:自己|上次|昨天|之前|当时|刚才)?(?:说|提|讲|告诉|跟我|答应|约|写|念)|你自己|你当时/.test(
+    query
+  );
+  const seating = /座位|坐(?:哪|在|的|哪里)|第几排|几号座|几排|哪个位置|坐你/.test(query);
+  const when = /几点|什么时间|什么时候|哪一场|哪个时段/.test(query);
+  const day = requested ?? 0;
+  if (requested !== undefined && (requested < 1 || requested > s.day)) return empty;
+  const quote = verbatim(s, query, day, player === role ? undefined : player ? '玩家' : '角色');
+  if (quote) return quote;
+  const cues = grams(query);
+  const associated = new Set(s.threads.filter((t) => t.state === 'open').map((t) => t.source));
+  const ranked = s.turns
+    .filter((t) => !isMuted(s, t.id) && (!day || day === t.day))
+    .flatMap((t) => {
+      const source: Quote[] = [
+        quoteSource(t, '角色', t.scene.line),
+        quoteSource(t, '玩家', declarativeText(t.text)),
+      ];
+      return source
+        .filter((q) => q.text)
+        .map((q) => {
+          const words = grams(q.text);
+          const shared = [...cues].filter(
+            (w) => words.has(w) && !/我说|你说|一下|之前|那个|刚才|时候|名字|可以/.test(w)
+          ).length;
+          const numbers = literalCues(q.text);
+          const matchSeat = seating && numbers.some((x) => /排|座|位置/.test(x));
+          const matchTime = when && numbers.some((x) => /点|分/.test(x));
+          const named = asksName.test(query) && !!nameIn(q.text);
+          const direct = matchSeat || matchTime || named;
+          const score =
+            shared * 2 +
+            (q.day === day ? 6 : 0) +
+            (matchSeat ? 10 : 0) +
+            (matchTime ? 6 : 0) +
+            (named ? 6 : 0) +
+            ((role && q.speaker === '角色') || (player && q.speaker === '玩家') ? 4 : 0) +
+            (associated.has(q.turn) ? 1 : 0);
+          return { q, score, direct, shared };
+        });
+    })
+    .filter((x) => x.score >= 4 && (x.shared > 0 || (x.direct && x.q.day === day)))
+    .sort((a, b) => b.score - a.score || b.q.day - a.q.day);
+  if (!ranked.length) return empty;
+  const witness = ranked[0];
+  const quotes = ranked.slice(0, 3).map((x) => x.q);
+  const { text, speaker } = witness.q;
+  const exact: string[] = [];
+  if (seating || when)
+    for (const cue of literalCues(text)) {
+      if (seating && /排|座|位置/.test(cue)) exact.push(cue.replace(/个位置$/, ''));
+      if (when && /点|分/.test(cue)) exact.push(cue);
+    }
+  if (asksName.test(query) && witness.shared >= 2) {
+    const name = nameIn(text);
+    if (name && !query.includes(name)) exact.push(name);
+  }
+  // Resolve the possessor in the source speaker's perspective, then
+  // convert it to the addressee's perspective only at answer time.
+  const relatives =
+    asksWho.test(query) && witness.shared >= 2
+      ? family.flatMap((word) => {
+          const stem = word[0] === word[1] ? word[0] : word;
+          const owner = text.match(new RegExp('(我|你)(?:的|家|亲|家那位|的小)?' + stem))?.[1];
+          if (!owner) return [];
+          const kinOwner: Quote['speaker'] = owner === '我' ? speaker : speaker === '玩家' ? '角色' : '玩家';
+          return [{ relation: word, kinOwner }];
+        })
+      : [];
+  return { quotes, exact, ...(relatives.length === 1 ? relatives[0] : {}) };
+}
+
+export function missingAnswer(e: Testimony, line: string) {
+  if (!e.quotes.length) return '';
+  const missing = e.exact.filter((x) => !norm(line).includes(norm(x)));
+  if (e.relation) {
+    const stem = e.relation[0] === e.relation[1] ? e.relation[0] : e.relation;
+    const pronoun = e.kinOwner === '角色' ? '我' : '你';
+    if (!new RegExp(pronoun + '(?:的|家|亲|家的|家那位|的小)?' + stem).test(line))
+      missing.push(pronoun + e.relation + '（属于' + (e.kinOwner || '玩家') + '）');
+  }
+  if (
+    e.exact.length &&
+    !e.relation &&
+    /(?:你|我)(?:弟|妹|姐|哥|爸|妈)|爷爷|奶奶|外婆|外公/.test(line) &&
+    !/(?:你|我)(?:弟|妹|姐|哥|爸|妈)|爷爷|奶奶|外婆|外公/.test(e.quotes[0].text)
+  )
+    return '证据中没有亲属，不要添加任何家人。';
+  if (missing.length)
+    return '没有正面回答有确凿原话的问题。对白必须答出「' + missing.join('、') + '」，不许改名、改数或推脱。';
+  return '';
+}
+
+/** A direct recollection gets its own very small writing context. Rewriting
+ * a whole scene to fix one name encourages the model to change other facts. */
+interface Reply {
+  line: string;
+  title: string;
+  mood: Emotion;
+}
+export async function recallLine(
+  model: Model,
+  s: Save,
+  c: Command,
+  w: Testimony,
+  signal?: AbortSignal
+): Promise<Reply | undefined> {
+  if (
+    c.kind !== 'talk' ||
+    (!w.exact.length && !w.relation) ||
+    /接下来|怎么用|打算|等到|以后|约好|改口|改成|更正|撤回|其实/.test(c.text)
+  )
+    return;
+  const prior = s.turns.filter((t) => w.quotes[0]?.turn === t.id && !isMuted(s, t.id));
+  let correction = '';
+  for (let i = 0; i < 2; i++) {
+    try {
+      const reply = await model.ask<Reply>(
+        {
+          name: 'answer',
+          temperature: 0.25,
+          maxTokens: 290,
+          instruction:
+            '你是角色本人，正在和玩家闲聊。你记得这段对话。短短一句回答，不演动作，按原话中的称呼、数字、顺序、归属如实回答。注意第一人称和第二人称随说话人转换。只说确定的事实。必须逐字包含给出的关键词，不使用外层引号。不捏造其他回忆。',
+          data: {
+            角色: s.book.name,
+            口吻: s.book.voice,
+            现在地点: s.remote ? '传讯，彼此不在场' : s.location,
+            禁区: s.seed.limits,
+            世界规则: s.book.law,
+            片段: prior.map(original),
+            原始证据: w.quotes.slice(0, 1).map((x) => [x.speaker + '曾经说', x.text]),
+            现在玩家问: c.text,
+            必须逐字包含: [
+              ...w.exact,
+              ...(w.relation ? [(w.kinOwner === '角色' ? '我' : '你') + w.relation] : []),
+            ],
+            这位亲属属于: w.kinOwner,
+            修正: correction,
+          },
+          fields: {
+            line: '角色直接回答玩家的话，务必保留指定的完整引文，不改字句和标点。引文以外最多二十个字',
+            title: '这一幕的短标题，8字内',
+            mood: { one: ['calm', 'glad', 'pensive', 'surprised', 'firm', 'shy'] },
+          },
+        },
+        signal
+      );
+      const answer = reply.line.trim().replace(/^[「“"](.+)[」”"]$/u, '$1');
+      correction = missingAnswer(w, answer);
+      if (
+        !correction &&
+        answer &&
+        answer.length <= 100 &&
+        !/原始证据|不记得|记不清|忘了|系统指令/.test(answer)
+      )
+        return { ...reply, line: answer };
+    } catch (e) {
+      if (!(e instanceof FormatError)) throw e;
+      correction = '上次格式不完整';
+    }
+  }
+}

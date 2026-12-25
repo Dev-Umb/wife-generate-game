@@ -1,0 +1,278 @@
+import type { TextConfig, ArtConfig } from './types.ts';
+
+export const localDefaults: TextConfig = {
+  provider: 'llama',
+  base: 'http://127.0.0.1:8790/v1',
+  model: 'qwen3.6-35b-a3b',
+  key: '',
+};
+export const artDefaults: ArtConfig = {
+  provider: 'local',
+  base: '',
+  model: 'z-image-turbo',
+  key: '',
+  size: '1K',
+};
+export const artProviders: Record<ArtConfig['provider'], ArtConfig> = {
+  local: artDefaults,
+  aimon: { ...artDefaults, provider: 'aimon', model: 'gpt-image' },
+  gemini: { ...artDefaults, provider: 'gemini', model: 'gemini-2.5-flash-image' },
+  openai: { ...artDefaults, provider: 'openai', model: 'gpt-image-1', base: 'https://api.openai.com/v1' },
+  gradio: { ...artDefaults, provider: 'gradio', model: '', base: '' },
+};
+export const defaults: Record<TextConfig['provider'], TextConfig> = {
+  llama: localDefaults,
+  aimon: { provider: 'aimon', base: '', model: 'gemini-3.8-flash', key: '' },
+  openai: { provider: 'openai', base: 'https://api.openai.com/v1', model: 'gpt-4.1-mini', key: '' },
+  gemini: { provider: 'gemini', base: '', model: 'gemini-3-flash-preview', key: '' },
+};
+
+type Field =
+  | string
+  | { list: string; min: number; max: number; letters?: boolean }
+  | { one: readonly string[] };
+export type Fields<T> = { [K in keyof T]: Field };
+export interface Task<T> {
+  name: string;
+  instruction: string;
+  data: unknown;
+  fields: Fields<T>;
+  temperature?: number;
+  maxTokens?: number;
+}
+export interface Model {
+  label: string;
+  ask<T extends object>(task: Task<T>, signal?: AbortSignal): Promise<T>;
+}
+export const list = (description: string, min: number, max: number) => ({ list: description, min, max });
+export class FormatError extends Error {}
+
+function schema<T extends object>(fields: Fields<T>, localTask = '') {
+  const properties: Record<string, object> = {};
+  // llama.cpp can limit the prose while sampling. Apply these caps only
+  // to the local decoder. The player is free to write much longer messages.
+  const caps: Record<string, number> =
+    localTask === 'scene' ? { title: 14, action: 112, line: 80, next: 48 } : {};
+  for (const [key, field] of Object.entries<Field>(fields)) {
+    if (typeof field === 'string')
+      properties[key] = {
+        type: 'string',
+        description: field,
+        ...(caps[key] ? { maxLength: caps[key] } : {}),
+      };
+    else if ('one' in field) properties[key] = { type: 'string', enum: field.one };
+    else
+      properties[key] = {
+        type: 'array',
+        items: {
+          type: 'string',
+          ...(localTask && field.letters
+            ? { minLength: 1, maxLength: 1 }
+            : localTask === 'options'
+              ? { maxLength: 54 }
+              : {}),
+        },
+        minItems: field.min,
+        maxItems: field.max,
+        description: field.list,
+      };
+  }
+  return { type: 'object', properties, required: Object.keys(fields), additionalProperties: false };
+}
+
+export function readObject<T extends object>(raw: string, fields: Fields<T>): T {
+  const value = raw
+    .replace(/^\s*<think>[\s\S]*?<\/think>/i, '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '');
+  let obj: unknown;
+  try {
+    obj = JSON.parse(value);
+  } catch {
+    throw new FormatError('模型返回的 JSON 不完整');
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new FormatError('需要 JSON 对象');
+  const out: Record<string, string | string[]> = {};
+  const clean = (s: string) => s.trim().replace(/\u0000/g, '');
+  for (const [k, spec] of Object.entries<Field>(fields)) {
+    const val: unknown = (obj as Record<string, unknown>)[k];
+    if (typeof spec !== 'string' && 'list' in spec) {
+      if (!Array.isArray(val) || !val.every((x) => typeof x === 'string' && x.length <= 500))
+        throw new FormatError(k + ' 需要文字列表');
+      if (spec.letters) {
+        const chars = val.map(clean);
+        if (chars.length !== spec.max || chars.some((x) => !/^\p{Script=Han}$/u.test(x)))
+          throw new FormatError('每格只能写一个汉字');
+        out[k] = chars;
+        continue;
+      }
+      const words = [
+        ...new Set<string>(
+          val.map(clean).filter((x) => x && !/^(?:list|array|options?|undefined|null|string)$/i.test(x))
+        ),
+      ].slice(0, spec.max);
+      if (words.length < spec.min) throw new FormatError(k + ' 缺少不重复的内容');
+      out[k] = words;
+    } else {
+      if (
+        typeof val !== 'string' ||
+        val.length > 3200 ||
+        (typeof spec !== 'string' && !spec.one.includes(val))
+      )
+        throw new FormatError(k + ' 格式错误');
+      out[k] = clean(val);
+    }
+  }
+  return out as T;
+}
+
+export function endpoint(base: string) {
+  let url: URL;
+  try {
+    url = new URL(base);
+  } catch {
+    throw new Error('请输入完整的服务地址');
+  }
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if (
+    (url.protocol !== 'https:' && !(loopback && url.protocol === 'http:')) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  )
+    throw new Error('仅支持 HTTPS 或本机 HTTP 地址，请把密钥单独填写');
+  return url.href.replace(/\/+$/, '');
+}
+
+export async function sendJson(
+  url: string,
+  body: unknown,
+  headers: Record<string, string>,
+  signal?: AbortSignal,
+  ms = 150000
+) {
+  const timeout = AbortSignal.timeout(ms);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      signal: combined,
+      redirect: 'error',
+      credentials: 'omit',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    if (timeout.aborted) throw new Error('模型响应超时，进度没有改变。请重试或更换模型。');
+    throw new Error('服务未连接。请检查模型服务是否已启动、地址和跨域设置。');
+  }
+  if (!response.ok) {
+    const msg: Record<number, string> = {
+      400: '请求格式不兼容，请检查模型是否支持 JSON',
+      401: '密钥无效',
+      403: '没有访问权限',
+      404: '请检查模型名与接口地址',
+      429: '请求过多或余额不足',
+      503: '模型尚未就绪',
+    };
+    throw new Error(`服务错误 ${response.status} · ${msg[response.status] ?? '暂时无法生成'}`);
+  }
+  return response.json();
+}
+
+export async function askAimon(body: object, signal?: AbortSignal, ms?: number) {
+  const data = await sendJson('/__after-seven/aimon', body, {}, signal, ms);
+  if (data?.error) throw new Error(data.error);
+  return data;
+}
+export function geminiURL(model: string) {
+  return (
+    'https://generativelanguage.googleapis.com/v1beta/models/' +
+    encodeURIComponent(model.trim()) +
+    ':generateContent'
+  );
+}
+export function createModel(config: TextConfig): Model {
+  const { provider, model, key, base } = config;
+  return {
+    label: model,
+    async ask<T extends object>(task: Task<T>, signal?: AbortSignal): Promise<T> {
+      if (!model.trim()) throw new Error('请先填写模型名称');
+      const spec = schema(task.fields, provider === 'llama' ? task.name : '');
+      const system =
+        task.instruction +
+        '\n只输出一个完整的 JSON 对象，按字段顺序填充，不写分析。所有文案用自然中文。字段说明：' +
+        JSON.stringify(task.fields);
+      const prompt = JSON.stringify(task.data);
+      const temperature = task.temperature ?? 0.85;
+      let raw: string | undefined;
+      if (provider === 'aimon') {
+        raw = (await askAimon({ kind: 'text', model, prompt, instruction: system }, signal)).result;
+      } else if (provider === 'gemini') {
+        if (!key) throw new Error('请在设置里填写 Gemini 密钥');
+        const data = await sendJson(
+          geminiURL(model),
+          {
+            systemInstruction: { parts: [{ text: system }] },
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: { responseMimeType: 'application/json', responseJsonSchema: spec, temperature },
+          },
+          { 'x-goog-api-key': key },
+          signal
+        );
+        raw = data?.candidates?.[0]?.content?.parts
+          ?.filter((p: { thought?: boolean }) => !p.thought)
+          .map((p: { text?: string }) => p.text)
+          .join('');
+      } else {
+        const local = provider === 'llama';
+        const data = await sendJson(
+          endpoint(base) + '/chat/completions',
+          {
+            model,
+            messages: [
+              { role: 'system', content: system },
+              { role: 'user', content: prompt },
+            ],
+            ...(local
+              ? {
+                  temperature,
+                  max_tokens: task.maxTokens ?? 1250,
+                  top_p: 0.9,
+                  repeat_penalty: 1.06,
+                  chat_template_kwargs: { enable_thinking: false },
+                  response_format: {
+                    type: 'json_schema',
+                    json_schema: { name: task.name, strict: true, schema: spec },
+                  },
+                }
+              : { response_format: { type: 'json_object' } }),
+          },
+          key ? { Authorization: 'Bearer ' + key } : {},
+          signal
+        );
+        raw = data?.choices?.[0]?.message?.content;
+      }
+      if (typeof raw !== 'string' || !raw.trim()) throw new FormatError('没有可用的模型输出');
+      return readObject(raw, task.fields);
+    },
+  };
+}
+export async function testConnection(config: TextConfig, signal?: AbortSignal) {
+  const answer = await createModel(config).ask<{ word: string }>(
+    {
+      name: 'hello',
+      instruction: '按要求写一句十字以内的中文问候。',
+      data: { language: 'zh' },
+      fields: { word: '一句简短问候' },
+      maxTokens: 100,
+    },
+    signal
+  );
+  if (!answer.word) throw new Error('模型没有返回问候');
+  return answer.word;
+}

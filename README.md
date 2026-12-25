@@ -1,222 +1,75 @@
-# 🌸 Waifu Generator AI
+# 第八日　AFTER SEVEN
 
-<p align="center">
-  <img src="https://img.shields.io/badge/React-19.2-61DAFB?style=flat-square&logo=react" alt="React" />
-  <img src="https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/Vite-6.2-646CFF?style=flat-square&logo=vite" alt="Vite" />
-  <img src="https://img.shields.io/badge/Gemini-AI-4285F4?style=flat-square&logo=google" alt="Gemini AI" />
-</p>
+一部从两个人各自的生活开始的中文视觉小说。你给出世界的边界、你是谁、对方想做什么。角色会在你离开后做选择，也可能没有做到自己想做的事。第七天可以收章，第八天仍记得上一周。
 
-<p align="center">
-  <b>基于 Google Gemini AI 打造的深度角色扮演体验</b>
-</p>
+[实玩与存档](docs/playthrough/README.md) · [生成与记忆机制](docs/ENGINE.md) · [原版说明](docs/CLASSIC.md)
 
-<p align="center">
-  AI 生成独特角色 · 动态剧情对话 · 实时图片生成 · 好感度系统 · HE/BE 多结局
-</p>
+## 开始游戏
 
----
+在项目目录使用 Node.js 22.12+ 和 npm。实测环境为 Apple 芯片 Mac，48 GB 统一内存，Node.js 25。
 
-## ✨ 功能特色
-
-### 🎭 智能角色生成
-- **随机向导模式**: 选择世界观、种族、职业、性格，AI 自动生成完整人设
-- **自定义模式**: 完全自定义角色设定，支持上传参考图片
-- **四大世界观**: 现代都市、奇幻异界、东方古风、未来科幻
-- **丰富种族/职业**: 从精灵、魅魔到赛博格，数十种选择
-
-### 💬 深度 AI 对话
-- **流式响应**: 实时显示 AI 回复，体验更自然
-- **智能回复建议**: AI 根据剧情自动生成对话选项
-- **情境感知**: AI 理解角色性格、好感度、当前场景
-- **R18 成人模式**: 可选解锁更成熟的剧情内容
-
-### 🖼️ 动态图片生成
-- **角色立绘**: 根据描述生成角色肖像
-- **场景插图**: 剧情关键时刻自动生成场景图
-- **道具图片**: 获得道具时生成物品图标
-- **双引擎支持**: Gemini 或 Gradio 图片生成服务
-
-### 💕 好感度系统
-- **0-1000 好感度**: 从厌恶到挚爱的完整情感曲线
-- **动态变化**: 每次对话根据行为自动调整
-- **秘密解锁**: 高好感度解锁角色隐藏秘密
-- **结局触发**: 好感度影响 HE (Happy Ending) 或 BE (Bad Ending)
-
-### 📦 游戏系统
-- **背包系统**: 收集剧情中获得的道具
-- **回忆画廊**: 保存精彩瞬间和 CG 图片
-- **自动存档**: IndexedDB 本地存储，进度不丢失
-- **多档位管理**: 同时进行多条故事线
-
----
-
-## 🚀 快速开始
-
-### 环境要求
-- Node.js 18+
-- 有效的 [Google Gemini API Key](https://aistudio.google.com/app/apikey)
-
-### 安装
-
-```bash
-# 克隆项目
-git clone https://github.com/Dev-Umb/wife-generate-game.git
-cd wife-generate-game
-
-# 安装依赖
-yarn install
-# 或
-npm install
-
-# 启动开发服务器
-yarn dev
-# 或
-npm run dev
+```sh
+npm ci
+npm run models
+npm run play
 ```
 
-### 配置 API Key
+在浏览器打开 [http://127.0.0.1:3000/](http://127.0.0.1:3000/)。同一台电脑后续只需 `npm run play`。终端按 Ctrl+C 可结束该次启动的网页和模型进程。请一直使用同一个域名与端口，`localhost` 与 `127.0.0.1` 的本地书架相互独立。
 
-首次运行时，应用会提示输入 Gemini API Key。你可以：
-1. 在弹窗中直接输入 API Key
-2. 或设置环境变量 `API_KEY`
+**想直接读一章**　[打开七日实玩存档](http://127.0.0.1:3000/?read=week)，也可以在「我的书架」选择《明年秋天，最后一炉》。这是在游戏里从空白设定玩完的一个故事。左右方向键翻页，右上角可跳到任意一天，不需要推理服务。点「从这里续写」会保存一个新分支，之后写新内容才会调用故事模型。只读也可以跳过权重安装，用 `npm run dev` 启动页面。
 
----
+- **本地安装**　`npm run models` 仅适用于 Apple Silicon。脚本会下载约 23 GB 的权重并核验文件，另需推理环境空间。绘图用 [uv](https://docs.astral.sh/uv/) 建立隔离的 Python 3.12 环境。可分开运行 `npm run models -- text` 或 `npm run models -- art`。默认文件在项目上一级的 `.anima-local`，可用 `ANIMA_HOME` 指向其他目录。切换目录需在安装与运行时使用相同的绝对路径。
+- **使用已有服务**　跳过权重安装，运行 `npm run dev`，在标题页的设置中分别选择故事与绘图模型。文字需支持结构化 JSON。局域网之外请用 HTTPS。浏览器直连要求服务允许本机页面跨域。随时可以只上传图片、使用自带画作或留白。
+- **旧玩家**　标题页「进入原版」对应 [/classic.html](http://127.0.0.1:3000/classic.html)。在相同浏览器和来源下，可从「我的书架 → 从原版续写」选择旧档。新篇接续原来的对话、物品、回忆、已知秘密和分离状态，原库保留。
 
-## 🎮 使用指南
+## 这一周怎么玩
 
-### 开始新游戏
+1. 选「新的故事」。可保留林雾，或点「全部留白」。在人物和世界页填写身份、口吻、工作以外的生活、外形、画风、初始关系、地点、时段、配角、禁区与硬规则。留白由模型补全。生成后可以改篇名、角色、开端和世界设定。幕后设定含剧透。
+2. 「立绘与背景」可以编辑绘图描述、生成或上传。在「随剧情切换表情」中为不同心情配图，未配图沿用常驻立绘。林雾自带六张透明立绘。透明底适合叠景，带底色的图片使用肖像卡。游戏内也可以绘制地点背景、本幕插画和行囊物品。每次只保存当前采用的那一张。
+3. 阅读中点正文或按空格读完。在输入框外按 H 或选「故事菜单 → 隐藏文字看画面」，轻触画面恢复阅读。点选项会把建议填入输入框，改写后再发送。自由描述拒绝、追问、离开或想做的第三件事。Enter 发送，Shift+Enter 换行。点击人物可以交给角色行动。
+4. 「探索」里能换地方、提议地图外的新地点、暂时分开、重逢、用物品、取消或确认约定。分开时角色不会出现在舞台上。普通输入会联系对方，独自做事选「独自行动」或写 `/独行`。「手账」里能查共同记忆、关于你的原话、仅自己可见的手记和画册。角色私记默认遮住。
+5. 自行决定何时换日。一天内可以继续闲聊。换日时可带一句话，也可留白让她自己行动。第七日选择「收束本章」，之后可以回看这一周，或挑选新章的起点，再点「开启下一章」。本版以故事内的换日驱动角色独处，关闭页面不会消耗模型额度。
+6. 想换一种选择，点「手账 → 回放 → 从这里分支」。新分支会从那一幕继续，原时间线保留在书架。也可以在「故事菜单 → 从这里创建分支」复制当前进度。
+7. 「我的书架 → 备份」导出完整 JSON，包括双方私记和图片，**文件未加密**。导入总是创建新副本。只想分享故事，可在「手账 → 回放」导出正文，默认排除独行片段。清理浏览器站点数据前，请先下载备份。
 
-1. **选择生成模式**
-   - 🎲 **随机向导**: 选择世界观和属性，AI 生成角色
-   - 📄 **自定义**: 手动填写角色设定
-   - 📜 **历史记录**: 继续之前的存档
+| 输入 | 用途 |
+| --- | --- |
+| `/去 旧书店` | 前往指定地点。陌生目的地先按世界规则判定 |
+| `/独行 我把一张字条夹进书里` | 立即独自行动。此刻的文字交给独立叙述者，不进入角色的记忆。之后普通输入会给她传讯，继续独行请再加前缀 |
+| `/行动` | 给角色一次独立决定的机会 |
+| `/安静` | 没有对白的一幕 |
+| `/跳过` | 结束反复的细节，让事情产生后果 |
 
-2. **配置选项**
-   - ✨ AI 智能润色: 让 AI 优化你的设定
-   - 🔞 R18 模式: 解锁成人内容 (需自行承担责任)
-   - 🖼️ 图片服务: Gradio (推荐) 或 Gemini
+## 模型与边界
 
-3. **预览并开始**
-   - 确认角色设定
-   - 输入你的名字
-   - 开始剧情！
+默认文字使用 [Qwen3.6-35B-A3B](https://huggingface.co/Qwen/Qwen3.6-35B-A3B) 的 [Unsloth UD-Q3_K_XL](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF) 量化权重和 [llama.cpp](https://github.com/ggml-org/llama.cpp)，只监听本机 `8790`。本机绘图用 [MFLUX](https://github.com/mflux-community/mflux) 与 [Z-Image Turbo Q4](https://huggingface.co/mflux-community/z-image-turbo-mflux-q4)，仅按需启动。更换本地权重可设 `LLAMA_SERVER`、`ANIMA_GGUF`、`ANIMA_MODEL`，同时修改游戏设置中的模型名。
 
-### 游戏界面
+设置还提供 Gemini、OpenAI 兼容服务及 Gradio 绘图。直连密钥仅留在当前标签页的会话存储，切换服务地址会清空它。**选择云服务后**，故事请求会把相关设定、选中的角色回忆与近期对白交给所选服务。绘图只发画室显示的文字。远端可能留存输入或收费，请使用可信服务和虚构资料。
 
-| 区域 | 功能 |
-|------|------|
-| 左侧角色卡 | 查看角色信息、好感度、已解锁秘密 |
-| 中央聊天区 | 与角色对话、查看场景图 |
-| 右侧工具栏 | 背包、回忆画廊 |
-| 底部输入框 | 发送消息或选择建议回复 |
+Aimon 可选。通过本机密钥管理工具向启动进程注入 `AIMON_API_KEY`，重启 `npm run play` 或 `npm run dev`，然后在模型设置中选「Aimon · 本机转发」。可读取该密钥的模型列表或直接填写别名。服务端只接受本机同源请求，密钥不写入前端和存档。**不要给密钥加 `VITE_` 前缀，不要把它提交进 Git。** 单独托管 `dist` 时不包含本地绘图或 Aimon 转发服务。
 
-### 特殊指令
+当前是单主角、可继续的开放叙事原型。场景有时间色调、表情切换、视差与触摸交互。没有 Live2D 骨骼文件。生成立绘只使用文字描述，多次生图可能出现人物漂移。剧情判断仍有误读，遇到问题可换个说法，或用行动菜单「跳出这一幕」。生成失败时保留上一次成功存档。
 
-在对话中可以触发特殊行为：
-- 📍 **切换场景**: 说"我想去别的地方逛逛"
-- 👋 **暂时分开**: 说"我先走了，晚点联系"
-- ⏩ **快进时间**: 使用系统指令快进到下次见面
+## 验证
 
----
-
-## 🛠️ 技术架构
-
-```
-waifu-generator-ai/
-├── App.tsx                 # 主应用组件
-├── types.ts                # TypeScript 类型定义
-├── components/
-│   ├── ApiKeyModal.tsx     # API Key 输入弹窗
-│   ├── CharacterCard.tsx   # 角色信息卡片
-│   ├── ChatInterface.tsx   # 聊天界面
-│   ├── ConfirmModal.tsx    # 确认对话框
-│   ├── Inventory.tsx       # 背包系统
-│   ├── MemoryGallery.tsx   # 回忆画廊
-│   ├── MobileNav.tsx       # 移动端导航
-│   └── TextEditorModal.tsx # 文本编辑器
-├── services/
-│   ├── geminiService.ts    # Gemini AI 服务封装
-│   └── storageService.ts   # IndexedDB 存储服务
-└── index.html
+```sh
+npm run check
+npm test
+npm run build
+npx playwright install chromium
+npm run test:browser
 ```
 
-### 核心技术
+浏览器测试使用隔离的 Chromium 和模拟回复，可用 `CHROME_BIN` 指定已有的兼容浏览器。以下命令会调用本机真实文本模型，请先在另一个终端运行 `npm run play`，依次执行。生成结果会随采样变化。
 
-| 技术 | 用途 |
-|------|------|
-| **React 19** | UI 框架 |
-| **TypeScript** | 类型安全 |
-| **Vite** | 构建工具 |
-| **@google/genai** | Gemini AI SDK |
-| **IndexedDB** | 本地存储 |
-| **Tailwind CSS** | 样式系统 |
-
-### AI 功能调用 (Function Calling)
-
-游戏使用 Gemini 的 Function Calling 能力实现动态交互：
-
-- `updateAffection` - 更新好感度
-- `updateVisualState` - 更新视觉状态
-- `generateScene` - 生成场景图片
-- `generateItem` - 生成道具
-- `saveMemory` - 保存回忆
-- `switchScene` - 切换场景
-- `triggerEnding` - 触发结局
-- `unlockSecret` - 解锁秘密
-
----
-
-## 📝 配置说明
-
-### 图片生成服务
-
-| 服务 | 优点 | 缺点 |
-|------|------|------|
-| **Gradio** (默认) | 速度快、无内容限制 | 需要自建服务或使用公共端点 |
-| **Gemini** | 官方服务、质量高 | 有内容安全限制 |
-
-### 环境变量配置
-
-复制 `.env.example` 为 `.env` 并配置：
-
-```bash
-cp .env.example .env
+```sh
+npm run test:live
+npm run test:paths
+npm run test:replay
+npm run test:revisit
+npm run test:ferry
+npm run test:cloud
+npm run test:outcomes
 ```
 
-```env
-# Gradio 图片生成服务地址 (必填，使用 Gradio 模式时)
-VITE_GRADIO_ENDPOINT=https://your-gradio-endpoint.com/api/call/generate_image
-
-# Gemini API Key (可选)
-VITE_API_KEY=your_gemini_api_key_here
-```
-
-> ⚠️ `.env` 文件已添加到 `.gitignore`，不会被提交到 Git 仓库
-
----
-
-## 🤝 贡献
-
-欢迎提交 Issue 和 Pull Request！
-
----
-
-## ⚠️ 免责声明
-
-- 本项目仅供学习和娱乐目的
-- AI 生成内容不代表开发者观点
-- 使用 R18 模式需确保符合当地法律法规
-- 请勿将生成内容用于非法用途
-
----
-
-## 📄 License
-
-MIT License
-
----
-
-<p align="center">
-  Made with ❤️ and AI
-</p>
+测试依次覆盖完整七天到下一章、同一起点变更授权、影院的回忆与时间跳跃、夜市原档收尾、雾津原档中的视角与文字回忆、栖云的独行与角色主动性，以及愿望成立的正反例。程序断言无法判断文笔或全部因果，另见[实玩记录](docs/playthrough/README.md)。

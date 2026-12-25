@@ -1,0 +1,243 @@
+import { z } from 'zod';
+import { dayOf, lastTurn, newId, type Save } from '../story/types.ts';
+import { builtInPortrait, paper } from './illustration.ts';
+
+export const ARCHIVE_LIMIT = 128 * 1024 * 1024;
+const text = z.string().max(20000);
+const label = z.string().min(1).max(3200);
+const id = z
+  .string()
+  .min(1)
+  .max(600)
+  .refine((v) => !['constructor', '__proto__', 'prototype'].includes(v));
+const tags = z.array(text).max(500);
+const day = z.int().min(1).max(20000);
+const period = z.int().min(0).max(5);
+const yes = z.boolean();
+const validImage = (value: string) =>
+  !value ||
+  value === paper ||
+  builtInPortrait(value) ||
+  (value.length <= 17 * 1024 * 1024 &&
+    /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value));
+const image = z.string().refine(validImage);
+const face = image.optional();
+const faces = z.object({ calm: face, glad: face, pensive: face, surprised: face, firm: face, shy: face });
+const seed = z.object({
+  player: text,
+  playerRole: text,
+  name: text,
+  race: text,
+  job: text,
+  persona: text,
+  interests: text.optional(),
+  appearance: text,
+  style: text,
+  world: text,
+  rules: text,
+  premise: text,
+  desire: text,
+  relation: text,
+  tone: text,
+  limits: text,
+  places: text,
+  cast: text,
+  start: text,
+  startTime: text.optional(),
+});
+const book = z.object({
+  title: label,
+  name: label,
+  identity: text,
+  voice: text,
+  interests: text.optional(),
+  look: text,
+  past: text,
+  world: label,
+  law: text,
+  premise: text,
+  goal: label,
+  conflict: text,
+  secret: text,
+  relation: text,
+  places: z.array(label).min(1).max(1500),
+  cast: tags,
+  first: label,
+  startTime: text.optional(),
+});
+const scene = z.object({
+  title: label,
+  action: text,
+  line: text,
+  change: label,
+  mood: z.enum(['calm', 'glad', 'pensive', 'surprised', 'firm', 'shy']),
+  options: z.array(label).max(2),
+  cues: tags,
+  anchors: tags.optional(),
+  goalStatus: z.enum(['open', 'advanced', 'achieved', 'released', 'deferred']).optional(),
+  goalProof: text.optional(),
+  pivot: z.object({ kind: z.enum(['step', 'setback', 'choice']), quote: label }).optional(),
+  next: text,
+  item: text,
+  discovery: text,
+  bond: z.enum(['closer', 'apart', 'steady']),
+});
+const plan = z.object({ intent: text, friction: text, pressure: text });
+const criterion = z.object({ goal: label, necessary: text, insufficient: text });
+const turn = z.object({
+  id,
+  kind: z.enum([
+    'begin',
+    'talk',
+    'move',
+    'leave',
+    'meet',
+    'act',
+    'quiet',
+    'advance',
+    'resolve',
+    'continue',
+    'use',
+    'divert',
+  ]),
+  day,
+  period,
+  location: label,
+  remote: yes,
+  text,
+  scene,
+  recalled: tags,
+  at: z.number(),
+  model: text,
+  attempts: z.int().min(1).max(20),
+  checkpoint: z
+    .object({ score: z.number(), plan: plan.optional(), criterion: criterion.optional() })
+    .optional(),
+});
+const episode = z.object({
+  id,
+  owner: z.enum(['shared', 'character', 'about', 'player']),
+  day: z.int().nonnegative(),
+  title: text,
+  cues: tags,
+  source: z.array(id).max(20000),
+  body: text.optional(),
+  notedAt: id.optional(),
+  pinned: yes.optional(),
+  suppressed: yes.optional(),
+  supersededBy: id.optional(),
+  impression: z.object({ source: id, quote: label, idea: label }).optional(),
+});
+const chapter = z.object({
+  week: day,
+  title: text,
+  outcome: label,
+  after: text,
+  echo: text,
+  nextGoal: label,
+  nextTitle: text,
+});
+const thread = z.object({
+  id,
+  text,
+  day,
+  source: id,
+  kind: z.enum(['private', 'share']).optional(),
+  state: z.enum(['open', 'resolved', 'cancelled']),
+  resolution: text.optional(),
+  changes: z
+    .array(
+      z.object({ at: id, state: z.enum(['open', 'resolved', 'cancelled']), resolution: text.optional() })
+    )
+    .max(20000)
+    .optional(),
+});
+const archive = z.object({
+  version: z.literal(1),
+  id,
+  seed,
+  book,
+  day,
+  period,
+  remote: yes,
+  location: label,
+  places: z.array(label).min(1).max(4000),
+  goal: label,
+  plan,
+  turns: z.array(turn).min(1).max(20000),
+  criterion: criterion.optional(),
+  episodes: z.array(episode).max(60000),
+  chapters: z.array(chapter).max(3000),
+  items: z.array(z.object({ id, label, day: z.int().nonnegative(), image: image.optional() })).max(5000),
+  threads: z.array(thread).max(20000),
+  score: z.number(),
+  portrait: image,
+  faces: faces.optional(),
+  background: image,
+  frames: z.record(id, image),
+  known: tags,
+});
+
+const invalid = () => new Error('这份存档不完整，或格式不兼容。请使用《第八日》的完整备份文件。');
+export function archiveText(s: Save) {
+  // The format is an allowlist. It never serializes connection settings.
+  const result = archive.safeParse(s);
+  if (!result.success) throw invalid();
+  const output = JSON.stringify(result.data);
+  if (new Blob([output]).size > ARCHIVE_LIMIT) throw new Error('本档已超过 128 MB，请把插画另存后再备份。');
+  return output;
+}
+
+export function restoreArchive(raw: string): Save {
+  if (new Blob([raw]).size > ARCHIVE_LIMIT) throw new Error('请选择 128 MB 以内的备份。');
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw invalid();
+  }
+  const result = archive.safeParse(value);
+  if (!result.success) throw invalid();
+  const s: Save = { ...result.data, id: newId(), parent: result.data.id, revision: 0, updated: Date.now() };
+  const seen = new Set<string>();
+  let date = 1,
+    closed = false,
+    n = 0;
+  for (const [i, t] of s.turns.entries()) {
+    if ((t.kind === 'begin') !== (i === 0) || closed !== (t.kind === 'continue') || seen.has(t.id))
+      throw invalid();
+    if (t.kind === 'advance' && dayOf(date) === 7) throw invalid();
+    if (t.kind === 'advance' || t.kind === 'continue') date++;
+    if (t.day !== date || !s.places.includes(t.location)) throw invalid();
+    closed = t.kind === 'resolve';
+    if (closed) {
+      if (dayOf(date) !== 7 || s.chapters[n]?.week !== n + 1) throw invalid();
+      n++;
+    }
+    seen.add(t.id);
+  }
+  const last = lastTurn(s);
+  if (
+    s.day !== date ||
+    s.chapters.length !== n ||
+    s.location !== last.location ||
+    s.remote !== last.remote ||
+    s.period !== last.period
+  )
+    throw invalid();
+  const indexes = new Set(s.episodes.map((ep) => ep.id));
+  if (
+    indexes.size !== s.episodes.length ||
+    s.episodes.some(
+      (ep) =>
+        ep.day > date ||
+        ep.source.some((x) => !seen.has(x)) ||
+        (ep.notedAt && !seen.has(ep.notedAt)) ||
+        (ep.impression && !seen.has(ep.impression.source)) ||
+        (ep.supersededBy && !indexes.has(ep.supersededBy))
+    ) ||
+    s.threads.some((t) => !seen.has(t.source) || t.day > date || t.changes?.some((x) => !seen.has(x.at)))
+  )
+    throw invalid();
+  return s;
+}

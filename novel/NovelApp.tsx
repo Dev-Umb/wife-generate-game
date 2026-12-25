@@ -1,0 +1,484 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  BookOpen,
+  Bookmark,
+  ChevronRight,
+  Copy,
+  Download,
+  Feather,
+  Layers,
+  Library,
+  Settings2,
+  Sparkle,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { artist } from '../services/illustration.ts';
+import { books, commit, fork, removeBook } from '../services/novelStore.ts';
+import { getAllSessions } from '../services/storageService.ts';
+import type { GameState } from '../types.ts';
+import type { Save } from '../story/types.ts';
+import { Stage } from './Stage.tsx';
+import { Setup } from './Setup.tsx';
+import { Reader } from './Reader.tsx';
+import { Playback } from './Playback.tsx';
+import {
+  Context,
+  Busy,
+  dateLabel,
+  exportText,
+  Mark,
+  pad,
+  Panel,
+  SettingsButton,
+  useGame,
+  type Amend,
+  type Job,
+} from './ui.tsx';
+import { getPreferences, PreferencesPanel } from './Preferences.tsx';
+
+interface ShelfProps {
+  library: Save[];
+  open: (s: Save) => void;
+  duplicate: (s: Save) => void;
+  remove: (s: Save) => void;
+  adapt: (s: GameState) => void;
+  close: () => void;
+  edit: (s: Save) => void;
+  restore: Amend;
+}
+const linkedSample = () => new URLSearchParams(window.location.search).get('read') === 'week';
+function Shelf({ library, open, duplicate, remove, adapt, close, edit, restore }: ShelfProps) {
+  const [legacy, load] = useState<GameState[]>();
+  const [removing, ask] = useState<Save>();
+  const [backingUp, confirm] = useState<Save>();
+  const [playback, show] = useState<Save>();
+  const file = useRef<HTMLInputElement>(null);
+  const { run } = useGame();
+  const sample = () =>
+    run('翻开实玩存档…', async (signal) => {
+      const { restoreArchive } = await import('../services/archive.ts');
+      const response = await fetch(new URL('../docs/playthrough/cloud.afterseven.json', import.meta.url), {
+        signal,
+      });
+      if (!response.ok) throw new Error('暂时打不开实玩存档。');
+      const s = restoreArchive(await response.text());
+      signal.throwIfAborted();
+      show(s);
+    });
+  useEffect(() => {
+    if (!linkedSample()) return;
+    // Only the bundled example can open by link. Do not import a URL or
+    // automatically create a save. A refresh after branching should not
+    // keep opening the sample.
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      const url = new URL(window.location.href);
+      url.searchParams.delete('read');
+      window.history.replaceState(window.history.state, '', url);
+      void sample();
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+  const backup = (book: Save) =>
+    run('装订完整备份…', async (signal) => {
+      const { archiveText } = await import('../services/archive.ts');
+      signal.throwIfAborted();
+      exportText(
+        archiveText(book),
+        book.book.title + '-day' + book.day + '.afterseven.json',
+        'application/json'
+      );
+      confirm(undefined);
+    });
+  const upload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.target.files?.[0];
+    e.target.value = '';
+    if (input)
+      run('检查存档…', async (signal) => {
+        const { restoreArchive, ARCHIVE_LIMIT } = await import('../services/archive.ts');
+        if (input.size > ARCHIVE_LIMIT) throw new Error('请选择 128 MB 以内的备份。');
+        const save = restoreArchive(await input.text());
+        signal.throwIfAborted();
+        await restore(save, signal);
+      });
+  };
+  const getLegacy = () =>
+    run('查找原版存档…', async (signal) => {
+      const records: GameState[] = await getAllSessions();
+      signal.throwIfAborted();
+      load(records.filter((g) => g.waifu && g.chatHistory));
+    });
+  if (playback) return <Playback s={playback} restore={restore} close={() => show(undefined)} />;
+  return (
+    <Panel
+      title={legacy ? '从原版续写' : '我的书架'}
+      caption="LIBRARY"
+      extra="wide"
+      close={close}
+      back={legacy ? () => load(undefined) : undefined}
+      foot={
+        legacy ? (
+          <p className="hint">新篇章单独保存。原版存档不会改动。</p>
+        ) : (
+          <>
+            <button className="bare" onClick={getLegacy}>
+              <Layers />
+              从原版续写
+            </button>
+            <input type="file" ref={file} hidden accept=".json" onChange={upload} aria-label="存档备份文件" />
+            <button className="subtle" onClick={() => file.current?.click()}>
+              <Upload />
+              导入存档
+            </button>
+          </>
+        )
+      }
+    >
+      {legacy ? (
+        <>
+          {!legacy.length && <p>这个站点还没有找到原版存档。</p>}
+          {legacy.map((g) => (
+            <button className="volume" key={g.sessionId} onClick={() => adapt(g)}>
+              <span>
+                {g.waifu!.name}
+                <small>
+                  {dateLabel(g.lastUpdated)} · {g.chatHistory.length} 条记录
+                </small>
+              </span>
+              <ChevronRight />
+            </button>
+          ))}
+        </>
+      ) : (
+        <>
+          {!library.length && <p className="hint">书架还空着。开始第一幕，故事会自动保存在这里。</p>}
+          {library.map((s) => (
+            <article key={s.id} className="book-row">
+              <button className="volume" onClick={() => open(s)}>
+                {s.portrait ? <img src={s.portrait} alt="" /> : <Bookmark />}
+                <div>
+                  <small>
+                    DAY {pad(s.day)}　·　{s.book.name}
+                    {s.parent?.startsWith('classic:') ? '　/　续篇' : s.parent ? '　/　分支' : ''}
+                  </small>
+                  <h3>{s.book.title}</h3>
+                  <small>
+                    {s.location}　·　第 {s.turns.length} 幕　·　{dateLabel(s.updated)}
+                  </small>
+                </div>
+                <ChevronRight />
+              </button>
+              <div className="actions minor">
+                <button className="bare" onClick={() => show(s)}>
+                  <BookOpen />
+                  逐幕回看
+                </button>
+                <button className="bare" onClick={() => confirm(s)}>
+                  <Download />
+                  备份
+                </button>
+                <button className="bare" onClick={() => duplicate(s)}>
+                  <Copy />
+                  创建分支
+                </button>
+                <button className="bare" onClick={() => edit(s)}>
+                  <Feather />
+                  沿用设定重开
+                </button>
+                <button className="bare" onClick={() => ask(s)}>
+                  <Trash2 />
+                  删除
+                </button>
+              </div>
+            </article>
+          ))}
+          <button className="volume sample" onClick={sample} aria-label="翻开实玩存档">
+            <BookOpen />
+            <div>
+              <small>实玩存档　·　七日</small>
+              <h3>明年秋天，最后一炉</h3>
+              <small>离线逐幕阅读。喜欢哪一幕，就从那里另存续写。</small>
+            </div>
+            <ChevronRight />
+          </button>
+        </>
+      )}
+      {backingUp && (
+        <Panel
+          title="保存完整备份？"
+          close={() => confirm(undefined)}
+          foot={
+            <>
+              <button className="bare" onClick={() => confirm(undefined)}>
+                返回
+              </button>
+              <button className="primary" onClick={() => backup(backingUp)}>
+                下载完整存档
+              </button>
+            </>
+          }
+        >
+          <p>
+            《{backingUp.book.title}
+            》的备份包含正文、画作、个人手记和角色私记。文件没有加密，请妥善保管。导入时会另建一份存档。
+          </p>
+          <p className="hint">只想分享故事时，可以到手账的「回放」里导出正文。</p>
+        </Panel>
+      )}
+      {removing && (
+        <Panel
+          title="删除这本故事？"
+          close={() => ask(undefined)}
+          foot={
+            <>
+              <button className="bare" onClick={() => ask(undefined)}>
+                保留
+              </button>
+              <button
+                className="primary destructive"
+                onClick={() => {
+                  remove(removing);
+                  ask(undefined);
+                }}
+              >
+                确认删除
+              </button>
+            </>
+          }
+        >
+          <p>
+            《{removing.book.title}》第 {removing.day}{' '}
+            天的这份存档、手记和插画将从此浏览器移除。其他分支仍会保留。
+          </p>
+        </Panel>
+      )}
+    </Panel>
+  );
+}
+function Cover({
+  fresh,
+  shelf,
+  latest,
+  resume,
+}: {
+  fresh: () => void;
+  shelf: () => void;
+  latest?: Save;
+  resume: () => void;
+}) {
+  const { motion } = useGame();
+  return (
+    <main className="cover page">
+      <Stage home portrait={artist} motion={motion} />
+      <header className="top">
+        <Mark />
+        <SettingsButton />
+      </header>
+      <section className="cover-main">
+        <div className="wordmark">
+          <span className="eyebrow">
+            <i /> A VISUAL NOVEL <i />
+          </span>
+          <h1>
+            第八日
+            <Sparkle className="twinkle" strokeWidth={1} />
+          </h1>
+          <p>第七天以后，我们还会见面吗？</p>
+        </div>
+        <nav className="bookmarks">
+          {latest && (
+            <button className="cover-play" onClick={resume}>
+              <BookOpen />
+              <span>
+                继续故事
+                <small>
+                  DAY {pad(latest.day)}　·　{latest.book.title}
+                </small>
+              </span>
+              <ArrowRight />
+            </button>
+          )}
+          <button className={latest ? 'cover-alt' : 'cover-play'} onClick={fresh}>
+            <Feather />
+            新的故事
+            <ArrowRight />
+          </button>
+          <button className="cover-alt" onClick={shelf}>
+            <Library />
+            我的书架
+            <ChevronRight />
+          </button>
+        </nav>
+      </section>
+      <footer className="cover-footer">
+        <span>
+          01　—　07　 <i />
+          　08
+        </span>
+        <a href="/classic.html">
+          进入原版 <ArrowRight />
+        </a>
+      </footer>
+    </main>
+  );
+}
+export function NovelApp() {
+  const [prefs, configure] = useState(getPreferences);
+  const [settings, show] = useState(false);
+  const [screen, go] = useState<'cover' | 'setup' | 'reader'>('cover');
+  const [library, order] = useState<Save[]>([]);
+  const [s, openBook] = useState<Save>();
+  const [legacy, adapt] = useState<GameState>();
+  const [draft, edit] = useState<Save>();
+  const [shelf, list] = useState(linkedSample);
+  const [busy, status] = useState('');
+  const lock = useRef<AbortController | null>(null);
+  const [error, say] = useState<string>();
+  const fail = (e: unknown) => say(e instanceof Error ? e.message : '操作未完成，请重试');
+  useEffect(() => {
+    let active = true;
+    books()
+      .then((values) => {
+        if (active) order(values);
+      })
+      .catch((e) => {
+        if (active) fail(e);
+      });
+    return () => {
+      active = false;
+      lock.current?.abort();
+    };
+  }, []);
+  const run = async (label: string, job: Job) => {
+    if (lock.current) return false;
+    const ctl = new AbortController();
+    lock.current = ctl;
+    status(label);
+    try {
+      await job(ctl.signal, (newLabel) => {
+        if (!ctl.signal.aborted) status(newLabel);
+      });
+      return !ctl.signal.aborted;
+    } catch (e) {
+      if (!ctl.signal.aborted) fail(e);
+      return false;
+    } finally {
+      if (lock.current === ctl) {
+        lock.current = null;
+        status('');
+      }
+    }
+  };
+  const start = (record?: GameState, base?: Save) => {
+    list(false);
+    adapt(record);
+    edit(base);
+    go('setup');
+  };
+  const read = (save: Save) => {
+    list(false);
+    openBook(save);
+    go('reader');
+  };
+  const amend = async (next: Save, signal?: AbortSignal) => {
+    const saved = await commit(next, signal);
+    order((old) => [saved, ...old.filter((x) => x.id !== saved.id)]);
+    read(saved);
+  };
+  const duplicate = (record: Save) => run('保存新分支…', (signal) => amend(fork(record), signal));
+  const remove = (record: Save) =>
+    run('删除存档…', async () => {
+      await removeBook(record);
+      order((prev) => prev.filter((r) => r.id !== record.id));
+      if (s?.id === record.id) go('cover');
+    });
+  const showShelf = () =>
+    run('整理书架…', async (signal) => {
+      const updated = await books();
+      signal.throwIfAborted();
+      order(updated);
+      list(true);
+    });
+  const resume = () =>
+    run('打开存档…', async (signal) => {
+      const latest = await books();
+      signal.throwIfAborted();
+      order(latest);
+      if (latest.length) read(latest[0]);
+      else list(true);
+    });
+  const home = () => {
+    go('cover');
+    openBook(undefined);
+    books().then(order).catch(fail);
+  };
+  return (
+    <Context.Provider value={{ ...prefs, settings: () => show(true), run, fail }}>
+      {screen === 'cover' && (
+        <Cover fresh={() => start()} shelf={showShelf} latest={library[0]} resume={resume} />
+      )}
+      {screen === 'setup' && <Setup home={home} open={amend} legacy={legacy} draft={draft} />}
+      {screen === 'reader' && s && (
+        <Reader key={s.id} s={s} amend={amend} home={home} branch={() => duplicate(s)} shelf={showShelf} />
+      )}
+      {shelf && (
+        <Shelf
+          library={library}
+          open={(record) => {
+            read(record);
+            list(false);
+          }}
+          duplicate={duplicate}
+          restore={amend}
+          adapt={start}
+          edit={(base) => start(undefined, base)}
+          remove={remove}
+          close={() => list(false)}
+        />
+      )}
+      {settings && <PreferencesPanel close={() => show(false)} apply={configure} />}
+      {busy && (
+        <Busy
+          message={busy}
+          cancel={() => {
+            status('正在取消…');
+            lock.current?.abort();
+          }}
+        />
+      )}
+      {error && (
+        <Panel
+          extra="small-panel"
+          title="这一步没完成"
+          close={() => say(undefined)}
+          foot={
+            <>
+              {!settings && (
+                <button
+                  className="bare"
+                  onClick={() => {
+                    say(undefined);
+                    show(true);
+                  }}
+                >
+                  <Settings2 />
+                  设置
+                </button>
+              )}
+              <button className="primary" onClick={() => say(undefined)}>
+                返回
+              </button>
+            </>
+          }
+        >
+          <p role="alert">{error}</p>
+        </Panel>
+      )}
+    </Context.Provider>
+  );
+}

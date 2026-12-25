@@ -25,62 +25,7 @@ type Tab = 'chat' | 'profile' | 'inventory' | 'memories';
 type GenerationPhase = 'config' | 'preview' | 'generating_images' | 'chat';
 type GenerationMode = 'preset' | 'custom' | 'history';
 
-const WORLD_OPTIONS = [
-    { id: 'Random', label: '🎲 AI 随机设计 (自主创作)', desc: '由 AI 构想独一无二的世界' },
-    { id: '现代都市', label: '🏙️ 现代都市', desc: '学校、职场、温馨日常' },
-    { id: '奇幻异界', label: '🏰 奇幻异界', desc: '剑与魔法、魔王勇者' },
-    { id: '东方古风', label: '🏮 东方古风', desc: '武侠、仙侠、宫廷' },
-    { id: '未来科幻', label: '🚀 未来科幻', desc: '赛博朋克、机甲、人工智能' },
-];
-
-const RACES_MAP: Record<string, string[]> = {
-    '现代都市': [
-        '人类', '隐世吸血鬼', '兽耳娘', '幽灵', '恶魔混血', '克苏鲁系',
-        '魔法少女', '都市精灵', '落难神明', '人造天使'
-    ],
-    '奇幻异界': [
-        '人类', '高等精灵', '光之精灵', '暗夜精灵', '女神', '大天使', '堕天使', '恶魔', '魅魔', '兽人',
-        '龙族', '史莱姆', '花仙(Fairy)', '人鱼', '亡灵', '拉米亚(蛇娘)', '哈比(鸟人)'
-    ],
-    '东方古风': [
-        '人类', '九尾狐仙', '龙女', '花妖', '画中仙', '僵尸', '鬼魂', '修罗', '玉兔', '麒麟化身'
-    ],
-    '未来科幻': [
-        '人类', '仿生人', '强殖装甲人', '赛博格', '智械', '变异体', '全息AI'
-    ],
-    'Random': [
-        '人类', '精灵', '女神', '兽耳娘', '恶魔', '魔法少女', '吸血鬼', '仿生人', '天使', '人鱼', '克苏鲁系'
-    ]
-};
-
-const JOBS_MAP: Record<string, string[]> = {
-    '现代都市': [
-        '学生', '青梅竹马', '咖啡店员', '甜点店长', '偶像', '幼儿园老师', '老师', '花店店长', '护士', '图书管理员', '钢琴家', '画家',
-        '黑客', '总裁', '杀手', '侦探', '家里蹲', '黑道千金', '便利店员', '法医', '漫画家', '不良少女',
-        '游戏开发者', '程序员', '警察', '游戏策划', '乐队主唱', '乐队贝斯手'
-    ],
-    '奇幻异界': [
-        '公主', '圣女', '白魔法师', '公会接待员', '花语者', '神官', '弓箭手', '驯兽师',
-        '骑士', '法师', '魔王', '冒险者', '炼金术士', '盗贼', '死灵法师', '邪教徒', '赏金猎人', '奴隶商人'
-    ],
-    '东方古风': [
-        '大家闺秀', '琴师', '舞姬', '神医', '客栈老板娘', '侠客', '刺客', '公主', '巫女', '道士', '魔教教主', '女将军'
-    ],
-    '未来科幻': [
-        '赛博浪客', '义体医生', '网络黑客', '歌姬', '外交官', '医生', '植物学家', '机甲驾驶员', '赏金猎人', '科学家', '反抗军领袖'
-    ],
-    'Random': [
-        '学生', '咖啡店员', '花店店长', '骑士', '公主', '黑客', '魔王', '偶像', '巫女', '死灵法师', '杀手'
-    ]
-};
-
-const PERSONALITY_MAP: string[] = [
-    '大和抚子 (Yamato Nadeshiko)', '治愈系 (Healing)', '温柔 (Gentle)', '天然呆 (Clumsy)',
-    '元气 (Genki)', '纯真 (Pure)', '理智 (Intellectual)', '圣母 (Saint-like)', '邻家姐姐 (Sisterly)',
-    '小恶魔 (Playful)', '傲娇 (Tsundere)', '病娇 (Yandere)', '三无 (Kuudere)', '害羞 (Dandere)',
-    '抖S (Sadist)', '抖M (Masochist)', '腹黑 (Manipulative)', '高傲 (Haughty)',
-    '阴郁 (Gloomy)', '懒惰 (Lazy)', '中二病 (Chuunibyou)'
-];
+import { WORLD_OPTIONS, RACES_MAP, JOBS_MAP, PERSONALITY_MAP } from './story/presets';
 
 const getRandomItem = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
 
@@ -176,7 +121,8 @@ export const App: React.FC = () => {
     const [isThinking, setIsThinking] = useState(false);
 
     const chatSessionRef = useRef<ChatSession | null>(null);
-    const lastSummaryIndexRef = useRef<number>(0);
+    const inFlight = useRef(false);
+    const [failedText, setFailedText] = useState("");
 
     // Modal State
     const [confirmModal, setConfirmModal] = useState<{
@@ -257,9 +203,7 @@ export const App: React.FC = () => {
                 if (session) {
                     setGameState(session);
                     setPhase(savedPhase as GenerationPhase);
-                    if ((savedPhase === 'chat' || savedPhase === 'generating_images') && session.waifu?.name) {
-                        reinitChatSession(session, JSON.parse(savedR18 || 'false'));
-                    }
+                    if (session.ending) setEndingData(session.ending);
                 }
             }
         };
@@ -278,7 +222,7 @@ export const App: React.FC = () => {
 
     // Auto-Save Active Session to IndexedDB
     useEffect(() => {
-        if (gameState.waifu && phase === 'chat') {
+        if (gameState.waifu && phase === 'chat' && !isThinking) {
             const autoSave = async () => {
                 try {
                     // Update local list state
@@ -305,32 +249,15 @@ export const App: React.FC = () => {
             const timer = setTimeout(autoSave, 1000); // Debounce auto-save
             return () => clearTimeout(timer);
         }
-    }, [gameState, phase, isR18]);
+    }, [gameState, phase, isR18, isThinking]);
 
     const reinitChatSession = (state: GameState, r18: boolean) => {
-        console.log("[DEBUG][reinitChatSession] ========== Session Reinit Start ==========");
-        console.log("[DEBUG][reinitChatSession] Profile name:", state.waifu?.name);
-        console.log("[DEBUG][reinitChatSession] Profile job:", state.waifu?.job);
-        console.log("[DEBUG][reinitChatSession] Profile race:", state.waifu?.race);
-        console.log("[DEBUG][reinitChatSession] Affection:", state.affectionScore);
-        console.log("[DEBUG][reinitChatSession] R18 mode:", r18);
-        console.log("[DEBUG][reinitChatSession] UserName:", state.userName);
-        console.log("[DEBUG][reinitChatSession] PlayerPersona:", state.playerPersona || "(none)");
-        console.log("[DEBUG][reinitChatSession] ChatHistory length:", state.chatHistory.length);
-        console.log("[DEBUG][reinitChatSession] ChatHistory ALL messages:", state.chatHistory.map((m, i) => ({
-            index: i,
-            id: m.id,
-            sender: m.sender,
-            textLength: m.text?.length || 0,
-            textPreview: m.text?.substring(0, 100) + (m.text && m.text.length > 100 ? "..." : ""),
-            hasImage: !!m.imageUrl
-        })));
-
-        const allMemoriesText = state.memories.map(m => `[${m.title}]: ${m.description}`).join('\n');
-        console.log("[DEBUG][reinitChatSession] Memories count:", state.memories.length);
-        console.log("[DEBUG][reinitChatSession] Memories context length:", allMemoriesText.length);
-
-        console.log("[DEBUG][reinitChatSession] Calling createChatSession...");
+        const allMemoriesText = JSON.stringify({
+            location: state.currentSceneVisual, inventory: state.inventory.map(i => [i.name, i.description]),
+            separated: state.isSeparated, contact: state.hasContactInfo, revealed: state.unlockedSecrets,
+            memories: state.memories.map(m => [m.title, m.description])
+        });
+        setFailedText("");
         chatSessionRef.current = createChatSession(
             state.waifu!,
             state.affectionScore,
@@ -341,17 +268,17 @@ export const App: React.FC = () => {
             state.playerPersona
         );
 
-        console.log("[DEBUG][reinitChatSession] Chat session created:", !!chatSessionRef.current);
-        console.log("[DEBUG][reinitChatSession] chatSessionRef.current type:", typeof chatSessionRef.current);
-        if (chatSessionRef.current) {
-            console.log("[DEBUG][reinitChatSession] chatSessionRef methods available:", Object.keys(chatSessionRef.current));
-        }
         setIsThinking(false);
-        lastSummaryIndexRef.current = state.chatHistory.length;
-        console.log("[DEBUG][reinitChatSession] ========== Session Reinit End ==========");
     };
 
+    useEffect(() => {
+        if (hasKey && phase === 'chat' && gameState.waifu && !chatSessionRef.current) {
+            reinitChatSession(gameState, isR18);
+        }
+    }, [hasKey, phase, gameState.sessionId]);
+
     const handleExitGame = (e?: React.MouseEvent) => {
+        if (isThinking) return;
         if (e) {
             e.stopPropagation();
         }
@@ -367,6 +294,7 @@ export const App: React.FC = () => {
                 localStorage.removeItem(SAVE_KEY_PHASE);
 
                 // Reset to config state
+                chatSessionRef.current = null;
                 setPhase('config');
                 setGameState({
                     sessionId: '',
@@ -403,6 +331,7 @@ export const App: React.FC = () => {
             message: `确定要读取存档：${session.waifu?.name} (${new Date(session.lastUpdated).toLocaleDateString()}) 吗？`,
             onConfirm: () => {
                 setGameState(session);
+                setEndingData(session.ending ?? null);
                 setPhase('chat');
                 localStorage.setItem(SAVE_KEY_ACTIVE_SESSION_ID, session.sessionId);
                 localStorage.setItem(SAVE_KEY_PHASE, 'chat');
@@ -549,27 +478,6 @@ export const App: React.FC = () => {
             };
 
             // Initialize chat WITH initial messages so Gemini knows the context
-            console.log("[DEBUG][handleStartGame] ========== Creating Initial Chat Session ==========");
-            console.log("[DEBUG][handleStartGame] Profile name:", previewProfile.name);
-            console.log("[DEBUG][handleStartGame] Profile job:", previewProfile.job);
-            console.log("[DEBUG][handleStartGame] Profile race:", previewProfile.race);
-            console.log("[DEBUG][handleStartGame] Profile personality:", previewProfile.personality);
-            console.log("[DEBUG][handleStartGame] Profile initialScenario:", previewProfile.initialScenario?.substring(0, 200));
-            console.log("[DEBUG][handleStartGame] Profile openingMessage:", previewProfile.openingMessage?.substring(0, 200));
-            console.log("[DEBUG][handleStartGame] Start Affection:", startAffection);
-            console.log("[DEBUG][handleStartGame] R18 mode:", isR18);
-            console.log("[DEBUG][handleStartGame] UserName:", userNameInput);
-            console.log("[DEBUG][handleStartGame] Is Custom Character:", isCustom);
-            console.log("[DEBUG][handleStartGame] Player Persona:", isCustom ? customData.playerPersona : "(none)");
-            console.log("[DEBUG][handleStartGame] Initial messages to pass:", [prologueMsg, initialMsg].map(m => ({
-                id: m.id,
-                sender: m.sender,
-                textLength: m.text?.length || 0,
-                textPreview: m.text?.substring(0, 100) + (m.text && m.text.length > 100 ? "..." : ""),
-                hasImage: !!m.imageUrl
-            })));
-
-            console.log("[DEBUG][handleStartGame] Calling createChatSession...");
             const chat = createChatSession(
                 previewProfile,
                 startAffection,
@@ -580,14 +488,7 @@ export const App: React.FC = () => {
                 isCustom ? customData.playerPersona : ''
             );
             chatSessionRef.current = chat;
-            console.log("[DEBUG][handleStartGame] Chat session created:", !!chatSessionRef.current);
-            console.log("[DEBUG][handleStartGame] chatSessionRef type:", typeof chatSessionRef.current);
-            if (chatSessionRef.current) {
-                console.log("[DEBUG][handleStartGame] chatSessionRef methods:", Object.keys(chatSessionRef.current));
-            }
-            lastSummaryIndexRef.current = 2;  // Account for the 2 initial messages
-            console.log("[DEBUG][handleStartGame] ========== Chat Session Creation Complete ==========")
-
+            setFailedText("");
             const initialSuggestions = await generateReplySuggestions(
                 [`system: ${previewProfile.initialScenario}`, `waifu: ${previewProfile.openingMessage}`],
                 previewProfile,
@@ -595,7 +496,7 @@ export const App: React.FC = () => {
                 gameState.isSeparated,
                 userNameInput,
                 isCustom ? customData.plot : undefined
-            );
+            ).catch(() => []);
 
             const firstMemory: StoryMemory = {
                 id: 'init-memory',
@@ -648,19 +549,10 @@ export const App: React.FC = () => {
     };
 
     const handleSendMessage = async (text: string) => {
-        console.log("[DEBUG][handleSendMessage] ========== Message Send Start ==========");
-        console.log("[DEBUG][handleSendMessage] User input text:", text);
-        console.log("[DEBUG][handleSendMessage] chatSessionRef.current exists:", !!chatSessionRef.current);
-        console.log("[DEBUG][handleSendMessage] gameState.waifu exists:", !!gameState.waifu);
-        console.log("[DEBUG][handleSendMessage] gameState.waifu?.name:", gameState.waifu?.name);
-        console.log("[DEBUG][handleSendMessage] Current chatHistory length:", gameState.chatHistory.length);
-        console.log("[DEBUG][handleSendMessage] Current affectionScore:", gameState.affectionScore);
-
-        if (!chatSessionRef.current || !gameState.waifu) {
-            console.error("[DEBUG][handleSendMessage] ❌ Early return: chatSession or waifu is null!");
-            return;
-        }
-
+        if (inFlight.current || isThinking || !chatSessionRef.current || !gameState.waifu) return;
+        const session = chatSessionRef.current;
+        inFlight.current = true;
+        setFailedText("");
         const timestamp = Date.now();
         // Unique IDs for user and bot to prevent collision during fast execution
         const userMsg: ChatMessage = {
@@ -689,18 +581,18 @@ export const App: React.FC = () => {
         try {
             let currentAffection = gameState.affectionScore;
             let sceneImage: string | undefined = undefined;
-            let newItem: InventoryItem | undefined = undefined;
+            const newItems: InventoryItem[] = [];
             const turnMemories: StoryMemory[] = [];
             let sceneUpdate: { name: string, desc: string } | undefined = undefined;
             let separationUpdate: { separated: boolean, summary?: string } | undefined = undefined;
             let contactUpdate: boolean = false;
             let eventUpdate: { name: string, desc: string } | undefined = undefined;
             let endingTriggered: EndingData | undefined = undefined;
-            let secretUnlocked: string | undefined = undefined;
+            const revealed = new Set(gameState.unlockedSecrets);
 
             // Track visual updates locally before committing to state
             let tempVisualState = { ...gameState.visualState };
-            let shouldResetContext = false;
+            let sceneBackdrop: string | undefined;
             const injectedMessages: ChatMessage[] = []; // Stores system messages (like item received)
             let botMsgText = "";
 
@@ -708,78 +600,18 @@ export const App: React.FC = () => {
             let loopCount = 0;
             const MAX_LOOPS = 5;
 
-            // FIX: Use named parameter object for sendMessageStream
-            console.log("[DEBUG][handleSendMessage] ========== Sending to Gemini API ==========");
-            console.log("[DEBUG][handleSendMessage] Message to send:", text);
-            console.log("[DEBUG][handleSendMessage] chatSessionRef type:", typeof chatSessionRef.current);
-            console.log("[DEBUG][handleSendMessage] chatSessionRef methods:", Object.keys(chatSessionRef.current || {}));
-
-            let activeStream;
-            try {
-                const result = await chatSessionRef.current.sendMessageStream(text);
-                activeStream = result.stream;
-                console.log("[DEBUG][handleSendMessage] ✅ Stream created successfully");
-            } catch (streamError) {
-                console.error("[DEBUG][handleSendMessage] ❌ Failed to create stream:", streamError);
-                throw streamError;
-            }
-
-            console.log("[DEBUG][handleSendMessage] Starting to process stream chunks...");
-
+            let activeStream = (await session.sendMessageStream(text)).stream;
             while (loopCount < MAX_LOOPS) {
                 loopCount++;
-                console.log(`[DEBUG][handleSendMessage] ========== Loop iteration: ${loopCount} ==========`);
 
                 // 1. Process Stream Chunks and collect function calls
                 let functionCalls: any[] = [];
-                let chunkCount = 0;
-
                 for await (const chunk of activeStream) {
-                    chunkCount++;
-
-                    // 🔍 DETAILED CHUNK INSPECTION - Log full structure for first few chunks
-                    if (chunkCount <= 5) {
-                        console.log(`[DEBUG][handleSendMessage] -------- Chunk ${chunkCount} Raw Structure --------`);
-                        console.log(`[DEBUG][handleSendMessage] chunk type:`, typeof chunk);
-                        console.log(`[DEBUG][handleSendMessage] chunk keys:`, chunk ? Object.keys(chunk) : 'null/undefined');
-
-                        // Log candidates structure if available
-                        if (chunk.candidates) {
-                            console.log(`[DEBUG][handleSendMessage] chunk.candidates:`, JSON.stringify(chunk.candidates, null, 2).substring(0, 500));
-                        }
-
-                        // Log text property
-                        console.log(`[DEBUG][handleSendMessage] chunk.text:`, chunk.text);
-                        console.log(`[DEBUG][handleSendMessage] chunk.text type:`, typeof chunk.text);
-
-                        // Log functionCalls property
-                        console.log(`[DEBUG][handleSendMessage] chunk.functionCalls:`, chunk.functionCalls);
-
-                        // Log parts if available (from candidates)
-                        if (chunk.candidates?.[0]?.content?.parts) {
-                            console.log(`[DEBUG][handleSendMessage] chunk.candidates[0].content.parts:`,
-                                JSON.stringify(chunk.candidates[0].content.parts, null, 2).substring(0, 500));
-                        }
-
-                        // Log finishReason if available
-                        if (chunk.candidates?.[0]?.finishReason) {
-                            console.log(`[DEBUG][handleSendMessage] finishReason:`, chunk.candidates[0].finishReason);
-                        }
-
-                        // Log promptFeedback if available (safety blocks)
-                        if (chunk.promptFeedback) {
-                            console.log(`[DEBUG][handleSendMessage] ⚠️ promptFeedback:`, JSON.stringify(chunk.promptFeedback, null, 2));
-                        }
-
-                        console.log(`[DEBUG][handleSendMessage] -------- End Chunk ${chunkCount} --------`);
-                    }
-
                     // Extract text from chunk
                     let chunkText = "";
                     try {
                         chunkText = chunk.text();
                     } catch (e) {
-                        // console.log(`[DEBUG][handleSendMessage] Chunk ${chunkCount} error accessing text:`, e);
                         // Expected for non-text chunks
                     }
 
@@ -796,33 +628,12 @@ export const App: React.FC = () => {
                     // Check for function calls in this chunk
                     const calls = chunk.functionCalls();
                     if (calls && calls.length > 0) {
-                        console.log("[DEBUG][handleSendMessage] Found functionCalls on chunk:", calls.map((fc: any) => fc.name));
                         functionCalls.push(...calls);
                     }
                 }
 
-                console.log("[DEBUG][handleSendMessage] ========== Stream Processing Complete ==========");
-                console.log("[DEBUG][handleSendMessage] Total functionCalls collected:", functionCalls.length, functionCalls.map((c: any) => c.name));
-                console.log("[DEBUG][handleSendMessage] Total chunks processed:", chunkCount);
-                console.log("[DEBUG][handleSendMessage] botMsgText length after loop:", botMsgText.length);
-                console.log("[DEBUG][handleSendMessage] botMsgText content preview:", botMsgText.substring(0, 200) + (botMsgText.length > 200 ? "..." : ""));
-
-                // Safe check
-                if (functionCalls.length === 0) {
-                    if (botMsgText.length === 0) {
-                        console.warn("[DEBUG][handleSendMessage] ⚠️ WARNING: No text received from Gemini!");
-                        console.warn("[DEBUG][handleSendMessage] This may indicate:");
-                        console.warn("[DEBUG][handleSendMessage]   1. Empty response from API");
-                        console.warn("[DEBUG][handleSendMessage]   2. Safety filter blocked the response");
-                        console.warn("[DEBUG][handleSendMessage]   3. Invalid chat history format");
-                        console.warn("[DEBUG][handleSendMessage]   4. API quota/rate limit issue");
-                        console.warn("[DEBUG][handleSendMessage] Total chunks received:", chunkCount);
-                    }
-                    break;
-                }
-
-                console.log("✅ Function calls detected:", functionCalls.map((c: any) => c.name));
-
+                if (!functionCalls.length) break;
+                if (loopCount >= MAX_LOOPS) throw new Error("Too many tool calls");
                 // 3. Execute Tools
                 const functionResponses: Part[] = [];
                 for (const call of functionCalls) {
@@ -845,13 +656,9 @@ export const App: React.FC = () => {
                     }
                     else if (callName === 'generateScene') {
                         const actionDescription = String(callArgs['description']);
-                        console.log("[DEBUG] 🎨 generateScene called with:", { actionDescription, imageSize, isR18, artStyle: gameState.artStyle });
-                        console.log("[DEBUG] 🎨 tempVisualState:", tempVisualState);
-                        console.log("[DEBUG] 🎨 imageService:", imageService);
                         try {
                             // Non-blocking image generation in background for UI speed, but await here for logic simplicity
                             // We can optimize to not await if we want purely async images, but we want it in this turn.
-                            console.log("[DEBUG] 🎨 Calling generateSceneImage...");
                             sceneImage = await generateSceneImage(
                                 gameState.waifu.appearance,
                                 tempVisualState,
@@ -863,7 +670,6 @@ export const App: React.FC = () => {
                                 gameState.waifuImage || undefined,
                                 imageService // Pass image service config
                             );
-                            console.log("[DEBUG] 🎨 generateSceneImage returned:", sceneImage ? `Image (${sceneImage.substring(0, 50)}...)` : 'null/undefined');
                             turnMemories.push({
                                 id: Date.now().toString() + Math.random(),
                                 title: "精彩瞬间",
@@ -872,9 +678,7 @@ export const App: React.FC = () => {
                                 timestamp: Date.now()
                             });
                             functionResult = { result: "Scene image generated.", system_instruction: "Scene updated. Describe the new view." };
-                            console.log("[DEBUG] 🎨 Scene image generation SUCCESS");
                         } catch (err) {
-                            console.error("[DEBUG] 🎨 generateScene FAILED with error:", err);
                             functionResult = { result: "Failed to generate scene." };
                         }
                     }
@@ -883,9 +687,9 @@ export const App: React.FC = () => {
                         const desc = String(callArgs['description']);
                         try {
                             const itemImage = await generateItemImage(String(callArgs['visualPrompt']), imageService);
-                            newItem = { id: Date.now().toString(), name, description: desc, imageUrl: itemImage, obtainedAt: Date.now() };
+                            newItems.push({ id: crypto.randomUUID(), name, description: desc, imageUrl: itemImage, obtainedAt: Date.now() });
                             injectedMessages.push({
-                                id: `item-${Date.now()}`,
+                                id: crypto.randomUUID(),
                                 sender: 'system',
                                 text: `【获得道具】${name}\n${desc}`,
                                 timestamp: Date.now(),
@@ -918,8 +722,7 @@ export const App: React.FC = () => {
                             sceneUpdate = { name: locationName, desc: description };
                             sceneImage = newSceneImage;
                             turnMemories.push({ id: Date.now().toString() + Math.random(), title: locationName, description: description, imageUrl: newSceneImage, timestamp: Date.now() });
-                            setGameState(prev => ({ ...prev, initialSceneImage: newSceneImage, currentSceneVisual: visualPrompt, waifu: prev.waifu ? { ...prev.waifu, initialScenario: description } : null }));
-                            shouldResetContext = true;
+                            sceneBackdrop = newSceneImage;
                             functionResult = { result: `Scene switched to ${locationName}.`, system_instruction: "Scene switched. Narrate arrival." };
                         } catch (err) { functionResult = { result: "Failed scene switch." }; }
                     }
@@ -945,8 +748,12 @@ export const App: React.FC = () => {
                         } catch (err) { functionResult = { result: "Failed ending." }; }
                     }
                     else if (callName === 'unlockSecret') {
-                        secretUnlocked = String(callArgs['secretContent']);
-                        functionResult = { result: "Secret unlocked.", system_instruction: "Secret revealed." };
+                        const fragment = String(callArgs["secretContent"]);
+                        const deep = fragment === gameState.waifu.secret;
+                        if ((deep ? currentAffection > 500 : currentAffection > 100 && gameState.waifu.hiddenSecrets?.includes(fragment)) && fragment) {
+                            revealed.add(fragment);
+                            functionResult = { result: "Reveal the exact fragment in your response." };
+                        } else functionResult = { result: "Keep this private." };
                     }
 
                     functionResponses.push({
@@ -959,24 +766,25 @@ export const App: React.FC = () => {
 
                 // 4. Send Tool Responses back to model and continue streaming
                 if (functionResponses.length > 0) {
-                    // FIX: Use named parameter object for sendMessageStream
-                    activeStream = await chatSessionRef.current.sendMessageStream({ message: functionResponses });
+                    activeStream = (await session.sendMessageStream(functionResponses)).stream;
                 } else {
                     break;
                 }
             }
 
-            // --- Final State Update after all loops ---
+            if (session !== chatSessionRef.current) return;
+            if (!botMsgText.trim() && !endingTriggered) throw new Error("Empty reply");
+            if (eventUpdate) turnMemories.push({ id: crypto.randomUUID(), title: eventUpdate.name, description: eventUpdate.desc, timestamp: Date.now() });
+            if (separationUpdate?.summary) turnMemories.push({ id: crypto.randomUUID(), title: separationUpdate.separated ? "分别" : "重逢", description: separationUpdate.summary, timestamp: Date.now() });
             if (endingTriggered) {
                 setEndingData(endingTriggered);
-                return;
             }
 
             // Attach image to the bot message if generated
             setGameState(prev => {
-                const finalHistory = [...prev.chatHistory, ...injectedMessages];
+                if (prev.sessionId !== gameState.sessionId) return prev;
                 // Ensure the bot message is the last one or re-find it
-                const historyWithoutBot = finalHistory.filter(m => m.id !== botMsgId);
+                const historyWithoutBot = prev.chatHistory.filter(m => m.id !== botMsgId);
                 const updatedBotMsg = { ...botMsg, text: botMsgText, imageUrl: sceneImage };
 
                 const nextHistory = [...historyWithoutBot, ...injectedMessages, updatedBotMsg];
@@ -987,62 +795,52 @@ export const App: React.FC = () => {
                 return {
                     ...prev,
                     affectionScore: currentAffection,
+                    ending: endingTriggered,
                     chatHistory: nextHistory,
-                    inventory: newItem ? [...prev.inventory, newItem] : prev.inventory,
+                    inventory: [...prev.inventory, ...newItems],
+                    initialSceneImage: sceneBackdrop || prev.initialSceneImage,
+                    currentSceneVisual: sceneUpdate ? [sceneUpdate.name, sceneUpdate.desc].join(" · ") : prev.currentSceneVisual,
                     memories: nextMemories,
                     isSeparated: nextSeparated,
                     hasContactInfo: contactUpdate || prev.hasContactInfo,
-                    unlockedSecrets: secretUnlocked ? [...prev.unlockedSecrets, secretUnlocked] : prev.unlockedSecrets,
+                    unlockedSecrets: [...revealed].filter(v => prev.unlockedSecrets.includes(v) || botMsgText.includes(v)),
                     visualState: tempVisualState // Commit new state
                 };
             });
 
-            if (shouldResetContext && gameState.waifu) {
-                const historyToSummarize = [...gameState.chatHistory, userMsg, { ...botMsg, text: botMsgText }];
-                summarizeHistory(historyToSummarize, gameState.waifu.name, gameState.userName).then(summary => {
-                    const segmentImage = historyToSummarize.reverse().find(m => m.imageUrl)?.imageUrl || gameState.initialSceneImage;
-                    const memoryItem: StoryMemory = { id: Date.now().toString(), title: summary.title, description: summary.content, imageUrl: segmentImage || undefined, timestamp: Date.now() };
-                    setGameState(prev => ({ ...prev, memories: [...prev.memories, memoryItem] }));
-                    const allMemoriesText = [...gameState.memories, memoryItem].map(m => `[${m.title}]: ${m.description}`).join('\n');
-                    chatSessionRef.current = createChatSession(gameState.waifu!, currentAffection, isR18, gameState.userName, allMemoriesText, undefined, gameState.playerPersona);
-                    lastSummaryIndexRef.current = 0; // Reset
-                });
+            if (sceneUpdate) {
+                const completed = [...gameState.chatHistory, userMsg, { ...botMsg, text: botMsgText }];
+                summarizeHistory(completed, gameState.waifu.name, gameState.userName).then(summary => {
+                    if (session !== chatSessionRef.current) return;
+                    const memory: StoryMemory = { id: crypto.randomUUID(), title: summary.title, description: summary.content, imageUrl: sceneBackdrop, timestamp: Date.now() };
+                    setGameState(prev => prev.sessionId === gameState.sessionId && prev.chatHistory.at(-1)?.id === botMsgId
+                        ? { ...prev, memories: [...prev.memories, memory] } : prev);
+                }).catch(() => {});
             }
-
+            if (endingTriggered) return;
             const newSuggestions = await generateReplySuggestions(
                 [...gameState.chatHistory.slice(-4).map(m => `${m.sender}: ${m.text}`), `user: ${text}`, `waifu: ${botMsgText}`],
                 gameState.waifu, currentAffection, separationUpdate ? separationUpdate.separated : gameState.isSeparated, gameState.userName,
                 genMode === 'custom' ? customData.plot : undefined
-            );
+            ).catch(() => []);
 
-            setGameState(prev => ({ ...prev, suggestedReplies: newSuggestions }));
-
-        } catch (error: any) {
-            console.error("[DEBUG][handleSendMessage] ========== CHAT ERROR ==========");
-            console.error("[DEBUG][handleSendMessage] Error type:", error?.constructor?.name);
-            console.error("[DEBUG][handleSendMessage] Error message:", error?.message);
-            console.error("[DEBUG][handleSendMessage] Error stack:", error?.stack);
-            if (error?.response) {
-                console.error("[DEBUG][handleSendMessage] Error response:", error.response);
+            if (session === chatSessionRef.current) setGameState(prev => ({ ...prev, suggestedReplies: newSuggestions }));
+        } catch {
+            if (session === chatSessionRef.current) {
+                setGameState(prev => ({ ...prev, chatHistory: prev.chatHistory.filter(m => m.id !== botMsgId && m.id !== userMsg.id) }));
+                reinitChatSession(gameState, isR18);
+                setFailedText(text);
             }
-            if (error?.status) {
-                console.error("[DEBUG][handleSendMessage] Error status:", error.status);
-            }
-            console.error("[DEBUG][handleSendMessage] Full error object:", error);
-            console.error("[DEBUG][handleSendMessage] ================================");
-
-            // If error, remove the thinking placeholder or mark error
-            setGameState(prev => ({
-                ...prev,
-                chatHistory: prev.chatHistory.map(m => m.id === botMsgId ? { ...m, text: "(Connection Error...)" } : m)
-            }));
         } finally {
+            inFlight.current = false;
             setIsThinking(false);
-            console.log("[DEBUG][handleSendMessage] ========== Message Send End ==========");
         }
     };
 
     const handleReturnToMenu = () => {
+        chatSessionRef.current = null;
+        localStorage.removeItem(SAVE_KEY_ACTIVE_SESSION_ID);
+        localStorage.removeItem(SAVE_KEY_PHASE);
         setPhase('config');
         setGameState({
             sessionId: '', lastUpdated: 0, hasApiKey: true, userName: '', waifu: null, waifuImage: null, initialSceneImage: null, currentSceneVisual: '',
@@ -1060,6 +858,9 @@ export const App: React.FC = () => {
 
     return (
         <>
+            {failedText && phase === "chat" && <div role="alert" className="fixed z-50 top-3 left-1/2 -translate-x-1/2 bg-slate-800 text-white p-3 rounded-xl">
+                回复没有完成。<button className="underline" onClick={() => handleSendMessage(failedText)}>重试</button>
+            </div>}
             <ConfirmModal
                 isOpen={confirmModal.isOpen}
                 message={confirmModal.message}
@@ -1082,6 +883,7 @@ export const App: React.FC = () => {
                         <div className="max-w-4xl w-full space-y-8 pb-10">
                             {/* Header */}
                             <div className="text-center space-y-2">
+                                <a href="/" className="text-sm text-pink-300">← 返回第八日</a>
                                 <h1 className="text-4xl md:text-5xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-pink-400 to-purple-600 animate-float">
                                     Waifu Generator AI
                                 </h1>
