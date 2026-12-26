@@ -23,7 +23,7 @@ import {
   selectByMeaning,
   type Recalled,
 } from './memory.ts';
-import { canon, conclude, generate, history, reflect } from './director.ts';
+import { canon, conclude, generate, history, openingWish, reflect } from './director.ts';
 import {
   changesSubject,
   continuityIssue,
@@ -1805,6 +1805,11 @@ export async function play(
   if (c.kind === 'use' && !carried(s, 'player').some((item) => item.id === c.itemId))
     throw new Error('物品不在背包里');
   const next = structuredClone(s);
+  if (c.kind === 'continue' && model.splitDirection) {
+    progress('核对新的心愿和你们经历过的事…');
+    const wish = await openingWish(model, next, signal);
+    Object.assign(next.chapters.at(-1)!, wish);
+  }
   if (c.kind === 'advance' || c.kind === 'continue') await morning(next, c, model, progress, signal);
   else if (c.kind !== 'begin') {
     // A brief exchange can take place within one period. Preserve the

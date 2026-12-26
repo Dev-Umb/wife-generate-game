@@ -9,6 +9,7 @@ import {
   original,
   formerChapters,
   availableMemories,
+  visibleTurns,
   knownToCharacter,
   mappedPlace,
 } from './memory.ts';
@@ -16,6 +17,7 @@ import { settlement, similarity } from './continuity.ts';
 import { turningPoints } from './arc.ts';
 import { sequence, progressContext, unverifiedGrant } from './sequence.ts';
 import { effectContext } from './effects.ts';
+import { repeatedGoal } from './nextChapter.ts';
 import {
   agreements,
   dueDay,
@@ -790,35 +792,11 @@ function callbacks(s: Save, visible: Turn[]) {
     .map(({ day, quote }, i) => ({ id: String(i + 1), day, quote }));
 }
 
-export async function conclude(model: Model, s: Save, signal?: AbortSignal): Promise<Chapter> {
-  const turns = s.turns.filter((t) => weekOf(t.day) === weekOf(s.day) && !isMuted(s, t.id));
-  const final = turns.at(-1)!.scene;
-  const earlier = callbacks(s, turns);
-  const week = history(s);
-  type Sequel = Pick<Chapter, 'nextGoal' | 'nextTitle'>;
-  type Ending = Omit<Chapter, 'week' | keyof Sequel>;
-  const close =
-    '为刚刚真实发生的这一章写尾声。按证据总结她的目标落在何处，允许失败、折中、放下，绝不虚构圆满、共同出席或玩家承诺。给余韵，不做预告片。';
+type Sequel = Pick<Chapter, 'nextGoal' | 'nextTitle'>;
+function proposeWeek(s: Save, final: Turn['scene'], week = history(s)) {
   const plan =
     '给下一章构想一个由此生长、行动和追求均不同的新愿望。优先考虑这周她主动提出但尚未赴的约、想做却没敢做的事，或者最后一句话给她的触动。这些经历比角色职业和口头禅更重要。二人约好同行，就考虑她本人想为这段相处做些什么。不要强行拼接不同的线索。比喻、图案和玩笑都不能当作实物使用。绝不换个物件做同一件事。给余韵，不做预告片，不硬埋阴谋。';
-  const section: Task<Ending> = {
-    name: 'chapter',
-    instruction: director + '\n' + close,
-    data: {
-      ...canon(s),
-      这一周: week,
-      最后一天: dayTurns(s).map(original).slice(-10),
-      片尾回忆: earlier,
-      选择回忆:
-        'after 选一条能让读者看懂最后决定从何而来的原句编号。仅共享物件、回答问题或已推翻的计划都不选。没有呼应就选0，让结尾停在当下。',
-    },
-    fields: {
-      title: '本章结局名，8字内',
-      outcome: '从最后一幕原样摘录演出结果的完整原句',
-      after: { one: ['0', ...earlier.map((x) => x.id)] },
-      echo: '原样摘录能代表两人经历的一个物件、习惯或约定，15字内',
-    },
-  };
+
   const context = {
     下一周仍然重要的约定: s.threads
       .filter(
@@ -846,7 +824,15 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
       世界: [s.seed.world, s.book.world, s.book.law, s.seed.rules, s.seed.limits],
       已经结束的心愿: s.goal,
       这一周: week,
+      已同场经历的事: visibleTurns(s)
+        .filter((t) => weekOf(t.day) === weekOf(s.day) && t.day !== s.day)
+        .slice(-32)
+        .map((t) => [t.day, t.scene.title, t.scene.line.slice(0, 90)]),
+      最后一天的决定和原话: dayTurns(s)
+        .slice(-6)
+        .map((t) => [t.scene.action, t.scene.line]),
       最后一幕: [final.action, final.line],
+      不要重复: '注意主角已经说过的事、做出的决定、亲自完成的事。关注她这样做之后才有的选择。',
       约定: agreements(s),
     },
     fields: {
@@ -860,6 +846,97 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
     temperature: 0.65,
     maxTokens: 180,
   };
+
+  return { next, context, plan };
+}
+
+const sequelIssue = (s: Save, goal: string, title: string) =>
+  excludedTopic(s.seed.limits, [title, goal].join('。')) ||
+  proxyRequest(s.seed, s.book, goal) ||
+  (wrongProtagonist(s, goal) ? '愿望必须属于主角本人。' : '');
+
+/** Resolve the tentative direction before it can steer day eight. Leave
+ * the ending, its sources and the saved original unchanged. */
+export async function openingWish(model: Model, s: Save, signal?: AbortSignal): Promise<Sequel> {
+  const chapter = s.chapters.at(-1)!;
+  const current = { nextGoal: chapter.nextGoal, nextTitle: chapter.nextTitle };
+  if (!model.splitDirection) return current;
+  const invalid = sequelIssue(s, current.nextGoal, current.nextTitle);
+  const previous = invalid ? undefined : await repeatedGoal(model, s, current.nextGoal, signal);
+  signal?.throwIfAborted();
+  if (!invalid && !previous) return current;
+  const last = visibleTurns(s).at(-1);
+  if (!last) return current;
+  const { next } = proposeWeek(s, last.scene);
+  // One bounded replan. Ask for a genuinely different path at the
+  // same time, so a second dead end cannot send us round the same loop.
+  const revised = await generate<Sequel & { alternate: string; alternateTitle: string }>(
+    model,
+    {
+      ...next,
+      fields: {
+        ...next.fields,
+        alternate:
+          '另一件可独自发起的全新追求。换一种实际行动，避开上一件事的人物、对象和做法。以我想开头，30字内。',
+        alternateTitle: '第二种选择对应的篇名，8字内。',
+      },
+      maxTokens: 310,
+      data: {
+        ...(next.data as object),
+        作废的提议: current.nextGoal,
+        已经做过: previous,
+        不适用的原因: invalid || undefined,
+        需要改正:
+          '不要把已经公开表达过的心事当作秘密。换一件没发生过的新行动，能接住已有关系的变化或尚未履行的约定。',
+      },
+    },
+    signal
+  );
+  const seen = new Set([norm(current.nextGoal)]);
+  let issue = '仍在重复旧事。';
+  for (const [nextGoal, nextTitle] of [
+    [revised.nextGoal, revised.nextTitle],
+    [revised.alternate, revised.alternateTitle],
+  ]) {
+    if (!nextGoal || !nextTitle || seen.has(norm(nextGoal))) continue;
+    seen.add(norm(nextGoal));
+    issue = sequelIssue(s, nextGoal, nextTitle);
+    if (issue) continue;
+    const retread = await repeatedGoal(model, s, nextGoal, signal);
+    signal?.throwIfAborted();
+    if (!retread) return { nextGoal, nextTitle };
+    issue = '仍在重复旧事。';
+  }
+  throw new FormatError('新心愿' + issue + '上一章已保存，请重新开启下一章。');
+}
+
+export async function conclude(model: Model, s: Save, signal?: AbortSignal): Promise<Chapter> {
+  const turns = s.turns.filter((t) => weekOf(t.day) === weekOf(s.day) && !isMuted(s, t.id));
+  const final = turns.at(-1)!.scene;
+  const earlier = callbacks(s, turns);
+  const week = history(s);
+  type Ending = Omit<Chapter, 'week' | keyof Sequel>;
+  const close =
+    '为刚刚真实发生的这一章写尾声。按证据总结她的目标落在何处，允许失败、折中、放下，绝不虚构圆满、共同出席或玩家承诺。给余韵，不做预告片。';
+  const section: Task<Ending> = {
+    name: 'chapter',
+    instruction: director + '\n' + close,
+    data: {
+      ...canon(s),
+      这一周: week,
+      最后一天: dayTurns(s).map(original).slice(-10),
+      片尾回忆: earlier,
+      选择回忆:
+        'after 选一条能让读者看懂最后决定从何而来的原句编号。仅共享物件、回答问题或已推翻的计划都不选。没有呼应就选0，让结尾停在当下。',
+    },
+    fields: {
+      title: '本章结局名，8字内',
+      outcome: '从最后一幕原样摘录演出结果的完整原句',
+      after: { one: ['0', ...earlier.map((x) => x.id)] },
+      echo: '原样摘录能代表两人经历的一个物件、习惯或约定，15字内',
+    },
+  };
+  const { next, context, plan } = proposeWeek(s, final, week);
   // Both have the same accepted last scene. Only the director can set
   // a new goal. Neither task needs the other's unfinished draft.
   let finale: Ending & Sequel;
@@ -882,11 +959,7 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
     );
   }
   if (!finale.outcome) throw new FormatError('尾声不完整，请重试');
-  const sequelIssue = (goal: string, title: string) =>
-    excludedTopic(s.seed.limits, [title, goal].join('。')) ||
-    proxyRequest(s.seed, s.book, goal) ||
-    (wrongProtagonist(s, goal) ? '愿望必须属于主角本人。' : '');
-  const issue = sequelIssue(finale.nextGoal, finale.nextTitle);
+  const issue = sequelIssue(s, finale.nextGoal, finale.nextTitle);
   if (issue) {
     const revised = await generate(
       model,
@@ -896,7 +969,7 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
       },
       signal
     );
-    const remaining = sequelIssue(revised.nextGoal, revised.nextTitle || finale.nextTitle);
+    const remaining = sequelIssue(s, revised.nextGoal, revised.nextTitle || finale.nextTitle);
     if (!revised.nextGoal || remaining) throw new FormatError('新章愿望需要重写。' + remaining);
     finale.nextGoal = revised.nextGoal;
     finale.nextTitle = revised.nextTitle || finale.nextTitle;

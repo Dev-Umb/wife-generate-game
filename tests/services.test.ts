@@ -123,6 +123,7 @@ test('Opus plans and checks events while Neon speaks, even when no memory was fo
     'itinerary',
     'reflect',
     'new_goal',
+    'sequel_review',
     'recall',
     'verify_memory',
     'permit',
