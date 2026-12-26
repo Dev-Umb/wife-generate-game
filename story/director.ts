@@ -1,5 +1,6 @@
 import { list, FormatError, type Model, type Task } from './model.ts';
 import { estimateTokens } from './context.ts';
+import { asksForEvent } from './recollection.ts';
 import { inVoice } from './reference.ts';
 import {
   dayTurns,
@@ -36,6 +37,7 @@ import { excludedTopic, limitsIssue, prerequisite, witnesses } from './constrain
 import { proxyRequest } from './calendar.ts';
 import { restingTopics, containsTopic, openingContext } from './attention.ts';
 import {
+  command,
   dayOf,
   weekOf,
   times,
@@ -416,6 +418,9 @@ function diaryVoice(s: Save, unrelated: (line: string) => boolean) {
         scenes.has('scene:' + t.id) &&
         (!t.recalled.length || t.scene.action || t.context?.window) &&
         !/记得|记不记得|来着|谁起的名|你猜我/.test(t.text) &&
+        // Failed lookups also have no citations. An uncertain answer
+        // must not become a new private experience overnight.
+        !asksForEvent(s, command('talk', t.text)) &&
         unrelated(line)
       );
     });

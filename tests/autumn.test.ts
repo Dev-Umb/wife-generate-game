@@ -348,3 +348,29 @@ test('an answer supplied by the authored backstory is allowed even before the fi
   const r = await play(s, command('talk', '还记得我给小猫取了什么名字吗？'), m);
   assert.match(lastTurn(r).scene.line, /栗团/);
 });
+
+test('quoting a questioner must not hide the other person’s reply or the second half of it', async () => {
+  const s = fresh();
+  const original = '早上还在睡觉呢。要出门就摇铃。';
+  append(s, command('talk', '我想每天早点出门。'), proposal({ line: original }));
+  s.day = 2;
+  for (const second of [false, true]) {
+    const c = command('talk', '昨天我说我想早点出门，你是怎么回我的？' + (second ? '信号是什么？' : ''));
+    const m = fake((t) => {
+      if (t.name !== 'recollection') return;
+      return {
+        first: '1',
+        quote: '早上还在睡觉呢',
+        second: second ? '1' : '0',
+        extra: second ? '摇铃' : '',
+        line: second ? original : '早上还在睡觉呢。',
+        title: '门铃',
+        mood: 'glad',
+      };
+    });
+    const answer = await recallEvent(m, s, c);
+    assert.match(JSON.stringify(m.requests[0].data), /要出门就摇铃/);
+    assert.deepEqual(answer?.ids, [s.turns[0].id]);
+    if (second) assert.match(answer!.reply.line, /摇铃/);
+  }
+});

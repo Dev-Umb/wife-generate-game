@@ -261,6 +261,18 @@ test('a private reflection can start with her own words without borrowing the pl
   s.turns[0].scene.line = line;
   append(s, command('talk', '那只猫还记得叫什么吗？'), proposal({ line: '你叫它枇杷大人。', action: '' }));
   s.episodes.push(rememberTurn(lastTurn(s)));
+  append(
+    s,
+    command('talk', '头一天借的伞，我到底还没还你？'),
+    proposal({ line: '说不上来，油纸伞没印象。' })
+  );
+  s.episodes.push(rememberTurn(lastTurn(s)));
+  append(
+    s,
+    command('talk', '第一天我说要来，你怎么回我的？'),
+    proposal({ line: '连地方都不知道，这我可答不上来。', action: '' })
+  );
+  s.episodes.push(rememberTurn(lastTurn(s)));
   append(s, command('talk', '我来迟了。'), proposal({ line: '我偷偷去学了滑冰。' }));
   s.episodes.push({ ...rememberTurn(lastTurn(s)), suppressed: true });
   s.episodes.push({
@@ -283,7 +295,7 @@ test('a private reflection can start with her own words without borrowing the pl
   const next = await play(s, startTomorrow(s, '', '厨房'), m, undefined, undefined, { suggestions: false });
   const material = JSON.stringify(m.requests.find((t) => t.name === 'life')!.data);
   assert.ok(material.includes(line));
-  assert.doesNotMatch(material, /枇杷大人|偷偷去学|铜钥匙|我来迟了/);
+  assert.doesNotMatch(material, /枇杷大人|偷偷去学|铜钥匙|我来迟了|油纸伞|这我可答不上来/);
   const save = restoreArchive(archiveText(next));
   const entry = save.episodes.find((e) => e.id === 'self:1')!;
   assert.equal(entry.inspiredBy, memento.id);

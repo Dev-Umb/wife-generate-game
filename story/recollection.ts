@@ -77,6 +77,14 @@ function narrator(q: string) {
   // A request for both a guess and its later disclosure needs the two
   // voices. The second question's "I told you" can't hide the first.
   if (asksPastGuess(q) && /你.{0,25}猜/.test(q)) return /[?？].+[?？]/.test(q) ? undefined : '你';
+  // In “我说……，你是怎么回我的？” the first clause identifies an
+  // exchange, not the speaker of the answer. Keep both witnesses when
+  // the player also asks a second question about the exchange.
+  const focus = focusedQuestion(q);
+  const reply = focus.match(
+    /([我你])(?:是|当时|那时|那天|后来|当场|又|接着){0,3}(?:(?:怎么|如何)(?:回(?:答|应|复|话|[我你他她的])|答(?:复|话|[我你他她的])|接(?:话|的|下去)|说的)|(?:回[答应复]?|答复)(?:了)?[我你]?(?:什么|哪句))/
+  );
+  if (reply) return /[?？].+[?？]/.test(focus) ? undefined : reply[1];
   const refs = [
     ...q.matchAll(
       /([我你])(?:当时|刚才|那天|上次|昨天|昨晚|以前|之前|自己|亲口)?(?:为什么|为啥)?(?:说|答应|提到|告诉|讲过|许诺|写过)/g
