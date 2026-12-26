@@ -11,6 +11,11 @@ export function namingSubject(text: string) {
     )?.[1] ??
     text.match(
       /(?:养|收养|领养|捡到|救|捡|带回)(?:过|了)?的(?:那|这)?(?:[一两])?[只个条头匹位]?([\p{Script=Han}]{2,8}?)(?:的名字|叫(?:什么|啥)|取名)/u
+    )?.[1] ??
+    // "那张照片，我给它起了个名字" carries the subject across a
+    // clause. Do not follow the pronoun past a second topic or speaker.
+    text.match(
+      /(?:这|那|第[一二三四五六七八九十\d]+)[张台只个本幅件顶辆座间封把条]([\p{Script=Han}]{2,12})[，,]\s*(?:后来|当时|那天)?我(?:昨夜|昨天|昨晚|后来|当时|曾经|那天|偷偷|亲自)?(?:给|为)它(?:取|起|改)(?:了|过|的)?(?:一个|个|什么|的什么)?(?:名|外号|绰号)/u
     )?.[1];
   if (!candidate) return;
   const name = candidate
@@ -44,13 +49,23 @@ export function nameExchanges(s: Save, hidden: Set<string>) {
     const topic = s.turns[i - 1],
       disclosure = s.turns[i];
     if (topic.day !== disclosure.day || hidden.has(topic.id) || hidden.has(disclosure.id)) continue;
-    if (
-      !/(?:名[称字儿]?|外号|绰号|叫啥|叫什么|告诉我|说来听听|取的什么)/.test(topic.scene.line) ||
-      !/[?？]|说说|听听|告诉我|揭晓|请讲|想听|愿闻|想知道/.test(topic.scene.line)
-    )
-      continue;
+    const asked =
+      /(?:名[称字儿]?|外号|绰号|叫啥|叫什么|告诉我|说来听听|取的什么)/.test(topic.scene.line) &&
+      /[?？]|说说|听听|告诉我|揭晓|请讲|想听|愿闻|想知道/.test(topic.scene.line);
+    // When the player invited a guess, only an explicit, declarative
+    // naming by that player on the next turn can correct the guess.
+    const title = disclosure.text
+      .trim()
+      .match(
+        /^[“「『"‘']?\s*(?:它叫|叫做|就叫|叫|名字是|名字叫|我叫它)[《“「『"‘']([^》”」』"’'\n]{2,20})[》”」』"’'](?=[。！.!]|[”」』"’']?$)/
+      )?.[1];
+    if (!asked && !(title && /(?:你猜|猜猜).{0,20}(?:叫什么|叫啥|名|外号|绰号)/.test(topic.text))) continue;
     const subject = namingSubject(topic.text);
     if (!subject || !/我.{0,6}(?:给|为)/.test(topic.text) || !/起|取|改/.test(topic.text)) continue;
+    if (title) {
+      links.push({ topic, disclosure, subject, name: title });
+      continue;
+    }
     const match = disclosure.text
       .trim()
       .match(
@@ -77,10 +92,13 @@ export function nameExchanges(s: Save, hidden: Set<string>) {
 }
 
 export function exchangeFor(s: Save, hidden: Set<string>, query: string, day?: number) {
+  // An invitation to guess (or to recall a past guess) has a different
+  // answer from the title subsequently disclosed by the player.
+  if (/你.{0,10}猜|猜猜|猜过|猜的/.test(query)) return;
   const subject = namingSubject(query);
   const links = nameExchanges(s, hidden).filter((link) => {
     if (day && link.disclosure.day !== day) return false;
-    if (subject) return link.subject === subject;
+    if (subject) return link.subject === subject || link.subject.at(-1)! + '子' === subject;
     return (
       query.includes(link.subject) ||
       (link.subject.length === 2 && query.includes(link.subject.at(-1)! + '子'))

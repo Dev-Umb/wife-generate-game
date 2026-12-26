@@ -131,6 +131,11 @@ function verbatim(s: Save, query: string, day: number, speaker?: Quote['speaker'
     .sort((a, b) => b.score - a.score || b.q.day - a.q.day);
   const first = candidates[0];
   if (!first || candidates.some((x) => x.score === first.score && norm(first.x) !== norm(x.x))) return;
+  // An explicitly discarded quote is evidence of a suggestion. Read
+  // that whole turn in context. Do not promote a lower-scoring quote
+  // from an unrelated encounter.
+  const after = first.q.text.slice(first.q.text.indexOf(first.x) + first.x.length);
+  if (/换个别的|换一个吧|还是换成|改成|刚才那句不算|收回刚才|不用这句|那句作废/.test(after)) return;
   return { quotes: [first.q], exact: [first.x] };
 }
 

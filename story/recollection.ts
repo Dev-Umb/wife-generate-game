@@ -16,6 +16,7 @@ import { disclosure } from './episodes.ts';
 import { asksOriginal, questionFocus, recallingAdvice } from './questions.ts';
 
 const asksPastGuess = (text: string) =>
+  /(?:当时|那次|那回|当初|上次|之前|那天|那晚|刚才)你(?:最初|一开始|先)?猜/.test(text) ||
   /(?:当时|那次|那回|当初|上次|之前|那晚|刚才).{0,5}猜(?:的|过|了|成|是)|你(?:当时|那时|那次|那晚|那天|上次|最初)[^。？！]{0,20}猜(?:我|的|过|了|成|是)/.test(
     text
   );
@@ -49,7 +50,11 @@ export function asksForEvent(s: Save, c: Command) {
     );
   const date = recollectionDay(s, q);
   return (
-    (recall || date !== undefined || !!namingSubject(q)) &&
+    (recall ||
+      formerGuess ||
+      date !== undefined ||
+      !!namingSubject(q) ||
+      /(?:那天|那次|那回).*那句/.test(q)) &&
     /为(?:了)?什么|为啥|怎么|谁|什么|哪个|哪件|哪种|哪样|哪里|哪儿|多少|哪一个|如何|哪句话|什么事|哪一|叫啥|几排|几号|几点|哪个座|第几|几次|哪天|多久/.test(
       q
     ) &&
@@ -547,7 +552,7 @@ async function readMoments(
             现在问: two ? focus : focusedQuestion(c.text),
             需要答复: two
               ? '有两个问题。逐项按提示编号找最直接的证据，再合成一句话。问当时猜什么就摘猜想本身。问其实是什么就找后来的揭晓，看双方的原话。'
-              : '直接回答，只说有据可查的部分。同一句问了对象和动作时，摘出包含双方信息的连续短语，回答两者。',
+              : '直接回答，只说有据可查的部分。有人当场改口时，分清先前的提议和最后实际说的，不能只看引号。同一句问了对象和动作时，摘出包含双方信息的连续短语，回答两者。',
             人称:
               speaker === '我'
                 ? '过往片段已经转成你回答时的人称。请直接沿用过往片段里的你我，称玩家为你，称自己为我。只复述与问题有关的部分。'
