@@ -337,7 +337,8 @@ async function shortScene(
     },
   };
   const boundary = finalWindow(s, c);
-  if (c.kind === 'talk' && (boundary || !skipsTime(c.text))) {
+  const offer = directOffer(c);
+  if ((c.kind === 'talk' && (boundary || !skipsTime(c.text))) || offer) {
     // Strip prose and stage directions when an ordinary conversation
     // keeps selecting the same action. The character still decides.
     const last = recentTurns(s).at(-1);
@@ -351,6 +352,9 @@ async function shortScene(
         : '');
     task.data = {
       角色本人: s.book.name,
+      如何回应: offer
+        ? '听清谁邀请谁做什么。用你的话表明愿不愿意，给出自己的理由或条件。别把两个人要做的事说反。'
+        : undefined,
       语气: s.seed.tone,
       地点: remote ? '消息' : s.location,
       世界规则: [s.book.law, s.seed.rules, s.seed.limits],
@@ -361,7 +365,7 @@ async function shortScene(
         ? boundary.这之后亲眼见过或说过的事.map(([, act, line]) => act || line)
         : current.已落定的结果,
       最后实际发生:
-        !boundary && last?.scene.action && !hasRetiredTopic(last.scene.action, personalTopics(s, c))
+        !boundary && !offer && last?.scene.action && !hasRetiredTopic(last.scene.action, personalTopics(s, c))
           ? last.scene.action
           : undefined,
       改稿要求: revise,
@@ -371,7 +375,10 @@ async function shortScene(
       line: boundary
         ? '你亲眼见到的事。直接说出结果，交代对象，30字内。'
         : '直接回答对方，第一人称原话，10到30个字。不要写对方的反应或动作。',
-      action: { one: [''] },
+      action:
+        !remote && offer && c.kind !== 'talk'
+          ? '在眼前的地点做一个简单的动作，不碰道具，不写对白。18字以内。'
+          : { one: [''] },
       mood: fields.mood,
       title: fields.title,
       cues: fields.cues,
@@ -1146,6 +1153,7 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
     !window &&
     !performance &&
     !closingOffer(c) &&
+    !directOffer(c) &&
     !personalHelp &&
     !page &&
     !disputesScene(c.text) &&
@@ -1227,7 +1235,16 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
   }
   const offsite = fixtures(s, c);
   const freelyActing = decisive && ['act', 'advance', 'continue'].includes(c.kind);
-  if (seq && !settlement(s) && !afterChoice && !leisure && !personalHelp && !page && !asking) {
+  if (
+    seq &&
+    !settlement(s) &&
+    !afterChoice &&
+    !leisure &&
+    !personalHelp &&
+    !page &&
+    !asking &&
+    !directOffer(c)
+  ) {
     task.data = { ...(task.data as object), 已经发生的进展以此为准: progressContext(seq) };
     task.instruction +=
       '\n尊重真实进展。“明天想做”不是“今天已经做了”。已答复的事不得重新申请。必须由本人经历的关键行动留在读者眼前，不准在换日时直接跳过。';
@@ -1316,7 +1333,9 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
   const continuity = effectContext(s, c);
   if (!guest && directOffer(c)) {
     const offer = c.text
-      .match(/[^。！？!?“”「」\n]*(?:一起|一块|陪我|跟我|和我|随我|约会)[^。！？!?“”「」\n]*[?？]/gu)
+      .match(
+        /[^。！？!?“”「」\n]*(?:一起|一块|陪我|跟我|和我|随我|约会|换你|轮到你|这[回次]你来)[^。！？!?“”「」\n]*[?？]/gu
+      )
       ?.at(-1);
     if (offer) task.data = { ...(task.data as object), 眼前等你表态的邀约: offer };
     task.instruction +=
@@ -1442,7 +1461,8 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
         !personalHelp &&
         !page &&
         (!asking || c.kind === 'resolve' || (!!window && !witness.quotes.length)) &&
-        (skipsTime(c.text) ||
+        (directOffer(c) ||
+          skipsTime(c.text) ||
           stepsBack(c) ||
           ['advance', 'resolve', 'act', 'divert', 'continue', 'meet', 'quiet', 'talk'].includes(c.kind));
       const delivery = observeDraft();
@@ -1821,8 +1841,13 @@ export async function play(
     if (!sent) c = { ...c, alone: true };
   }
   const meeting = meetsHere(s, c, arrival || c.destination);
-  if (meeting) next.remote = false;
-  if (arrival || c.kind === 'move' || c.kind === 'meet') {
+  if (meeting) {
+    next.remote = false;
+    // Reuniting where the player spent the night is also an arrival.
+    // Keep this exchange for the meeting, even after several quiet days.
+    if (c.kind === 'advance' && !c.destination) c = { ...c, destination: next.location };
+  }
+  if (arrival || c.kind === 'move' || c.kind === 'meet' || (c.kind === 'advance' && c.destination)) {
     const target =
       knownPlace(next.places, arrival || c.destination || '') || arrival || c.destination?.trim();
     if (!target || target.length > 64) throw new Error('请写下一个简短的目的地');

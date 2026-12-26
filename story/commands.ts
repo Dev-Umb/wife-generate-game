@@ -4,11 +4,16 @@ import { FormatError, type Model } from './model.ts';
 const pronouns = (s: Save) =>
   s.seed.reference && s.seed.reference !== '姓名' ? [s.seed.reference] : ['她', '他'];
 const companion = (s: Save) => [s.book.name, '你', ...pronouns(s)].filter(Boolean);
+const travelPrefix = /^[\/／](?:去|go)[\s：:]+([\s\S]+)$/i;
 
 /** Navigation is opt-in. Typing an action always takes precedence over
  * following a character. Distance alone never implies a rendezvous. */
 export function startTomorrow(s: Save, words: string, place = ''): Command {
   const c = command('advance', words.trim());
+  if (travelPrefix.test(c.text)) {
+    const trip = playerInput(s, c.text);
+    return { ...c, destination: trip.destination, text: trip.text };
+  }
   if (place) return { ...c, destination: place };
   if (!c.text && !s.remote) return { ...c, follow: true };
   return c;
@@ -418,7 +423,7 @@ export function playerInput(s: Save, text: string): Command {
   const line = text.trim();
   const phrase = line.replace(/[！。!.]+$/u, '');
   if (soloPrefix.test(line)) return { ...command('quiet', line.replace(soloPrefix, '')), alone: true };
-  const travel = line.match(/^[\/／](?:去|go)[\s：:]+([\s\S]+)$/i);
+  const travel = line.match(travelPrefix);
   if (travel) {
     const body = travel[1].trim();
     // A known name may itself contain spaces or start with a shorter

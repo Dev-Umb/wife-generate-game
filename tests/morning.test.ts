@@ -59,6 +59,48 @@ test('directing tomorrow in prose or on the map takes priority over a generated 
   assert.equal(m.requests.length, 0);
 });
 
+test('a travel command in tomorrow’s input navigates before the scene and honors world closures', async () => {
+  const s = initial();
+  const trip = startTomorrow(s, '/去 排练室｜我替她扶住门。', '厨房');
+  assert.equal(trip.kind, 'advance');
+  assert.equal(trip.destination, '排练室');
+  assert.equal(trip.text, '我替她扶住门。');
+  assert.ok(!trip.follow);
+  const next = await play(s, trip, agent());
+  assert.equal(next.day, 2);
+  assert.equal(lastTurn(next).location, '排练室');
+  assert.equal(lastTurn(next).text, '我替她扶住门。');
+  assert.equal(startTomorrow(s, '／go 舞台').destination, '舞台');
+  assert.equal(startTomorrow(s, '“/去 舞台”').destination, undefined);
+  const m = agent();
+  await assert.rejects(play(s, startTomorrow(s, '/去 远方｜敲门'), m), /地图/);
+  assert.equal(m.requests.length, 0);
+  s.seed.rules = '夜晚排练室关闭。';
+  await assert.rejects(play(s, startTomorrow(s, '/去 排练室｜夜晚，我替她扶住门。'), m), /此时不能前往/);
+  assert.equal(s.day, 1);
+});
+
+test('reuniting in place gives a new invitation a response before pursuing the daily goal', async () => {
+  const s = initial();
+  s.remote = true;
+  const note = '换你给我画个肖像，怎么样？';
+  const c = startTomorrow(s, '上午九点，我在这里和' + s.book.name + '碰头。“' + note + '”');
+  const m = fake((t) =>
+    t.name === 'scene'
+      ? proposal({ action: '她抄起炭笔。', line: '可以，别动。' })
+      : t.name === 'invitation'
+        ? { subject: note, response: 'accept' }
+        : undefined
+  );
+  const next = await play(s, c, m);
+  assert.ok(!next.remote);
+  assert.equal(next.location, s.location);
+  assert.ok(!m.requests.some((t) => t.name === 'decision'));
+  const scene = m.requests.find((t) => t.name === 'scene')!;
+  assert.ok(JSON.stringify(scene.data).includes('眼前等你表态的邀约'));
+  assert.ok(m.requests.some((t) => t.name === 'invitation'));
+});
+
 test('a known promise holds the meeting place, but not a cancelled one or a private site', async () => {
   const s = initial();
   const secret = '风琴工坊';

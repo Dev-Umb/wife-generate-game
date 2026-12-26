@@ -127,7 +127,7 @@ test('a private name is unknown until it is spoken and then explained, including
 
 import { closedRoute } from '../story/calendar.ts';
 import { morningPlaces } from '../story/director.ts';
-import { sequence, progressContext, sameAttempt, sequenceIssue } from '../story/sequence.ts';
+import { sequence, progressContext, sameAttempt, sequenceIssue, unverifiedGrant } from '../story/sequence.ts';
 import { freeDay } from '../story/beats.ts';
 import { initiative, wishHistory } from '../story/arc.ts';
 import { settlement } from '../story/continuity.ts';
@@ -195,6 +195,24 @@ test('a fact that was merely repeated by the player is never a permit, and a hid
   assert.ok(!wishHistory(after).some(({ turn }) => turn.id === after.turns[3].id));
   assert.ok(!JSON.stringify(progressContext(sequence(after))).includes('桥长刚批了假'));
 });
+test('a guest talking about their own leave cannot obtain or lose permission for the lead', () => {
+  const s = before(3);
+  const say = (action: string) => append(s, command('talk'), proposal({ action, line: '那我明白了。' }));
+  say('金栗拍了拍胸前的哨子：“桥长刚批了我的假条，明天白班归我。”');
+  assert.equal(sequence(s)?.gate, undefined);
+  say('白芷把文件往前推：“金栗明日值班，绯罗若需休息，后日再批吧。”');
+  assert.equal(sequence(s)?.gate, undefined);
+  assert.ok(unverifiedGrant(s, '白芷批准，金栗明日当班。'));
+  say('白芷接过表格：“绯罗，你后日的休假我批了。”');
+  assert.ok(!unverifiedGrant(s, '白芷批准了绯罗后日的假。'));
+  const gate = sequence(s)?.gate;
+  assert.equal(gate?.status, 'granted');
+  assert.equal(gate?.forDay, s.day + 2);
+  say('金栗挥了挥手：“桥长没批我的假条。”');
+  say('桥长驳回了金栗提交的假条。');
+  assert.equal(sequence(s)?.gate?.t, gate?.t);
+});
+
 test('a past speech and permission may support only the final physical result of the same attempt', async () => {
   const s = before(3);
   s.location = '桥长室';

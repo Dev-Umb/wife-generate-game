@@ -34,8 +34,8 @@ export function mergePlaces(authored: string[], generated: string[]) {
 }
 
 export function dueDay(text: string, day: number) {
-  if (/大后天/.test(text)) return day + 3;
-  if (/后天/.test(text)) return day + 2;
+  if (/大后天|大后日/.test(text)) return day + 3;
+  if (/后天|(?<!午|以|之|往|今|前|过|最|日)后日(?!光|记|出|落|报|子|程)/.test(text)) return day + 2;
   if (/明天|明晚|明早|明儿|明日/.test(text)) return day + 1;
   if (/今天|今晚|今夜|今早|今日|一会儿|待会儿/.test(text)) return day;
 }

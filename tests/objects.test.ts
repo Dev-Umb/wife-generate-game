@@ -25,6 +25,36 @@ test('look up actual losses, not suggestions, private notes or unordered plans',
   assert.equal(objectHistory(s), undefined);
 });
 
+test('thinking of destroying a picture does not dispose of the picture or the letter in that sentence', async () => {
+  const s = fresh();
+  const m = fake(() => {
+    throw Error('No actual transfer to adjudicate');
+  });
+  append(
+    s,
+    command('act'),
+    proposal({ action: '她低下头。', line: '那张照片丑得连我自己都想销毁，你最好先备好道歉信。' })
+  );
+  append(
+    s,
+    command('talk', '我想把那张底片扔掉。'),
+    proposal({ action: '她看着那封信。', line: '我恨不得亲手撕掉那张照片。' })
+  );
+  assert.equal(objectHistory(s), undefined);
+  assert.equal(
+    await objectIssue(
+      m,
+      s,
+      command('advance'),
+      proposal({ action: '她接过道歉信。', line: '那张照片我留着。' })
+    ),
+    ''
+  );
+  const discard = '她想了想，还是把照片撕掉了。';
+  append(s, command('act'), proposal({ action: discard, line: '' }));
+  assert.deepEqual(objectHistory(s)?.原话, [[1, '现场', discard]]);
+});
+
 test('the spent charge and its container are distinct in the same grounded record', async () => {
   const s = fresh();
   append(s, command('act'), proposal({ action: '未央打开手电筒，光亮越来越弱，直到电量耗尽。', line: '' }));

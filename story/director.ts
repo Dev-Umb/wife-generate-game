@@ -14,7 +14,7 @@ import {
 } from './memory.ts';
 import { settlement, similarity } from './continuity.ts';
 import { turningPoints } from './arc.ts';
-import { sequence, progressContext } from './sequence.ts';
+import { sequence, progressContext, unverifiedGrant } from './sequence.ts';
 import { effectContext } from './effects.ts';
 import {
   agreements,
@@ -335,7 +335,8 @@ async function indexDay(model: Model, s: Save, signal?: AbortSignal): Promise<In
   const summary =
     index.summary.length <= 65 &&
     keys.length >= 3 &&
-    keys.filter((k) => visible.has(k)).length >= Math.max(3, keys.length * 0.42)
+    keys.filter((k) => visible.has(k)).length >= Math.max(3, keys.length * 0.42) &&
+    !unverifiedGrant(s, index.summary)
       ? index.summary
       : fallback;
   const source =

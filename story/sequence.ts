@@ -35,6 +35,29 @@ function placeAtEnd(s: Save, places: string[]) {
     });
 }
 const castNames = (s: Save) => s.book.cast.map((p) => p.split(/[,，：:（(、\s]/)[0]).filter(Boolean);
+
+// In a cast scene the quoted “我” in the action belongs to the guest.
+// Mentioning the correct authority is not proof of who received a permit.
+function someoneElsesRequest(quote: string, speaker: string | undefined, others: string[]) {
+  if (
+    speaker &&
+    /我的(?:假|调休|申请|请示|许可|通行|授权)|(?:给我|准我|我获|我请|我想请).{0,5}(?:批|假|许可|授权)/.test(
+      quote
+    )
+  )
+    return true;
+  return others.some((name) => {
+    const i = quote.indexOf(name);
+    if (i < 0) return false;
+    const tail = quote.slice(i + name.length);
+    return (
+      /^(?:提交|递交|提出|申请)?的(?:请假|假条|休假|申请|请示|许可|授权|通行证)/.test(tail) ||
+      /^(?:已|刚|终于|也)?(?:获准|获批|请了?假|休假)/.test(tail) ||
+      (/(?:获准|批准|准许|允许|同意|否决|驳回|批了|准了)$/.test(quote.slice(0, i)) &&
+        !/^(?:代|替|为)/.test(tail))
+    );
+  });
+}
 // The destination must be the object of the movement. Reading its name
 // on a sign, or watching another person enter, is not an arrival.
 function leadDid(s: Save, scene: Scene, place: string, current: string, remote: boolean) {
@@ -143,6 +166,7 @@ export function sequence(s: Save): Sequence | undefined {
     ];
   });
   const terms = [...grams(s.goal)].filter((g) => !topicNoise.test(g) && !permission.test(g));
+  const others = [...people, s.seed.player].filter((p) => p && p !== s.book.name && !authority.includes(p));
   let gate: Milestone | undefined, visit: Milestone | undefined, petition: Milestone | undefined;
   for (const t of s.turns) {
     if (weekOf(t.day) !== weekOf(s.day) || t.day > s.day || hidden.has(t.id)) continue;
@@ -154,11 +178,14 @@ export function sequence(s: Save): Sequence | undefined {
       (petition && t.day === petition.t.day) ||
       (/假/.test(s.goal) && /请假|假条|批了?假|准假|休假/.test(body));
     if (approval && relevant) {
+      const speaker =
+        !t.remote && action.includes('：“') ? people.find((p) => action.startsWith(p)) : undefined;
       for (const quote of body
         .split(/[。！\n]/)
         .map((q) => q.trim())
         .filter(Boolean)) {
         if (/^(?:你|玩家)(?!的)/.test(quote) || (s.seed.player && quote.startsWith(s.seed.player))) continue;
+        if (someoneElsesRequest(quote, action.includes(quote) ? speaker : undefined, others)) continue;
         if (
           authority.length &&
           !authority.some((p) => quote.includes(p)) &&
@@ -258,6 +285,14 @@ export function progressContext(seq?: Sequence) {
     ]),
     接下来: nextStep(seq),
   };
+}
+
+// A fluent summary can silently turn "we'll decide tomorrow" into a
+// decision today. In that case use the source titles for the index.
+export function unverifiedGrant(s: Save, summary: string) {
+  if (!/批准|获批|准假|获准|批了|许可|放行|授权|准许/.test(summary)) return false;
+  const path = sequence(s);
+  return !!path?.approval && (path.gate?.status !== 'granted' || path.gate.t.day !== s.day);
 }
 
 // An off-duty activity must not drag the planner through yesterday's

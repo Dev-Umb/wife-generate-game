@@ -14,6 +14,14 @@ const recovery =
 const incidental =
   /(?:眼前|那个|手中|手里|口袋|身上|柜台|身旁|刚才|然后|再也|随手|抬手|动作|轻轻|重新|一边|一下|这个|垃圾|桌上|那张|这张|伸手|东西|那只|那枚|转身|走到|我的|你的|一张|放下|回头|对面|拿起|角落)/g;
 
+// Intent is not disposal. Scope it to the predicate so that
+// “我想了想，还是把它撕掉了” keeps the completed action.
+function proposed(sentence: string, index: number) {
+  return /(?:(?<![梦理幻感])想(?!了想|好|通|起|到|明白)|考虑|打算|恨不得|正要|不忍|舍不得|差一点)(?:要|过|过要)?(?:亲自|亲手|立刻|直接|偷偷|干脆)?(?:[把将][^，,；。！?？]{1,16})?$/.test(
+    sentence.slice(0, index)
+  );
+}
+
 function events(s: Save) {
   const hidden = hiddenSources(s);
   return s.turns
@@ -26,7 +34,7 @@ function events(s: Save) {
       ].flatMap(([who, text]) =>
         statements(text).flatMap((sentence) => {
           const ix = sentence.search(transfer);
-          if (ix < 0 || unreal.test(sentence.slice(0, ix + 2))) return [];
+          if (ix < 0 || proposed(sentence, ix) || unreal.test(sentence.slice(0, ix + 2))) return [];
           // The noun often lives in the previous clause, e.g. “她将信折好，
           // 寄给编辑。” Keep adjacent words, never splice a new quote.
           const part = sentence.slice(Math.max(0, ix - 80), ix + 60);
@@ -132,7 +140,8 @@ export async function objectIssue(model: Model, s: Save, c: Command, p: Scene, s
   const handsBack = (v: string) =>
     statements(v).some((sentence) => {
       const i = sentence.search(/还给|交还给?|归还给?|递还给?|送回给?/);
-      if (i < 0 || unreal.test(sentence.slice(0, i + 2)) || /[?？]/.test(sentence)) return false;
+      if (i < 0 || proposed(sentence, i) || unreal.test(sentence.slice(0, i + 2)) || /[?？]/.test(sentence))
+        return false;
       const recipient = sentence.slice(i).replace(/^(?:还给|交还给?|归还给?|递还给?|送回给?)了?/, '');
       return (
         (recipient.startsWith(s.book.name) || /^[她他](?:[，。！、,!.；\s]|$)/.test(recipient)) &&
