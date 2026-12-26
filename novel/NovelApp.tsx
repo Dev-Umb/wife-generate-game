@@ -57,6 +57,16 @@ interface ShelfProps {
 // Fixed local archives only. The query string cannot supply a file or URL.
 const readings = [
   {
+    key: 'dragon',
+    cover: '/art/cover-dragon.webp',
+    title: '请走旅客通道',
+    chapter: '不用再找由头',
+    label: '翻开绯罗与顾芒的实玩',
+    caption: '绯罗 × 顾芒　·　31 幕',
+    detail: '她给别人盖了十年章，头一回自己过桥当游客。我打赌输了，得戴着一顶缀满樱桃的黄帽子回家。',
+    file: new URL('../docs/playthrough/dragon-other.afterseven.json', import.meta.url),
+  },
+  {
     key: 'monster',
     cover: '/art/cover-monster.webp',
     title: '请小声毁灭地球',
@@ -146,10 +156,10 @@ function Shelf({
   const [removing, ask] = useState<Save>();
   const [deleting, askDiscard] = useState<Draft>();
   const [backingUp, confirm] = useState<Save>();
-  const [playback, show] = useState<Save>();
+  const [playback, show] = useState<{ s: Save; start?: number }>();
   const file = useRef<HTMLInputElement>(null);
   const { run } = useGame();
-  const sample = (entry: (typeof readings)[number], restart = false) =>
+  const sample = (entry: (typeof readings)[number], restart = false, scene = 1) =>
     run('翻开实玩存档…', async (signal) => {
       const { restoreArchive } = await import('../services/archive.ts');
       const response = await fetch(entry.file, { signal });
@@ -157,7 +167,7 @@ function Shelf({
       const s = restoreArchive(await response.text());
       signal.throwIfAborted();
       if (restart) edit(s);
-      else show(s);
+      else show({ s, start: scene >= 1 && scene <= s.turns.length ? scene - 1 : 0 });
     });
   useEffect(() => {
     const entry = readingByLink();
@@ -169,9 +179,11 @@ function Shelf({
     queueMicrotask(() => {
       if (!active) return;
       const url = new URL(window.location.href);
+      const scene = url.searchParams.get('scene') || '';
       url.searchParams.delete('read');
+      url.searchParams.delete('scene');
       window.history.replaceState(window.history.state, '', url);
-      void sample(entry);
+      void sample(entry, false, /^\d+$/.test(scene) ? Number(scene) : 1);
     });
     return () => {
       active = false;
@@ -206,7 +218,7 @@ function Shelf({
       signal.throwIfAborted();
       load(records.filter((g) => g.waifu && g.chatHistory));
     });
-  if (playback) return <Playback s={playback} restore={restore} close={() => show(undefined)} />;
+  if (playback) return <Playback {...playback} restore={restore} close={() => show(undefined)} />;
   return (
     <Panel
       title={legacy ? '从原版续写' : '我的书架'}
@@ -296,7 +308,7 @@ function Shelf({
                 <ChevronRight />
               </button>
               <div className="actions minor">
-                <button className="bare" onClick={() => show(s)}>
+                <button className="bare" onClick={() => show({ s })}>
                   <BookOpen />
                   逐幕回看
                 </button>

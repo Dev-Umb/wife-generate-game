@@ -10,8 +10,18 @@ import { Stage } from './Stage.tsx';
 
 /** Pure playback. Loading and paging do not write to the shelf, request a
  * completion or mark a memory as recalled. Branch creation is opt-in. */
-export function Playback({ s, restore, close }: { s: Save; restore: Amend; close: () => void }) {
-  const [index, seek] = useState(0);
+export function Playback({
+  s,
+  start = 0,
+  restore,
+  close,
+}: {
+  s: Save;
+  start?: number;
+  restore: Amend;
+  close: () => void;
+}) {
+  const [index, seek] = useState(start);
   const dialog = useRef<HTMLDialogElement>(null);
   const { motion, run } = useGame();
   const t = s.turns[index];

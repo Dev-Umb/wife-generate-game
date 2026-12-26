@@ -1,11 +1,38 @@
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
+import { restoreArchive } from '../services/archive.ts';
+import { forkAt } from '../services/novelStore.ts';
 import assert from 'node:assert/strict';
 import { append, fresh, proposal } from './fixtures.ts';
 import { testimony } from '../story/testimony.ts';
 import { asksForEvent, moments } from '../story/recollection.ts';
-import { hiddenSources, rememberTurn } from '../story/memory.ts';
+import { hiddenSources, rememberTurn, settlement, visibleTurns } from '../story/memory.ts';
 import { command, lastTurn, type Save } from '../story/types.ts';
 import { exchangeFor } from '../story/exchanges.ts';
+
+test('the second bridge run reopens different sources for the name, guess and actual shutter call', () => {
+  const s = restoreArchive(readFileSync(new URL('./data/dragon-other-day8.json', import.meta.url), 'utf8'));
+  const at = (n: number) => s.turns[n - 1];
+  const before = (n: number) => forkAt(s, at(n - 1).id);
+  const addresses = (n: number) =>
+    at(n).recalled.map((id) => s.turns.findIndex((t) => 'scene:' + t.id === id) + 1);
+  assert.match(at(11).text, /雪豹/);
+  assert.doesNotMatch(JSON.stringify(visibleTurns(before(15))), /雪豹/);
+  const ask = (n: number) => command('talk', at(n).text);
+  assert.deepEqual(testimony(before(33), ask(33)).exact, ['打烊前的雪豹']);
+  assert.deepEqual(addresses(33), [15, 14]);
+  assert.deepEqual(testimony(before(34), ask(34)).exact, ['请出示证件']);
+  assert.deepEqual(addresses(34), [14]);
+  assert.deepEqual(testimony(before(35), ask(35)).exact, []);
+  assert.ok(moments(before(35), at(35).text).some((t) => t.id === at(13).id));
+  assert.deepEqual(addresses(35), [13]);
+  assert.match(at(35).scene.line, /证件过期了/);
+  const market = before(21);
+  assert.deepEqual(settlement(market)?.scene.goalSources, [at(17).id, at(19).id]);
+  assert.equal(settlement(before(20)), undefined);
+  market.episodes.find((e) => e.id === 'scene:' + at(17).id)!.suppressed = true;
+  assert.equal(settlement(market), undefined);
+});
 
 function add(s: Save, text: string, line: string) {
   append(s, command('talk', text), proposal({ action: '', line }));
