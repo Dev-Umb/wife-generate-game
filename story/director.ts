@@ -30,7 +30,7 @@ import {
   repeatsResolution,
 } from './timeline.ts';
 import { boundaries } from './commitments.ts';
-import { objectHistory } from './objects.ts';
+import { objectHistory, openingRelation } from './objects.ts';
 import { carried } from './inventory.ts';
 import { excludedTopic, limitsIssue, prerequisite, witnesses } from './constraints.ts';
 import { proxyRequest } from './calendar.ts';
@@ -222,7 +222,7 @@ export function canon(s: Save, resting: string[] = []) {
     生活里的牵挂: currentInterests(s) || undefined,
     这些变化优先于开场设定: lifeEvents(s),
     玩家: [p.player, p.playerRole],
-    初始关系: b.relation,
+    初始关系: openingRelation(s),
     配角: b.cast,
     本章目标: s.goal,
     分步进展: !done ? progressContext(sequence(s)) : undefined,

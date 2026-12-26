@@ -251,7 +251,7 @@ export function recollectionDay(s: Save, query: string) {
   if (/大前天/.test(text)) return s.day - 3;
   if (/前天|前晚/.test(text)) return s.day - 2;
   if (/昨天|昨晚|昨夜/.test(text)) return s.day - 1;
-  if (/最初|初见|第一次见|刚认识/.test(text)) return 1;
+  if (/最初|初见|第一次见|刚认识|(?:^|[，,。！？“「『‘"])头一[天日]/.test(text)) return 1;
   return undefined;
 }
 

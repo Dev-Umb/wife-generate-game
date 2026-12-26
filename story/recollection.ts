@@ -21,6 +21,16 @@ const asksPastGuess = (text: string) =>
     text
   );
 
+// A yes/no question about a past transaction may have no question word.
+// Keep invitations, proposed transactions and requests for advice out.
+export function asksCompletion(text: string) {
+  const q = focusedQuestion(text);
+  if (/明[天日早晚]|以后|下次|回头|能不能|愿不愿意|不如|可否/.test(q)) return false;
+  return /([还付寄交送收买退卖借领拿看来到做用签去]|答应)没(?:有)?\1|有没有(?:把|将|[还付寄交送收买退卖借领拿看来到做用签去]|答应)|(?:还给|付清|收到|归还|寄出|交还|卖掉|买到|签收|还了|还过).{0,10}(?:吗|没|没有)[?？]/u.test(
+    q
+  );
+}
+
 /** Reserve the small answer context for questions about joint experience.
  * “昨天我去了海边。今天去不去？” still needs an actual decision. */
 export function asksForEvent(s: Save, c: Command) {
@@ -55,9 +65,10 @@ export function asksForEvent(s: Save, c: Command) {
       date !== undefined ||
       !!namingSubject(q) ||
       /(?:那天|那次|那回).*那句/.test(q)) &&
-    /为(?:了)?什么|为啥|怎么|谁|什么|哪个|哪件|哪种|哪样|哪里|哪儿|多少|哪一个|如何|哪句话|什么事|哪一|叫啥|几排|几号|几点|哪个座|第几|几次|哪天|多久/.test(
-      q
-    ) &&
+    (asksCompletion(q) ||
+      /为(?:了)?什么|为啥|怎么|谁|什么|哪个|哪件|哪种|哪样|哪里|哪儿|多少|哪一个|如何|哪句话|什么事|哪一|叫啥|几排|几号|几点|哪个座|第几|几次|哪天|多久/.test(
+        q
+      )) &&
     /[?？]|还记得|来着|记不记得|记得吗|忘了/.test(q)
   );
 }
@@ -553,6 +564,9 @@ async function readMoments(
               ...parts(t, speaker),
             })),
             现在问: two ? focus : focusedQuestion(c.text),
+            核实结果: asksCompletion(c.text)
+              ? '从当时的现场和原话判断做没做。分清旧事和后来另一笔，打算不能证明发生。回答要带上当时的关键原话，不能以新近的说法倒推过去。没有依据不要编。'
+              : undefined,
             需要答复: two
               ? '有两个问题。逐项按提示编号找最直接的证据，再合成一句话。问当时猜什么就摘猜想本身。问其实是什么就找后来的揭晓，看双方的原话。'
               : '直接回答，只说有据可查的部分。有人当场改口时，分清先前的提议和最后实际说的，不能只看引号。同一句问了对象和动作时，摘出包含双方信息的连续短语，回答两者。',

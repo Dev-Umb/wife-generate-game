@@ -2,6 +2,7 @@ import { isMuted, visibleTurns, grams, formerChapters, availableMemories } from 
 import { activePlan, restingTopics, openingContext } from './attention.ts';
 import { settlement, changesSubject, stepsBack } from './continuity.ts';
 import { skipsTime } from './timeline.ts';
+import { openingRelation } from './objects.ts';
 import { dayOf, timeOf, weekOf, type Save, type Scene, type Command } from './types.ts';
 import { solo, travelInProse } from './commands.ts';
 import { stage, departures } from './setting.ts';
@@ -308,7 +309,7 @@ export function agencyContext(s: Save, c: Command) {
   return {
     主角本人: [s.book.name, s.book.identity, s.book.voice, s.seed.persona],
     玩家本人: [s.seed.player || '你', s.seed.playerRole],
-    人际关系: s.book.relation,
+    人际关系: openingRelation(s),
     世界与界限: [s.book.world, s.seed.world, s.book.law, s.seed.rules, s.seed.limits],
     故事基调: s.seed.tone || undefined,
     开篇背景以此后互动为准:

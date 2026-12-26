@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { command } from '../story/types.ts';
-import { objectHistory, objectIssue } from '../story/objects.ts';
+import { objectHistory, objectIssue, openingRelation } from '../story/objects.ts';
+import { asksForEvent, moments } from '../story/recollection.ts';
 import { outOfFrame } from '../story/setting.ts';
 import { rememberTurn } from '../story/memory.ts';
 import { append, fake, fresh, proposal } from './fixtures.ts';
@@ -145,4 +146,45 @@ test('travelling across town is not a local interaction', () => {
     assert.equal(outOfFrame(s, action), true);
   assert.equal(outOfFrame(s, '她想起了那天骑车拐进旧书店的事。'), false);
   assert.equal(outOfFrame(s, '她朝码头的方向喊了一声。'), false);
+});
+
+test('a spoken return beside the witnessed gesture updates an initial loan without giving the player an item', () => {
+  const s = fresh();
+  const opening = (s.book.relation = '隔着窗台的邻居未央借了我的白瓷杯。');
+  const action = '未央把白瓷杯搁在窗台上，杯底压了张干花。';
+  const line = '杯子还你。托你的福。';
+  append(s, command('begin'), proposal({ line, action }));
+  const t = s.turns[0];
+  const ep = rememberTurn(t);
+  s.episodes.push(ep);
+  for (const variant of ['我下次把杯子还你。', '杯子还你吗？', '杯子还你拿。', '先不还你。', '我会还你。']) {
+    t.scene.line = variant;
+    assert.equal(openingRelation(s), opening);
+    assert.equal(objectHistory(s), undefined);
+  }
+  t.scene.line = '手套还你。';
+  t.scene.action = '未央把手套搁在窗台上。';
+  assert.equal(openingRelation(s), opening);
+  t.scene.line = line;
+  t.scene.action = '未央拿着白瓷杯，顺手把手套放在窗台上。';
+  assert.equal(openingRelation(s), opening);
+  t.scene.action = action;
+  assert.match(openingRelation(s), /把白瓷杯搁在窗台上/);
+  assert.match(openingRelation(s), /杯子还你/);
+  assert.equal(s.book.relation, opening);
+  assert.equal(s.items.length, 0);
+  assert.deepEqual(objectHistory(s)?.原话, [[1, '未央', '杯子还你。']]);
+  s.day = 5;
+  append(s, command('talk', '我把一小杯冰水送给她。'), proposal({ line: '这杯水真凉。' }));
+  const q = command('talk', '“头一天你借的旧杯子，那会儿到底还没还我？”');
+  assert.ok(asksForEvent(s, q));
+  assert.deepEqual(
+    moments(s, q.text).map((t) => t.day),
+    [1]
+  );
+  assert.ok(!asksForEvent(s, command('talk', '昨天借的杯子，明天能不能还给我？')));
+  ep.suppressed = true;
+  assert.equal(openingRelation(s), opening);
+  assert.deepEqual(moments(s, q.text), []);
+  assert.doesNotMatch(JSON.stringify(objectHistory(s)) || '', /杯子还你/);
 });

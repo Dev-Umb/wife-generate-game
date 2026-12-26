@@ -51,7 +51,7 @@ import {
   keepsakeIssue,
 } from './evidence.ts';
 import { testimony, missingAnswer, recallLine, disputesScene } from './testimony.ts';
-import { asksForEvent, recallEvent, missingMemory } from './recollection.ts';
+import { asksCompletion, asksForEvent, recallEvent, missingMemory } from './recollection.ts';
 import {
   carryTimeCut,
   elapsedDirection,
@@ -80,7 +80,7 @@ import {
 } from './commands.ts';
 import { limitsIssue, prerequisite } from './constraints.ts';
 import { playerOptions } from './options.ts';
-import { objectIssue } from './objects.ts';
+import { objectIssue, openingRelation } from './objects.ts';
 import { carried, receive, disputedItem } from './inventory.ts';
 import {
   separateSpeech,
@@ -647,7 +647,7 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
       世界与法则: [s.seed.world, s.book.law, s.seed.rules, s.seed.limits],
       日期: [s.day, timeOf(s.period)],
       玩家选的地点: s.location,
-      原有关系: s.book.relation,
+      原有关系: openingRelation(s),
       上周结尾: previous.上章余波.at(-1)?.当周最后一幕以此为准,
       仍有效的约定按当时日期理解: previous.仍有效的玩家约定或限制,
       这周独立的新愿望: s.goal,
@@ -682,7 +682,7 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
       世界规则: [s.seed.world, s.seed.rules, s.book.law],
       人物: [s.book.name, s.book.voice, s.seed.persona, s.seed.tone],
       玩家: prior.玩家,
-      关系: s.book.relation,
+      关系: openingRelation(s),
       近期相处给她的感受只作参考: impressions,
       边界: [s.seed.limits, prior.明确不可公开, prior.仍有效的玩家约定或限制],
       本章已经落定: done ? [done.scene.goalStatus, done.scene.goalProof] : undefined,
@@ -715,7 +715,7 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
     task.data = {
       她: [s.book.name, s.book.identity, s.book.voice],
       玩家: [s.seed.player, s.seed.playerRole],
-      两人: s.book.relation,
+      两人: openingRelation(s),
       近期相处给她的感受只作参考: invite ? impressions : undefined,
       世界: [s.book.world, s.book.law, s.seed.rules, s.seed.limits],
       基调: s.seed.tone,
@@ -1002,7 +1002,8 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
     const gap =
       !precise &&
       !event &&
-      /记得|记不记|上次|当时|来着|我.{0,16}(?:说|写|画|取|叫|养|约|答应|起名)/.test(c.text)
+      (asksCompletion(c.text) ||
+        /记得|记不记|上次|当时|来着|我.{0,16}(?:说|写|画|取|叫|养|约|答应|起名)/.test(c.text))
         ? await missingMemory(model, s, spoken, signal)
         : undefined;
     const reply = precise ? await recallLine(model, s, spoken, facts, signal) : (event?.reply ?? gap?.reply);
@@ -1359,7 +1360,7 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
             只有本人能决定的事:
               '用一个不借助物件的小动作和一句话改变相处方式。只演出现在，严禁复述昨天或昨天的工作。让玩家能接话，不能替玩家发言或移动玩家。',
             另一人: s.seed.player,
-            关系: s.book.relation,
+            关系: openingRelation(s),
             当前场合: [s.remote ? '只能传讯' : s.location, timeOf(s.period)],
             世界与约束: [s.book.world, s.book.law, s.seed.rules, s.seed.limits],
             边界: leisure.约定和界限,

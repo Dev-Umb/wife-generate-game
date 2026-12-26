@@ -1,7 +1,7 @@
 import { grams, hiddenSources, norm, statements } from './memory.ts';
 import { carried } from './inventory.ts';
 import type { Model } from './model.ts';
-import type { Save, Command, Scene } from './types.ts';
+import type { Save, Command, Scene, Turn } from './types.ts';
 
 // A candidate index, not an inventory mutation. Losing sight of something
 // does not prove it was destroyed. The decision still needs two excerpts.
@@ -22,6 +22,60 @@ function proposed(sentence: string, index: number) {
   );
 }
 
+// “钥匙还你。” can close a loan even if the item is set down
+// between the two of them. Pair the utterance with the visible action.
+// This is evidence for the writer, not an item spawned in the backpack.
+function handback(t: Turn) {
+  if (t.remote || !/还(?:给)?你/.test(t.scene.line)) return;
+  for (const words of statements(t.scene.line)) {
+    const name = words.match(/^([^。！？?，,]{1,18}?)还(?:给)?你(?:了)?[。！!]?$/u)?.[1];
+    if (
+      !name ||
+      unreal.test(words) ||
+      /明早|明晚|改天|回头|过会|晚点|迟点|以后|再还|先不|还没|等|想|能|会|[了再]就/.test(words)
+    )
+      continue;
+    const object = name.replace(/^(?:我|把|将|这|那|你的|借的|先|就)+/, '');
+    if (!object) continue;
+    const terms = grams(object);
+    // A colloquial noun can add 子 to the head of a longer compound.
+    // Only use that shorter stem inside this same witnessed gesture.
+    const stem = object.length === 2 && object.endsWith('子') ? object[0] : object;
+    const gesture = statements(t.scene.action)
+      .flatMap((v) => v.split(/[，,；;]/))
+      .find(
+        (x) =>
+          !unreal.test(x) &&
+          !/要把|收回|拿回|没接|没收|退回|别过|藏回/.test(x) &&
+          /[递交搁摆放顿塞推拍摊送还][了回在上到下给进入来向过]/.test(x) &&
+          (x.includes(stem) || [...terms].some((w) => x.includes(w)))
+      );
+    if (gesture) return { words, gesture, object, stem };
+  }
+}
+
+/** Keep dated evidence beside the starting relationship. Do not delete
+ * a player's authored premise or infer repayment of any later loans. */
+export function openingRelation(s: Save) {
+  const start = s.book.relation;
+  if (!/欠|借|代管|保管/.test(start)) return start;
+  const hidden = hiddenSources(s);
+  const terms = grams(start);
+  const paid = s.turns
+    .flatMap((t) => {
+      if (hidden.has(t.id)) return [];
+      const back = handback(t);
+      // Overlapping character names and locations say nothing about which
+      // loan was closed. Require the object itself in the original premise.
+      if (!back || !(start.includes(back.stem) || [...terms].some((w) => back.object.includes(w)))) return [];
+      return ['第' + t.day + '天，现场「' + back.gesture + '」，' + s.book.name + '说「' + back.words + '」'];
+    })
+    .slice(-3);
+  return paid.length
+    ? start + '（以上仅指开场。' + paid.join(' ') + '。已交还的旧物不再欠。新借用需要另一处原文。）'
+    : start;
+}
+
 function events(s: Save) {
   const hidden = hiddenSources(s);
   return s.turns
@@ -33,6 +87,8 @@ function events(s: Save) {
         [s.book.name, t.scene.line],
       ].flatMap(([who, text]) =>
         statements(text).flatMap((sentence) => {
+          if (who === s.book.name && sentence.includes('还你') && handback(t)?.words === sentence)
+            return [{ id: t.id, day: t.day, who, part: sentence }];
           const ix = sentence.search(transfer);
           if (ix < 0 || proposed(sentence, ix) || unreal.test(sentence.slice(0, ix + 2))) return [];
           // The noun often lives in the previous clause, e.g. “她将信折好，
@@ -95,7 +151,7 @@ export async function objectIssue(model: Model, s: Save, c: Command, p: Scene, s
       temperature: 0.05,
       maxTokens: 155,
       instruction:
-        '先找到旧记录和本幕都提到的物品，摘出本幕对它做了什么，最后核实去向。旧记录里若已丢弃、交给别人、用完或销毁，本幕却在未取回、没有替代物时继续实际操作那一件，选 same。省略修饰词、物品换了用途、和另一个道具一起用，仍然是原物。不能假设取回或默认多出一件。旁白和角色对白中声称的实际使用都算。仅仅提起、回忆、遗憾或否认使用选 memory。有明确取回选 returned。原文明说新买、另有一件、不同物品或接收方使用才选 other。未处置、假设、指代不清选 unknown。',
+        '先找到旧记录和本幕都提到的物品，摘出本幕对它做了什么，最后核实去向。旧记录里若已丢弃、交给别人、用完或销毁，本幕却在未取回、没有替代物时继续实际操作那一件，选 same。当面已归还却又说仍欠着同一件也选 same。省略修饰词、物品换了用途、和另一个道具一起用，仍然是原物。不能假设取回或默认多出一件。旁白和角色对白中声称的实际使用都算。仅仅提起、回忆、遗憾或否认使用选 memory。有明确取回选 returned。原文明说新买、另有一件、不同物品或接收方使用才选 other。未处置、假设、指代不清选 unknown。',
       data: {
         角色: s.book.name,
         玩家: s.seed.player,
