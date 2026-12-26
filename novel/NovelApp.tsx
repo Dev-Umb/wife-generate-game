@@ -67,6 +67,17 @@ const readings = [
     file: new URL('../docs/playthrough/dragon-other.afterseven.json', import.meta.url),
   },
   {
+    key: 'cinema',
+    cover: '/art/cover-cinema.webp',
+    title: '夏末留座',
+    chapter: '散场后绕点远路',
+    label: '翻开许汐与阿澄的实玩',
+    caption: '许汐 × 阿澄　·　30 幕',
+    detail:
+      '她在白帆影院放电影，想做一回普通观众。散场后，我问能不能在她放片时向她挥手。她说不行，得盯紧胶片。',
+    file: new URL('../docs/playthrough/cinema.afterseven.json', import.meta.url),
+  },
+  {
     key: 'monster',
     cover: '/art/cover-monster.webp',
     title: '请小声毁灭地球',
@@ -530,7 +541,7 @@ export function NovelApp() {
   const [shelf, list] = useState(() => !!readingByLink());
   const [busy, status] = useState('');
   const lock = useRef<AbortController | null>(null);
-  const [error, say] = useState<{ message: string; retry?: () => void }>();
+  const [error, say] = useState<{ message: string; stage?: string; retry?: () => void }>();
   const fail = (e: unknown) => say({ message: e instanceof Error ? e.message : '操作未完成，请重试' });
   useEffect(() => {
     let active = true;
@@ -557,10 +568,14 @@ export function NovelApp() {
     if (lock.current) return false;
     const ctl = new AbortController();
     lock.current = ctl;
+    let stage = label;
     status(label);
     try {
       await job(ctl.signal, (newLabel) => {
-        if (!ctl.signal.aborted) status(newLabel);
+        if (!ctl.signal.aborted) {
+          stage = newLabel;
+          status(newLabel);
+        }
       });
       return !ctl.signal.aborted;
     } catch (e) {
@@ -569,6 +584,7 @@ export function NovelApp() {
         if (retryable && e instanceof TemporaryModelError) {
           say({
             message: e.message,
+            stage: stage.replace(/[….]+$/u, ''),
             retry: () => {
               say(undefined);
               void run(label, job, true);
@@ -727,11 +743,12 @@ export function NovelApp() {
             </>
           }
         >
+          {error.stage && <p>进度停在「{error.stage}」</p>}
           <p role="alert">{error.message}</p>
           {error.retry && (
             <p className="hint">
               {prefs.text.provider === 'aimon' ? '重试会沿用这次已经收到的相同回复。' : ''}
-              新的请求可能计费。返回后仍可修改行动。
+              新的请求可能计费。返回后可以修改输入。
             </p>
           )}
         </Panel>

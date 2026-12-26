@@ -8,10 +8,12 @@ import {
   times,
   type Book,
   type Expressions,
+  type Progress,
   type Save,
   type Seed,
 } from '../story/types.ts';
-import { createModel } from '../story/model.ts';
+import type { Model } from '../story/model.ts';
+import { turnModels } from '../story/retry.ts';
 import { createBook } from '../story/director.ts';
 import { newSave, play } from '../story/engine.ts';
 import { artist, paper } from '../services/illustration.ts';
@@ -250,16 +252,32 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
       }
     );
   }, [art, manuscript, writer]);
+  // A retry belongs to this click and its exact manuscript. Going back
+  // to edit or asking for a different world creates a fresh attempt.
+  const step = (
+    label: string,
+    job: (model: Model, signal: AbortSignal, progress: Progress) => Promise<void>
+  ) => {
+    const models = turnModels(text);
+    return run(
+      label,
+      async (signal, progress) => {
+        await job(models.attempt(), signal, progress);
+        models.clear();
+      },
+      true
+    );
+  };
   const submit = () =>
-    run('构思人物与世界…', async (signal) => {
+    step('构思人物与世界…', async (model, signal) => {
       const data = cleanSeed(seed);
-      const next = await createBook(createModel(text), data, signal);
+      const next = await createBook(model, data, signal);
       signal.throwIfAborted();
       take(next);
       preview(next);
     });
   const begin = () =>
-    run('揭开第一幕…', async (signal, progress) => {
+    step('揭开第一幕…', async (model, signal, progress) => {
       if (!book || !generated) return;
       const source = cleanSeed(seed);
       const ready: Book = {
@@ -303,10 +321,7 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
         state.frames['place:' + state.location] = ground;
         state.background = '';
       }
-      await open(
-        await play(state, command('begin'), createModel(text), progress, signal, { suggestions }),
-        signal
-      );
+      await open(await play(state, command('begin'), model, progress, signal, { suggestions }), signal);
       try {
         await writer.finish();
       } catch {

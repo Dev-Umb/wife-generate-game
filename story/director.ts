@@ -1,6 +1,7 @@
 import { list, FormatError, type Model, type Task } from './model.ts';
 import { estimateTokens } from './context.ts';
 import { asksForEvent } from './recollection.ts';
+import { visibleReceipt } from './fulfillment.ts';
 import { inVoice } from './reference.ts';
 import {
   dayTurns,
@@ -245,7 +246,12 @@ export function canon(s: Save, resting: string[] = []) {
     她曾说过的安排只作意向: herPlans(s),
     明确不可公开: boundaries(s),
     已结束的约定: s.threads
-      .filter((t) => t.state !== 'open' && !isMuted(s, t.source))
+      .filter(
+        (t) =>
+          t.state !== 'open' &&
+          !isMuted(s, t.source) &&
+          (t.state !== 'resolved' || !t.resolution || visibleReceipt(s, t))
+      )
       .slice(-6)
       .map((t) => [t.text, t.state, t.resolution]),
     随身物品: carried(s)

@@ -85,6 +85,8 @@ await ctx.route('**/*', async (route) => {
     console.log('request', name, d.改稿要求 || d.草稿作废原因 || '');
   }
   requested.push({ name, payload });
+  if (name === 'world' && mode === 'world-fail')
+    return route.fulfill({ status: 502, headers, json: { error: 'offline' } });
   let out = canned[name];
   if (mode === 'slow-hints' && name === 'options') {
     mode = 'ok';
@@ -180,9 +182,25 @@ try {
   await page.keyboard.press('Escape');
   await dialog('我的书架').waitFor();
   const covers = page.locator('.reading-cover');
-  assert.equal(await covers.count(), 8);
+  assert.equal(await covers.count(), 9);
   await covers.evaluateAll((imgs) => Promise.all(imgs.map((img) => img.decode())));
-  await screenshot('eight');
+  await screenshot('nine');
+  await click('翻开许汐与阿澄的实玩');
+  const screening = dialog('逐幕回看');
+  await screening.waitFor();
+  assert.match(await screening.innerText(), /夏末留座/);
+  await page.getByLabel('跳到某一天').selectOption('3');
+  assert.match(await screening.innerText(), /头回正经坐台下/);
+  await click('下一幕');
+  assert.match(await screening.innerText(), /从头看到尾/);
+  await page.getByLabel('跳到某一天').selectOption('4');
+  await screening.locator('.land').evaluate((el) => el.decode());
+  await screening.locator('.hero img').evaluate((el) => el.decode());
+  assert.match(await screening.innerText(), /洗化的薄荷糖/);
+  await screenshot('cinema-beach');
+  await click('返回书架');
+  assert.equal(requested.length, 0);
+  assert.equal((await db()).length, 0);
   await close();
   await page.goto(origin + '/?read=dragon&scene=13');
   const voyage = dialog('逐幕回看');
@@ -344,7 +362,15 @@ try {
   await page.getByLabel('工作以外的生活').fill('下雨天喜欢和邻居比跳格子。');
   await click('世界');
   await page.getByLabel('其他地点').fill('老礼堂\n东侧门厅\n斜坡上的菜场');
+  mode = 'world-fail';
   await click('生成设定');
+  await dialog('这一步没完成')
+    .getByText(/进度停在「构思人物与世界」/)
+    .waitFor();
+  assert.equal((await db()).length, 0);
+  assert.equal(await page.getByLabel('其他地点').inputValue(), '老礼堂\n东侧门厅\n斜坡上的菜场');
+  mode = 'ok';
+  await click('重试这一步');
   await page.getByLabel('篇名').fill('在这里等我');
   await click('立绘与背景');
   await click('故事背景');
@@ -365,7 +391,16 @@ try {
   assert.equal(await openingOnly.isChecked(), true);
   await close();
   assert.equal(requested.length, beforeReload);
+  mode = 'fail';
   await click('进入第一天');
+  await dialog('这一步没完成')
+    .getByText(/进度停在/)
+    .waitFor();
+  assert.equal((await db()).length, 0);
+  assert.equal(await page.getByLabel('篇名').inputValue(), '在这里等我');
+  await screenshot('opening-retry');
+  mode = 'ok';
+  await click('重试这一步');
   await free().waitFor();
   const [firstBook] = await db();
   assert.equal(firstBook.seed.reference, '她');
@@ -906,6 +941,47 @@ try {
   await page.getByLabel('只看整日索引和前篇').check();
   assert.ok(!(await filter.isChecked()));
   assert.ok((await sources.count()) >= 3);
+  await close();
+  await page.goto(origin + '/?read=cinema&scene=12');
+  await dialog('逐幕回看').waitFor();
+  await click('从这里续写');
+  await idle();
+  await readDay(5);
+  await click('手账');
+  await click('角色私记');
+  const diaryQuote = page.getByText('写这篇之前说过的话', { exact: true });
+  assert.equal(await diaryQuote.count(), 0);
+  await click('进入幕后');
+  const fourth = page.locator('.entry .index').filter({ hasText: /第 04 日/ });
+  await fourth.click();
+  await diaryQuote.click();
+  assert.match(await page.locator('.entry details[open]').innerText(), /先敲两下你那扇小窗/);
+  await fits();
+  await screenshot('diary-source');
+  await close();
+  await click('故事菜单');
+  await click('打开书架');
+  await dialog('我的书架').waitFor();
+  await page.getByLabel('存档备份文件').setInputFiles(path.resolve('tests/data/cinema-day8.json'));
+  await idle();
+  await readDay(8);
+  await click('探索');
+  await click('约定');
+  const purchase = page.locator('.entry').filter({ hasText: '我替咱俩买票。' });
+  await purchase.locator('summary').click();
+  assert.match(await purchase.innerText(), /付清票钱/);
+  await fits();
+  await screenshot('promise-source');
+  await purchase.getByRole('button', { name: '恢复有效' }).click();
+  await idle();
+  assert.equal(await purchase.locator('summary').count(), 0);
+  await close();
+  await page.reload();
+  await click(/继续故事/);
+  await free().waitFor();
+  await click('探索');
+  await click('约定');
+  assert.equal(await purchase.getByRole('button', { name: '取消约定' }).count(), 1);
   assert.equal(requested.length, callsBeforeImport);
   assert.deepEqual(errors, []);
   console.log(

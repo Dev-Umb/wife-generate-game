@@ -7,7 +7,7 @@ import type { Save, Turn } from './types.ts';
 export function namingSubject(text: string) {
   const candidate =
     text.match(
-      /(?:给|为)([\p{Script=Han}]{2,14}?)(?:起|取|想|编|选|改)(?:过|的|了|好|了个|了一个)?(?:个|什么|的那个|的什么)?(?:名|外号|绰号)/u
+      /(?:给|为|替)([\p{Script=Han}]{2,14}?)(?:起|取|想|编|选|改)(?:过|的|了|好|了个|了一个)?(?:个|什么|的那个|的什么)?(?:名|外号|绰号)/u
     )?.[1] ??
     text.match(
       /(?:养|收养|领养|捡到|救|捡|带回)(?:过|了)?的(?:那|这)?(?:[一两])?[只个条头匹位]?([\p{Script=Han}]{2,8}?)(?:的名字|叫(?:什么|啥)|取名)/u
@@ -31,6 +31,16 @@ export function namingSubject(text: string) {
   )
     return;
   return name;
+}
+
+/** “你替它取过什么名” asks who coined the name. Merely repeating
+ * someone else's answer later doesn't turn the speaker into its author. */
+export function roleNamingSubject(text: string) {
+  if (/猜|要不要|帮我|不如|要不|重新|再给|想请|能不能|愿意|改成|更正/.test(text)) return;
+  const phrase = text.match(
+    /你(?:那天|当时|亲自|上周|之前|昨天|先前|上次|曾经)*(?:为|替|给)[\p{Script=Han}]{2,14}?(?:起|取|编|想|选)(?:的|过|了)(?:个|什么|的什么|的那个|一个)?(?:名字?|绰号|外号)/u
+  );
+  if (phrase) return namingSubject(phrase[0]);
 }
 
 /** A question may identify an object, but only a later disclosure can
@@ -94,7 +104,7 @@ export function nameExchanges(s: Save, hidden: Set<string>) {
 export function exchangeFor(s: Save, hidden: Set<string>, query: string, day?: number) {
   // An invitation to guess (or to recall a past guess) has a different
   // answer from the title subsequently disclosed by the player.
-  if (/你.{0,10}猜|猜猜|猜过|猜的/.test(query)) return;
+  if (/你.{0,10}猜|猜猜|猜过|猜的/.test(query) || roleNamingSubject(query)) return;
   const subject = namingSubject(query);
   const links = nameExchanges(s, hidden).filter((link) => {
     if (day && link.disclosure.day !== day) return false;

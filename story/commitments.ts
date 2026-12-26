@@ -31,7 +31,12 @@ function consent(s: string): Thread['kind'] {
  * before a particular kind of refusal was recognized. A later correction
  * only applies to the same act, object and audience. */
 export function boundaries(s: Save) {
-  const revoked = new Set(s.threads.filter((t) => t.state !== 'open').map((t) => t.source));
+  // Fulfilling an errand never waives another boundary in that message.
+  const revoked = new Set(
+    s.threads
+      .filter((t) => t.state !== 'open' && !(t.state === 'resolved' && t.resolution))
+      .map((t) => t.source)
+  );
   const quotes = s.turns.flatMap((t) => {
     if (isMuted(s, t.id) || revoked.has(t.id)) return [];
     return statements(t.text).filter(

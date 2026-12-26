@@ -174,6 +174,7 @@ export interface Episode {
 }
 export interface Thread {
   id: string;
+  manual?: boolean;
   text: string;
   day: number;
   source: string;

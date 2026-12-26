@@ -11,6 +11,7 @@ import {
 } from './memory.ts';
 import { settlement } from './continuity.ts';
 import { receipts, lifeEvents } from './timeline.ts';
+import { laterToday } from './meetings.ts';
 import { nameIn } from './testimony.ts';
 import { disputedItem, acknowledgesCustody } from './inventory.ts';
 import { timeOf, type Command, type Save, type Scene, type Turn } from './types.ts';
@@ -407,6 +408,7 @@ interface Check {
     | 'agency'
     | 'implausible'
     | 'premature'
+    | 'early'
     | 'rushed'
     | 'ignored';
   past: string;
@@ -529,6 +531,7 @@ export async function readBack(
   const priorEffects = effects(s, c).slice(-6);
   const gone = departures(c.text);
   const checkPace = scene.goalStatus === 'achieved' && !done && openingExchange(s, c);
+  const ahead = laterToday(s, c);
   const help = replyRequest(c);
   const check = await model.ask<Check>(
     {
@@ -557,6 +560,9 @@ export async function readBack(
                   ? '请教做法。需要谈到这门本事实际怎么学、如何练，只说题外话或只处理受伤等枝节不算回答。'
                   : '寻求安慰或鼓励。要回应对方的心情。') +
             '允许具体作答，也允许明确表示不会、不愿或不知道。如果既不回答也没拒绝，只有玩笑、反问、旧口号或岔开话题，则判 ignored 并摘录答非所问的台词。'
+          : '') +
+        (ahead
+          ? '\n核对今天稍后的安排。若候选把这同一场尚未到点的活动写成已经进行或办完，判 early。就算远程发消息、有人失约也不能凭空快进。提早做决定、改约、提前准备、回忆别的场次、完成其他事均允许。'
           : '') +
         (checkPace
           ? '\n开场节奏另判。玩家只是在寒暄、闲谈或叙旧，作者却在回应之外用一句概述或突降的帮手顺带圆满完成心愿，判 rushed，摘录跳过过程的原句。前情已经到决定关头、愿望本身就在这段对话里实现、玩家提供机会、让她尝试或选择旁观，都允许立刻办成。'
@@ -596,6 +602,7 @@ export async function readBack(
         身份和物品: sharedContext(s, c),
         玩家亲口说过的原文: stated,
         最近片段: recent,
+        今天稍后: ahead,
         不能重做的事: paid,
         此刻: c.text,
         离开现场的是: gone.length
@@ -620,11 +627,14 @@ export async function readBack(
             'agency',
             'implausible',
             'premature',
+            ...(ahead ? ['early'] : []),
             ...(help ? ['ignored'] : []),
             ...(checkPace ? ['rushed'] : []),
           ],
         },
-        past: '若选择 contradiction 或 stall，必须从前情或玩家本轮原话逐字复制被违反的事实、规则或重复的旧事，至少三个字。其他留空。',
+        past:
+          (ahead ? '选 early 时摘录今天稍后那条安排里的原话，含时刻。' : '') +
+          '若选择 contradiction 或 stall，必须从前情或玩家本轮原话逐字复制被违反的事实、规则或重复的旧事，至少三个字。其他留空。',
         draft: '只要没有选 pass，就必须逐字摘录候选稿的问题部分，至少三个字。通过留空。',
         correction: '通过留空，否则20字内写具体事实和需要怎样改，不能要求重述资料',
         detail: { one: ['0', ...candidate.filter((x) => x.speaker === '现场').map((x) => x.id)] },
@@ -666,6 +676,16 @@ export async function readBack(
     norm(check.effect) === norm(scene.goalProof);
   if (check.verdict === 'pass' || (!stillInProgress && !contains([scene.action, scene.line], check.draft)))
     return missed;
+  if (check.verdict === 'early') {
+    const source = ahead?.尚未到时的安排.find((p) => contains([p.原话], check.past));
+    return source
+      ? '现在还是' +
+          timeOf(s.period) +
+          '。原定' +
+          source.约在今天 +
+          '的活动尚未开始。留在此刻，让她先回应玩家、作出一个现在就能执行的选择，不要跳到活动现场或事后。'
+      : missed;
+  }
   if (help && check.verdict === 'ignored')
     return help.kind === 'question' || help.kind === 'repair'
       ? replyDirection(help)

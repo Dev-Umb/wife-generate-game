@@ -2,6 +2,7 @@ import { isMuted, visibleTurns, grams, formerChapters, availableMemories } from 
 import { activePlan, restingTopics, openingContext } from './attention.ts';
 import { settlement, changesSubject, stepsBack } from './continuity.ts';
 import { skipsTime } from './timeline.ts';
+import { laterToday } from './meetings.ts';
 import { openingRelation } from './objects.ts';
 import { dayOf, timeOf, weekOf, type Save, type Scene, type Command } from './types.ts';
 import { solo, travelInProse } from './commands.ts';
@@ -315,6 +316,7 @@ export function agencyContext(s: Save, c: Command) {
     开篇背景以此后互动为准:
       !closed && s.day <= 2 ? openingContext(s.book.premise || s.seed.premise, resting) : undefined,
     发生在: [timeOf(s.period), s.remote ? '双方分开，只能发消息。角色看不到玩家所在的地方。' : s.location],
+    今天稍后: laterToday(s, c),
     她自己想要: s.goal,
     本次达成与否: stepsBack(c)
       ? '玩家在旁观她尝试。请把最重要的一次尝试写到结果。让人看清在什么条件下做到，或栽在了哪一步。不能用一句报喜或散场后的状态代替过程。'

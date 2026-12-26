@@ -2,7 +2,7 @@ import { list, FormatError, type Model, type Task } from './model.ts';
 import { inVoice } from './reference.ts';
 import { observeDraft } from './context.ts';
 import { composeScene, type Proposal, type Draft } from './composition.ts';
-import { opensAt, todaysMeeting, meetingContext } from './meetings.ts';
+import { opensAt, todaysMeeting, meetingContext, laterToday } from './meetings.ts';
 import { closedRoute } from './calendar.ts';
 import { addressedGuest, guestScene } from './cast.ts';
 import { soloHistory, wantsReply, localReplyIssue } from './solitude.ts';
@@ -34,7 +34,16 @@ import {
   stepsBack,
 } from './continuity.ts';
 import { aftermath, interlude, needsCut, planBeat, freeDay } from './beats.ts';
-import { rememberChange, recordAgreement, violation, useQuestion, useReplyIssue } from './commitments.ts';
+import {
+  rememberChange,
+  recordAgreement,
+  setAgreement,
+  violation,
+  useQuestion,
+  useReplyIssue,
+} from './commitments.ts';
+import { fulfilledPromises } from './fulfillment.ts';
+import { roleNamingSubject } from './exchanges.ts';
 import {
   evidenceIssue,
   hasRetiredTopic,
@@ -290,6 +299,7 @@ async function shortScene(
       物件去向: leaveProps ? undefined : current.物件去向,
       现场已经改变: leaveProps ? undefined : effectContext(s, c),
       今天的会面: openDay ? meetingContext(s) : undefined,
+      今天稍后: laterToday(s, c),
       今天打算: openDay ? s.plan.intent : undefined,
       她的安排: current.她曾说过的安排只作意向.filter((x) => !containsTopic(resting, x.她的原话)),
       早前取消: current.已结束的约定,
@@ -1002,7 +1012,8 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
     const gap =
       !precise &&
       !event &&
-      (asksCompletion(c.text) ||
+      (roleNamingSubject(c.text) ||
+        asksCompletion(c.text) ||
         /记得|记不记|上次|当时|来着|我.{0,16}(?:说|写|画|取|叫|养|约|答应|起名)/.test(c.text))
         ? await missingMemory(model, s, spoken, signal)
         : undefined;
@@ -1494,6 +1505,7 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
                   ...(page && !renewed ? { 玩家看清的原文: page } : {}),
                   ...(record ? { 相关记录: record.context } : {}),
                   ...(continuity ? { 延续至今的变化: continuity } : {}),
+                  今天稍后: laterToday(s, c),
                   ...(['advance', 'continue'].includes(c.kind)
                     ? {
                         换日: '这是隔夜后的第一幕。上一次对话已经结束。一起经历过的事可以影响今天的决定，但不能假定人们仍然待在那里或手中还拿着昨天的东西。演出新发生的事。',
@@ -1819,8 +1831,13 @@ export async function play(
     throw new Error('物品不在背包里');
   const next = structuredClone(s);
   if (c.kind === 'continue' && model.splitDirection) {
-    progress('核对新的心愿和你们经历过的事…');
-    const wish = await openingWish(model, next, signal);
+    progress('核对新心愿和这一周的约定…');
+    const [wish, kept] = await Promise.all([
+      openingWish(model, next, signal),
+      fulfilledPromises(next, model, signal),
+    ]);
+    signal?.throwIfAborted();
+    for (const { thread, at, quote } of kept) setAgreement(thread, at, 'resolved', quote);
     Object.assign(next.chapters.at(-1)!, wish);
   }
   if (c.kind === 'advance' || c.kind === 'continue') await morning(next, c, model, progress, signal);

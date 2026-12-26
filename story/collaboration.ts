@@ -16,6 +16,7 @@ const editorial = new Set([
   'itinerary',
   'new_goal',
   'sequel_review',
+  'fulfillment',
   'reflect',
   'recall',
   'verify_memory',

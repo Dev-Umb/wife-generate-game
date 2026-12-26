@@ -166,6 +166,7 @@ const chapter = z.object({
 });
 const thread = z.object({
   id,
+  manual: z.boolean().optional(),
   text,
   day,
   source: id,

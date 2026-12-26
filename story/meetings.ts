@@ -1,5 +1,6 @@
 import { hiddenSources, norm, smallNumber } from './memory.ts';
-import type { Save, Turn } from './types.ts';
+import { dueDay, skipsTime } from './timeline.ts';
+import { timeOf, type Command, type Save, type Turn } from './types.ts';
 
 // Only an explicit date, a time and an affirmative answer make a meeting.
 // Store none of this twice: read the actual exchange in the current branch.
@@ -145,4 +146,43 @@ export function meetingContext(s: Save) {
   const meeting = todaysMeeting(s, s.location);
   if (!meeting || meeting.slot !== s.period) return;
   return { 地点: meeting.place, 时间: meeting.time, 打算做的事: meeting.activity, 只是约定还未履行: true };
+}
+
+/** A dated arrangement can constrain the clock without proving that
+ * anyone accepted it or turned up. Use only visible, still active
+ * original words, even when the current reply is a message from afar. */
+export function laterToday(s: Save, c: Command) {
+  if (s.period >= 5 || skipsTime(c.text)) return;
+  const hidden = hiddenSources(s);
+  const rows = s.threads
+    .flatMap((p) => {
+      if (
+        p.state !== 'open' ||
+        p.kind ||
+        p.manual ||
+        hidden.has(p.source) ||
+        dueDay(p.text, p.day) !== s.day ||
+        change.test(p.text) ||
+        /[?？]|假如|要是|如果|可能|也许/.test(p.text) ||
+        !s.turns.some((t) => t.id === p.source && t.day === p.day && t.text.includes(p.text))
+      )
+        return [];
+      const clocks = [...p.text.matchAll(new RegExp(clock.source, 'g'))];
+      if (clocks.length !== 1) return [];
+      const [, label, hour, suffix] = clocks[0];
+      const n = hourOf(hour),
+        m = minutes(suffix);
+      if (!(n >= 0 && n <= 23 && m >= 0 && m < 60)) return [];
+      const slot = slotFor(label, n);
+      if (slot === undefined || slot <= s.period) return [];
+      return [{ 第几天说的: p.day, 原话: p.text, 约在今天: timeOf(slot) }];
+    })
+    .slice(-3);
+  if (rows.length)
+    return {
+      此刻: [s.day, timeOf(s.period)],
+      尚未到时的安排: rows,
+      时间限制:
+        '现在早于这些安排。只能演到此刻，包括临时改变决定带来的眼前后果。不能先写稍后那场活动已经发生或结束。失约或传讯不使时间快进。其他活动仍可进行。',
+    };
 }

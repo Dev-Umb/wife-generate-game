@@ -25,6 +25,7 @@
     "test:summer": "node --import tsx tests/summer.ts",
     "test:monster": "node --import tsx tests/monster.ts",
     "test:dragon": "node --import tsx tests/dragon.ts",
+    "test:cinema": "node --import tsx tests/cinema.ts",
     "test:outcomes": "node --import tsx tests/outcomes.ts",
     "test:objects": "node --import tsx tests/objects.ts",
     "test:browser": "npm run build && node --import tsx tests/browser.mjs && node tests/classic.mjs",

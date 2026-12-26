@@ -1,5 +1,5 @@
 import { grams, isMuted, visibleTurns, norm, statements } from './memory.ts';
-import { type Save, type Turn, type Scene } from './types.ts';
+import { weekOf, type Save, type Turn, type Scene } from './types.ts';
 import { arrangements, localWeekday } from './episodes.ts';
 
 const key = (s: string) =>
@@ -57,7 +57,17 @@ export function agreements(s: Save) {
             localWeekday(appointment.when, t.day, s.day) +
             '，不能交换两人的位置。',
         ];
-      if (t.kind || !due) return [words];
+      if (t.kind) return [words];
+      if (!due) {
+        // Undated old remarks can be meaningful without becoming
+        // instructions to repeat an outing every week.
+        if (
+          weekOf(t.day) < weekOf(s.day) &&
+          !/每|一直|永远|以后|不|别|禁止|今后|往后|只许|只能|长期/.test(words)
+        )
+          return ['第' + t.day + '天的原话「' + words + '」。先核对后续，不要默认仍在等或重复安排。'];
+        return [words];
+      }
       if (due < s.day) return [];
       return [
         '在第' +

@@ -14,7 +14,7 @@ import {
 } from './memory.ts';
 import { weekOf, type Command, type Emotion, type Save, type Turn } from './types.ts';
 import { FormatError, type Model } from './model.ts';
-import { namingSubject, exchangeFor } from './exchanges.ts';
+import { namingSubject, exchangeFor, roleNamingSubject } from './exchanges.ts';
 import { appointmentFor, localWeekday } from './episodes.ts';
 import { asksOriginal, questionFocus } from './questions.ts';
 import { todaysMeeting } from './meetings.ts';
@@ -29,6 +29,7 @@ export interface Testimony {
   quotes: Quote[];
   exact: string[];
   contextTurn?: string;
+  coined?: string;
   /** The reader uttered a word, then explained its meaning one turn later. */
   clarifiedBy?: string;
   relation?: string;
@@ -270,6 +271,9 @@ function clarifiedAddress(s: Save, query: string, day?: number): Testimony | und
 export function testimony(s: Save, c: Command): Testimony {
   const query = questionFocus(c.text);
   const empty: Testimony = { quotes: [], exact: [] };
+  // An attributed naming requires a matching act of naming below the
+  // summary. Don't force a lexical name hit from a neighbouring object.
+  if (roleNamingSubject(query)) return empty;
   const linked =
     c.kind === 'talk' && !alternatePast(query) && !disputesScene(query) ? followUp(s, query) : undefined;
   if (linked) return linked;
@@ -701,7 +705,10 @@ export async function recallLine(
             禁区: s.seed.limits,
             世界规则: s.book.law,
             玩家先问只用来认对象: lead ? lead.text : undefined,
-            片段: lead ? undefined : prior.map(original),
+            片段: lead || w.coined ? undefined : prior.map(original),
+            当时是你自己起的名字: w.coined
+              ? [w.coined, w.exact[0], '只答名字，不延伸到其他话题。']
+              : undefined,
             前后两句的关系: w.clarifiedBy
               ? '玩家在上一句叫出了名字，下一句才解释这个称呼。只知道对方说过的话。用当时听到的称呼回答，不能说自己看见过对方私下做的事。'
               : undefined,

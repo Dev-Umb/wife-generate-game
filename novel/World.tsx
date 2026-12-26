@@ -30,6 +30,7 @@ import {
 import { Field, Panel, Tabs, useGame, type Amend } from './ui.tsx';
 import { settlement } from '../story/continuity.ts';
 import { setAgreement } from '../story/commitments.ts';
+import { visibleReceipt } from '../story/fulfillment.ts';
 
 const tabs = { map: '去别处', act: '行动', profile: '设定', items: '行囊', threads: '约定' };
 export type WorldTab = keyof typeof tabs;
@@ -67,7 +68,7 @@ export function World({ s, tab, close, send, amend, sketch }: Props) {
           ...s,
           threads: [
             ...s.threads,
-            { id: last.id, text: last.text, source: last.id, state: 'open', day: last.day },
+            { id: last.id, text: last.text, source: last.id, state: 'open', day: last.day, manual: true },
           ],
         },
         signal
@@ -334,7 +335,7 @@ export function World({ s, tab, close, send, amend, sketch }: Props) {
       {page === 'threads' && (
         <>
           <p className="hint">
-            从你的原话中记下明确的约定或要求。可以手动纠正状态，取消的约定不再作为有效承诺。
+            你可以更正每条约定。续章时，导演会按原文核对一次性的承诺。你亲自记下或改过的条目保留原样。
           </p>
           {last.text &&
             !(last.remote && !last.scene.line) &&
@@ -352,30 +353,39 @@ export function World({ s, tab, close, send, amend, sketch }: Props) {
           {s.threads
             .slice()
             .reverse()
-            .map((t) => (
-              <div key={t.id} className="entry">
-                <small>
-                  第 {t.day} 日　{{ open: '有效', resolved: '已兑现', cancelled: '已取消' }[t.state]}
-                </small>
-                <p>{t.text}</p>
-                <div className="actions">
-                  {t.state === 'open' ? (
-                    <>
-                      <button className="bare" onClick={() => change(t, 'resolved')}>
-                        已兑现
-                      </button>
-                      <button className="bare" onClick={() => change(t, 'cancelled')}>
-                        取消约定
-                      </button>
-                    </>
-                  ) : (
-                    <button className="bare" onClick={() => change(t, 'open')}>
-                      恢复有效
-                    </button>
+            .map((t) => {
+              const receipt = visibleReceipt(s, t);
+              return (
+                <div key={t.id} className="entry">
+                  <small>
+                    第 {t.day} 日　{{ open: '有效', resolved: '已兑现', cancelled: '已取消' }[t.state]}
+                  </small>
+                  <p>{t.text}</p>
+                  {receipt && (
+                    <details>
+                      <summary>第 {receipt.day} 日的行动原文</summary>
+                      <p>{receipt.quote}</p>
+                    </details>
                   )}
+                  <div className="actions">
+                    {t.state === 'open' ? (
+                      <>
+                        <button className="bare" onClick={() => change(t, 'resolved')}>
+                          已兑现
+                        </button>
+                        <button className="bare" onClick={() => change(t, 'cancelled')}>
+                          取消约定
+                        </button>
+                      </>
+                    ) : (
+                      <button className="bare" onClick={() => change(t, 'open')}>
+                        恢复有效
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
         </>
       )}
     </Panel>
