@@ -317,6 +317,13 @@ test('Aimon relay limits origin, API path, fields and one image per request', ()
   assert.equal(story?.data?.store, undefined);
   assert.deepEqual(story?.data?.response_format, { type: 'json_object' });
   const text = { ...body, kind: 'text', instruction: '写故事' };
+  const neon = gameRequest({ ...text, model: writer, reasoning_effort: 'high' });
+  assert.ok(neon?.data && 'messages' in neon.data);
+  assert.equal(neon.data.reasoning_effort, 'low');
+  assert.equal(story.data.reasoning_effort, undefined);
+  const planning = gameRequest({ ...text, model: director });
+  assert.ok(planning?.data && 'messages' in planning.data);
+  assert.equal(planning.data.reasoning_effort, undefined);
   const claude = gameRequest({ ...text, model: 'claude-sonnet-5-6' });
   assert.ok(claude?.data && 'messages' in claude.data);
   assert.equal(claude?.data?.response_format, undefined);

@@ -83,6 +83,9 @@ export function gameRequest(body: Record<string, unknown>) {
         stream: false,
         // Model aliases share one endpoint but their upstream protocols differ.
         ...(/^(?:gemini-|claude-)/i.test(model) ? {} : { store: false }),
+        // The director already handles planning and verification. Keep Neon
+        // focused on the short piece of prose before the first-byte timeout.
+        ...(model === writer ? { reasoning_effort: 'low' } : {}),
         messages: [
           { role: 'system', content: instruction },
           { role: 'user', content: prompt },
