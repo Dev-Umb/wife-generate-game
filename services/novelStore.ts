@@ -201,9 +201,14 @@ export function forkAt(s: Save, id: string): Save {
     }
   }
   const visited = new Set(out.turns.map((t) => t.location));
+  const days = new Set(out.turns.map((t) => String(t.day)));
   out.frames = Object.fromEntries(
     Object.entries(out.frames).filter(
-      ([key]) => ids.has(key) || kept.has(key) || (key.startsWith('place:') && visited.has(key.slice(6)))
+      ([key]) =>
+        ids.has(key) ||
+        kept.has(key) ||
+        (key.startsWith('place:') && visited.has(key.slice(6))) ||
+        (key.startsWith('outfit:') && days.has(key.split(':')[1]))
     )
   );
   return out;

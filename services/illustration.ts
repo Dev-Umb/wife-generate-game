@@ -1,5 +1,5 @@
 import { askAimon, remoteArtEndpoint, geminiURL, sendJson } from '../story/model.ts';
-import type { ArtConfig, Emotion, Expressions } from '../story/types.ts';
+import type { ArtConfig, Emotion, Expressions, Save } from '../story/types.ts';
 
 export type CanvasKind = 'portrait' | 'background' | 'scene' | 'item';
 export const paper = '/art/twilight.png';
@@ -22,6 +22,22 @@ export const expressionNames: Record<Emotion, string> = {
 export function expressionFor(portrait: string, faces: Expressions | undefined, mood: Emotion) {
   const builtin = portrait === artist ? artistFaces[mood] : undefined;
   return (faces?.[mood] ?? builtin) || portrait;
+}
+/** Use the absolute story day, including in later chapters. A day with a
+ * different outfit must not fall back to an expression in the old clothes. */
+export const outfitKey = (day: number, face?: Emotion) => 'outfit:' + day + (face ? ':' + face : '');
+export function dayLook(s: Pick<Save, 'frames'>, day: number) {
+  const faces: Expressions = {};
+  for (const face of Object.keys(expressionNames) as Emotion[]) {
+    const image = s.frames[outfitKey(day, face)];
+    if (image) faces[face] = image;
+  }
+  return { day, portrait: s.frames[outfitKey(day)] || '', faces };
+}
+export function stagePortrait(s: Pick<Save, 'frames' | 'portrait' | 'faces'>, day: number, mood: Emotion) {
+  return (
+    s.frames[outfitKey(day, mood)] || s.frames[outfitKey(day)] || expressionFor(s.portrait, s.faces, mood)
+  );
 }
 export function builtInPortrait(url: string) {
   return url === artist || Object.values(artistFaces).includes(url);

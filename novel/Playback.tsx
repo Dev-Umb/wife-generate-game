@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Feather, X } from 'lucide-react';
-import { expressionFor } from '../services/illustration.ts';
+import { stagePortrait } from '../services/illustration.ts';
 import { forkAt } from '../services/novelStore.ts';
 import { privateTurn, playerView } from '../story/memory.ts';
 import { leftScene } from '../story/commands.ts';
@@ -56,7 +56,7 @@ export function Playback({ s, restore, close }: { s: Save; restore: Amend; close
         <Stage
           background={cg || place}
           illustration={!!cg}
-          portrait={cg ? '' : expressionFor(s.portrait, s.faces, p.mood)}
+          portrait={cg ? '' : stagePortrait(s, t.day, p.mood)}
           name={s.book.name}
           mood={p.mood}
           period={t.period}

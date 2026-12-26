@@ -1,17 +1,18 @@
 import { boundaries } from './commitments.ts';
 import { grams, isMuted } from './memory.ts';
 import { scheduleIssue, proxyRequest } from './calendar.ts';
+import { sequence } from './sequence.ts';
 import type { Model } from './model.ts';
 import { timeOf, type Book, type Command, type Save, type Seed } from './types.ts';
 
 const requirement = /先|前提|条件|只有|必须|需要|经[过得]|许可|允许|同意|授权|准许|获准/;
-const permissionRule = /许可|同意|征求|授权|准许/;
+const permissionRule = /许可|同意|征求|授权|准许|允许|批准|核准|获准|准假|审批|准予/;
 // A separate, narrow check catches e.g. a portrait already being drawn
 // before its subject agrees. A permit to operate equipment is different:
 // the player cannot supply it, nor does mentioning "你" make it relevant.
 const personalConsent = /本人|当事人|对方|真人|肖像|受访者|被摄|模特|其他人|他人|玩家|被画/;
 const testimony =
-  /同意|授权|准许|不许|不准|获准|批准|拒绝|不行|答应|反悔|撤销|许可|允许|不让|点头|摇头|放行|否决|收回|改口/;
+  /同意|授权|准许|不许|不准|获准|批准|核准|准假|准予|批了|准了|拒绝|不行|答应|反悔|撤销|许可|允许|不让|点头|摇头|放行|否决|收回|改口/;
 /** A condition is useful to the planner but is not an operator's permit. */
 export const conditionalOffer =
   /(?:只要|除非|如果|得先|等你|等她|看你|通过.{0,4}以后)[^。！？\n]{0,48}(?:就|再|才|便|可以|允许|准许|同意|给你|让你|给我|让我)/;
@@ -21,15 +22,22 @@ const sentences = (text: string) => text.split(/[。！？\n]/).filter(Boolean);
  * decides scope and expiry; a match alone grants nothing. */
 export function witnesses(s: Save) {
   if (!permissionRule.test([s.seed.world, s.seed.rules, s.book.law].join(' '))) return;
+  // Keep the application and the answer in their original order, even
+  // after unrelated nods or promises pushed them out of the recent four.
+  const path = sequence(s);
+  const relevant = new Set([path?.petition?.t.id, path?.gate?.t.id].filter(Boolean));
   const result = [];
-  for (let i = s.turns.length - 1; i >= 0 && result.length < 4; i--) {
+  for (let i = s.turns.length - 1; i >= 0 && (result.length < 4 || relevant.size); i--) {
     const t = s.turns[i];
     const { action, line } = t.scene;
+    const pinned = relevant.delete(t.id);
     if (
-      (!testimony.test(action + ' ' + line) && !conditionalOffer.test(action + ' ' + line)) ||
-      isMuted(s, t.id)
+      !pinned &&
+      (result.length >= 4 ||
+        (!testimony.test(action + ' ' + line) && !conditionalOffer.test(action + ' ' + line)))
     )
       continue;
+    if (isMuted(s, t.id)) continue;
     const conditions = sentences(action + '。' + line).filter((v) => conditionalOffer.test(v));
     result.unshift({
       日: t.day,
@@ -107,7 +115,9 @@ type Decision = {
 };
 export function needsCheck(seed: Seed, book: Book) {
   const text = [seed.world, seed.rules, seed.limits, book.law].join(' ');
-  return requirement.test(text) || restriction.test(text) || !!seed.limits.trim();
+  return (
+    requirement.test(text) || permissionRule.test(text) || restriction.test(text) || !!seed.limits.trim()
+  );
 }
 
 // A physical action is often split across clauses, e.g. touching a switch
@@ -116,7 +126,7 @@ export function needsCheck(seed: Seed, book: Book) {
 function controlledDevice(rule: string) {
   if (!permissionRule.test(rule) || personalConsent.test(rule)) return;
   return rule.match(
-    /(?:同意|许可|准许|授权)(?:后|以后|之后)?[，,]?(?:才(?:可以|可|能)?|方可|方能|不得|不能|禁止)(?:使用|操作|启用|用|启动|打开|开启|动用|开动)(.+)$/
+    /(?:同意|许可|准许|授权|批准|核准)(?:后|以后|之后)?[，,]?(?:才(?:可以|可|能)?|方可|方能|不得|不能|禁止)(?:使用|操作|启用|用|启动|打开|开启|动用|开动)(.+)$/
   )?.[1];
 }
 function controlledUse(rule: string, passages: string[]) {
@@ -257,6 +267,9 @@ export async function limitsIssue(
         玩家此前原话: evidence,
         现在第几日: prior && s?.day,
         仅供查第三人许可的过往原文: prior,
+        核对日期: prior
+          ? '对照当日和现在的日期。已明确批准且在有效期内，人物遵守附带条件就无须再申请或复述。禁止某项行为不代表禁止获准的另一件事。'
+          : undefined,
         身份关系: seed.relation,
         候选文字: numbered(passages),
         玩家本轮原话及主动请求即授权本次行为: c?.text,

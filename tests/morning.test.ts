@@ -8,6 +8,7 @@ import { play } from '../story/engine.ts';
 import { rememberTurn } from '../story/memory.ts';
 import { forkAt } from '../services/novelStore.ts';
 import { restoreArchive, archiveText } from '../services/archive.ts';
+import { dayLook, outfitKey, stagePortrait, artist, artistFaces } from '../services/illustration.ts';
 
 function initial() {
   const s = fresh();
@@ -45,6 +46,22 @@ test('a player can let a new day start with the companion’s plans, and keep th
   assert.equal(forkAt(read, lastTurn(next).id).location, '厨房');
 });
 
+test('the day outfit has its own expressions and cannot leak to next week or a fork before that day', async () => {
+  const s = initial();
+  const next = await play(s, startTomorrow(s, ''), agent());
+  next.portrait = artist;
+  next.frames[outfitKey(2)] = artistFaces.shy!;
+  next.frames[outfitKey(2, 'firm')] = artistFaces.surprised!;
+  const back = restoreArchive(archiveText(next));
+  assert.equal(dayLook(back, 2).faces.firm, artistFaces.surprised);
+  assert.equal(stagePortrait(back, 1, 'glad'), artistFaces.glad);
+  assert.equal(stagePortrait(back, 2, 'glad'), artistFaces.shy);
+  assert.equal(stagePortrait(back, 2, 'firm'), artistFaces.surprised);
+  assert.equal(stagePortrait(back, 9, 'glad'), artistFaces.glad);
+  const earlier = forkAt(back, lastTurn(s).id);
+  assert.deepEqual(dayLook(earlier, 2), { day: 2, portrait: '', faces: {} });
+  assert.equal(stagePortrait(forkAt(back, lastTurn(next).id), 2, 'firm'), artistFaces.surprised);
+});
 test('directing tomorrow in prose or on the map takes priority over a generated suggestion', async () => {
   const s = initial();
   const own = startTomorrow(s, '我走到舞台。', '厨房');

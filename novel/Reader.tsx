@@ -41,7 +41,7 @@ import { Field, pad, Panel, SettingsButton, useGame, type Amend } from './ui.tsx
 import { Journal, type JournalTab } from './Journal.tsx';
 import { World, type WorldTab } from './World.tsx';
 import { Artwork } from './Artwork.tsx';
-import { expressionFor } from '../services/illustration.ts';
+import { dayLook, outfitKey, stagePortrait } from '../services/illustration.ts';
 
 type Overlay = 'world' | 'art' | 'log' | 'end' | 'menu' | 'interact' | null;
 interface Props {
@@ -194,7 +194,7 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
   const title = week === 1 ? s.book.title : s.chapters[week - 2]?.nextTitle;
   const foreground = s.frames[turn.id];
   const away = leftScene(s, turn);
-  const portrait = expressionFor(s.portrait, s.faces, scene.mood);
+  const portrait = stagePortrait(s, s.day, scene.mood);
   const background = s.frames['place:' + s.location] || s.background;
   const item = s.items.find((i) => i.id === sketch);
   const send = (c: Command) => {
@@ -599,6 +599,7 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
       {overlay === 'art' && (
         <Artwork
           portrait={s.portrait}
+          outfit={dayLook(s, s.day)}
           faces={s.faces}
           mood={scene.mood}
           background={background}
@@ -609,9 +610,13 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
           scene={[s.location, timeOf(s.period), scene.action].join(' ')}
           item={item}
           close={close}
-          apply={async (kind, image, signal, face) => {
+          apply={async (kind, image, signal, face, todayOnly) => {
             const next = structuredClone(s);
-            if (kind === 'portrait' && face) next.faces = { ...s.faces, [face]: image };
+            if (kind === 'portrait' && todayOnly) {
+              const key = outfitKey(s.day, face);
+              if (image) next.frames[key] = image;
+              else delete next.frames[key];
+            } else if (kind === 'portrait' && face) next.faces = { ...s.faces, [face]: image };
             else if (kind === 'portrait') next.portrait = image;
             else if (kind === 'item') next.items.find((i) => i.id === sketch)!.image = image;
             else {

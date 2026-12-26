@@ -215,6 +215,34 @@ export function stage(s: Save, c: Command) {
   };
 }
 
+// A discovered point of interest can be inside the current location.
+// Ground that relation in the author's world, never in the draft being
+// checked. A distinct map location or an explicit journey stays distinct.
+function withinSite(s: Save, place: string, action: string) {
+  if (
+    !action.includes(place) ||
+    s.book.places.includes(place) ||
+    s.seed.rules.includes(place) ||
+    /离开|走出|跑出|驶出|穿过马路|搭车|打车|对街|另一头的街|街对面|赶往|返程/.test(action)
+  )
+    return false;
+  const anchors = [s.seed.world, s.seed.premise, s.seed.rules].join('。').split(/[。！？；\n]/);
+  const fixture = place.replace(/(?:摊位|摊子|小摊|摊|档口|货架|柜台)$/, '');
+  return anchors.some((sentence) => {
+    const i = sentence.indexOf(s.location);
+    if (i < 0) return false;
+    const local = sentence.slice(i + s.location.length).split(/[，,]/)[0];
+    if (/不含|没有|不存在|不卖|禁止|不许|门外|外边|对面|隔壁|附近|不在/.test(local)) return false;
+    if (/^(?:里|内|中|内部|里面)(?:有|设有|开着|的)/.test(local) && local.includes(place)) return true;
+    return (
+      fixture !== place &&
+      fixture.length >= 2 &&
+      /市场|集市|市集|早市|夜市|商场|商店|货铺|商铺|展会|集会|庙会/.test(s.location) &&
+      /出售|供应|售卖|卖|贩售|展出/.test(local) &&
+      local.includes(fixture)
+    );
+  });
+}
 export function outOfFrame(s: Save, action: string) {
   if (s.remote) return false;
   const arrivals =
@@ -236,6 +264,7 @@ export function outOfFrame(s: Save, action: string) {
     return true;
   for (const place of s.places) {
     if (place === s.location || s.location.includes(place) || place.length < 2) continue;
+    if (withinSite(s, place, action)) continue;
     const region = place.split('的')[0];
     const structure = place.match(
       /(?:^|的)(?:老|新|旧)?([\p{Script=Han}]{1,5}(?:塔|楼|桥|台|阁|坝|殿|亭|馆|站))(?:顶|平台|天台|顶楼|屋顶|楼顶)$/u

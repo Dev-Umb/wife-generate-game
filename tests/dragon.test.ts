@@ -132,6 +132,8 @@ import { freeDay } from '../story/beats.ts';
 import { initiative, wishHistory } from '../story/arc.ts';
 import { settlement } from '../story/continuity.ts';
 import { play, sceneTask } from '../story/engine.ts';
+import { outOfFrame } from '../story/setting.ts';
+import { witnesses, limitsIssue } from '../story/constraints.ts';
 import { checkWish } from '../story/wish.ts';
 import { append, fake, proposal } from './fixtures.ts';
 import { archiveText, restoreArchive } from '../services/archive.ts';
@@ -148,6 +150,48 @@ test('an explicit closure cannot be overruled by moving in prose or by a slash c
     await assert.rejects(play(s, playerInput(s, text), model), /不能前往.*封桥/);
     assert.equal(model.requests.length, 0);
   }
+});
+test('a newly discovered stall inside an authored market does not invalidate entering it', () => {
+  const s = before(3);
+  s.location = '河边夜市';
+  s.places.push('河边夜市', '旧衣摊', '钟表摊', '沙滩');
+  s.seed.world = '河边夜市卖香料和旧衣。沙滩上有个钟表摊。';
+  const now = '她跨进河边夜市，停在旧衣摊前，摘下一顶紫绒宽檐帽。';
+  assert.equal(outOfFrame(s, now), false);
+  assert.equal(outOfFrame(s, '她离开河边夜市，停在旧衣摊前。'), true);
+  assert.equal(outOfFrame(s, '她停在钟表摊前。'), true);
+  assert.equal(outOfFrame(s, '她踏进河边夜市，又走到沙滩。'), true);
+  s.seed.world = '河边夜市不卖旧衣。';
+  assert.equal(outOfFrame(s, now), true);
+  s.seed.world = '河边夜市里面有旧衣摊。';
+  assert.equal(outOfFrame(s, now), false);
+  s.book.places.push('旧衣摊');
+  assert.equal(outOfFrame(s, now), true);
+});
+test('the world reader sees the dated request and approval, including after four unrelated conversations', async () => {
+  const s = before(3);
+  s.book.law = s.seed.rules = '休假须经桥长批准。';
+  const ask = '绯罗向白芷请明日白天的假。';
+  const granted = '白芷准了，条件是金栗独守，她不许插手或返岗。';
+  for (const action of [ask, granted]) append(s, command('talk'), proposal({ action, line: '' }));
+  const source = s.turns.at(-1)!.id;
+  s.day++;
+  for (let i = 0; i < 6; i++) append(s, command('talk'), proposal({ action: '小贩点头。', line: '好啊。' }));
+  const reader = fake();
+  await limitsIssue(reader, s.seed, s.book, ['绯罗踏进白花集市。'], undefined, s, command('move'));
+  const raw = JSON.stringify(reader.requests.find((r) => r.name === 'limits')?.data);
+  assert.ok(raw.includes(ask) && raw.includes(granted));
+  assert.equal(witnesses(s)?.length, 6);
+  s.episodes.push({
+    id: 'hide',
+    day: s.day - 1,
+    owner: 'shared',
+    source: [source],
+    suppressed: true,
+    title: '',
+    cues: [],
+  });
+  assert.ok(!JSON.stringify(witnesses(s)).includes(granted));
 });
 test('a grant and a later outing survive a day change, while a personal boundary is not a rejected application', () => {
   const s = before(3);
@@ -375,7 +419,7 @@ test('a restriction on working is not a veto on a day off, and dates belong to t
   assert.equal(seq.gate?.status, 'granted');
   assert.equal(seq.gate?.forDay, day + 1);
   assert.deepEqual(sameAttempt(granted, seq), [granted.turns.at(-1)]);
-  assert.match(progressContext(seq)!.接下来 ?? "", /不重做申请/);
+  assert.match(progressContext(seq)!.接下来 ?? '', /不重做申请/);
   assert.ok(
     sequenceIssue(granted, command('act'), proposal({ action: '绯罗重新填写请假申请表。', line: '' }))
   );
