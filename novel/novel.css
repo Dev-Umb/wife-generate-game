@@ -460,6 +460,19 @@ a.bare:hover {
 .cover-footer svg {
   width: 15px;
 }
+.cover-footer .story-models {
+  padding: 7px 0;
+  margin-right: auto;
+  color: #fff4e5de;
+  font-size: clamp(10px, 2.6vw, 13px);
+  letter-spacing: 0.03em;
+  line-height: 1.6;
+  text-align: left;
+}
+.cover-footer .story-models:hover {
+  color: white;
+  text-decoration: underline;
+}
 @media (max-width: 800px) {
   .cover-main {
     left: 7%;

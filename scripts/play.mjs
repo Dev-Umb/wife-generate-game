@@ -1,5 +1,5 @@
 /** Local play server. Starting it never downloads a model or invokes a hosted provider. */
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -10,7 +10,24 @@ const home = process.env.ANIMA_HOME || path.resolve(root, '../.anima-local');
 const server = process.env.LLAMA_SERVER || path.join(home, 'llama-b13702', 'llama-server');
 const weights = process.env.ANIMA_GGUF || path.join(home, 'Qwen3.6-35B-A3B-UD-Q3_K_XL.gguf');
 const alias = process.env.ANIMA_MODEL || 'qwen3.6-35b-a3b';
-const { AIMON_API_KEY: unused, AIMON_IMAGE_API_KEY: unusedArt, ...inferenceEnv } = process.env;
+const {
+  AIMON_API_KEY: unused,
+  AIMON_IMAGE_API_KEY: unusedArt,
+  AIMON_STORY_API_KEY: storyKey,
+  ...inferenceEnv
+} = process.env;
+const local = process.argv.includes('--local');
+// Check only whether this machine is configured. Never request the secret
+// when launching, reading a sample, reopening a save or building the app.
+const team =
+  !local &&
+  (Boolean(storyKey?.trim()) ||
+    (process.platform === 'darwin' &&
+      spawnSync(
+        '/usr/bin/security',
+        ['find-generic-password', '-s', 'ink.umb.aimon.after-seven.story', '-a', 'after-seven'],
+        { stdio: 'ignore', timeout: 4000 }
+      ).status === 0));
 let child,
   web,
   closing = false;
@@ -42,7 +59,8 @@ function start(cmd, args, options = {}, onExit = (code) => close(code || 0)) {
   proc.once('exit', onExit);
   return proc;
 }
-if (await ready()) console.log('已连接本机模型。');
+if (team) console.log('Aimon · Opus 5.6 导演 / Gemini Neon 写作。不启动本机模型。');
+else if (await ready()) console.log('已连接本机模型。');
 else if (existsSync(server) && existsSync(weights)) {
   console.log('正在加载本机语言模型…');
   child = start(
@@ -99,7 +117,7 @@ if (!closing) {
   web = start(
     process.execPath,
     [vite, 'build', ...out, '--logLevel', 'error'],
-    { env: inferenceEnv },
+    { env: { ...inferenceEnv, VITE_AFTER_SEVEN_STORY: team ? 'team' : local ? 'local' : '' } },
     (code) => {
       if (closing) return;
       if (code !== 0) return close(code || 1);

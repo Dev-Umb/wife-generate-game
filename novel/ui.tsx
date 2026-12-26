@@ -11,7 +11,7 @@ export interface Environment {
   motion: boolean;
   isolate: boolean;
   suggestions: boolean;
-  run: (label: string, job: Job) => Promise<boolean>;
+  run: (label: string, job: Job, retryable?: boolean) => Promise<boolean>;
   settings: () => void;
   fail: (reason: unknown) => void;
 }

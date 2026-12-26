@@ -7,11 +7,11 @@ import { timeOf, weekOf, type Command, type Save, type Scene, type Turn } from '
  * constraint even if we still lack proof of every part of the wish. */
 const permission = /批准|获准|准许|准假|许可|同意|授权|放行|允许|准入|准予/;
 const request =
-  /申请|请假|请.{1,4}假|请示|递交|提交|征求|征询|征得|请.{0,8}(?:批准|准许|同意|授权)|询问|问过|递上.{0,10}(?:表格|请柬|单子|材料|文件)|报批/;
+  /申请|请[^，。！？]{0,4}的?假|请示|递交|提交|征求|征询|征得|请.{0,8}(?:批准|准许|同意|授权)|询问|问过|递上.{0,10}(?:表格|请柬|单子|材料|文件)|报批/;
 const grant =
   /获准|准许|批准|批(?:了|准|复)|准假|准了|准予|同意|授权|答应|许可|放行|允许|点头|通过了|审批通过|签了字|盖好.{0,12}章/;
 const opposed =
-  /(?:没(?:有)?|并未|未|不肯|不能|不愿)(?:获|批|同意|答应|点头|允许|许可|准许|通过|放行)|不(?:批|准|同意|答应|许|允许)|拒绝|驳回|撤回|撤销|取消|已失效|作废|收回许可|过期/;
+  /(?:没(?:有)?|并未|未|不肯|不能|不愿)(?:获|批|同意|答应|点头|允许|许可|准许|准了|通过|放行)|不(?:批|准|同意|答应|许|允许)|拒绝|驳回|撤回|撤销|取消|已失效|作废|收回许可|过期/;
 const uncertain =
   /[?？]|如果|要是|假如|才肯|才会|只要|除非|也许|可能|想象|梦见|假设|盼着|但愿|准备|希望|打算|想请|别指望|还在等|等(?:到|着)|需要|即将|快要|尚未|还没|未必|不一定|申请.{0,4}批准|请(?:求|您|你)?(?:批准|准许|同意)|获准(?:之)?后才|得到.{0,12}(?:批准|许可|同意)才/;
 const physical =
@@ -194,9 +194,24 @@ export function sequence(s: Save): Sequence | undefined {
           continue;
         if (/昨天|上一次|上次|当年|记得|以前|回想|曾经/.test(quote)) continue;
         const leave =
-          /批了?假|请.{0,4}假|准假|休假|假条|值班|代班|调班|轮班|换班/.test(quote) && /假/.test(s.goal);
+          /批了?假|请[^，。！？]{0,4}的?假|准假|休假|假条|值班|代班|调班|轮班|换班/.test(quote) &&
+          /假/.test(s.goal);
+        // A restriction attached to an explicit answer ("准了，条件是…
+        // 不许插手") limits the grant. It need not negate the petition.
+        // Preserve the entire sentence as evidence, including restrictions.
+        const parts = quote.split(/[，,](?=条件是|但有个条件|附带条件|有个条件)/, 2);
+        const qualified =
+          parts.length === 2 &&
+          !!petition &&
+          petition.t.day === t.day &&
+          (!authority.length || authority.some((p) => parts[0].includes(p))) &&
+          /(?:准了|批了|批准了|同意了|准许了)[”」\s]*$/.test(parts[0]) &&
+          !/撤销|撤回|取消|收回|失效|作废|拒绝|驳回|才(?:会|能|可)|[？?]/.test(quote);
+        const ruling = qualified ? parts[0] : quote;
         const reply =
-          petition && petition.t.day === t.day && /(?:准了|批了|没通过|驳回|批准了)[。！”」\s]*$/.test(quote);
+          petition &&
+          petition.t.day === t.day &&
+          /(?:准了|批了|没通过|驳回|批准了|同意了|准许了)[。！”」\s]*$/.test(ruling);
         const tied =
           leave ||
           reply ||
@@ -222,12 +237,12 @@ export function sequence(s: Save): Sequence | undefined {
             gate = petition;
           }
         }
-        if (opposed.test(quote) && !/[?？]|要是|如果|万一|可别|或者|要么|但愿|担心/.test(quote))
+        if (opposed.test(ruling) && !/[?？]|要是|如果|万一|可别|或者|要么|但愿|担心/.test(ruling))
           gate = { t, status: 'refused', quote };
         else if (
-          grant.test(quote) &&
-          !uncertain.test(quote) &&
-          !opposed.test(quote) &&
+          grant.test(ruling) &&
+          !uncertain.test(ruling) &&
+          !opposed.test(ruling) &&
           !/我(?:也|就)?(?:同意|答应|批准|允许)|点了点头|点头示意|让.{0,8}同意|批了?吗|申请获批前/.test(
             quote
           ) &&
@@ -235,7 +250,7 @@ export function sequence(s: Save): Sequence | undefined {
             reply ||
             /获准|准许|批了|批准|准假|许可|授权|放行|获批|审批通过/.test(quote))
         ) {
-          const forDay = dueDay(quote, t.day) ?? (gate === petition ? petition?.forDay : undefined);
+          const forDay = dueDay(ruling, t.day) ?? (gate === petition ? petition?.forDay : undefined);
           gate = { t, status: 'granted', quote, forDay };
         }
       }

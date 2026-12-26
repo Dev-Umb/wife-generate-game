@@ -14,7 +14,14 @@ import {
   readObject,
   sendJson,
   testConnection,
+  storyPreference,
 } from '../story/model.ts';
+import { assignedModel, director, together, writer, writingTeam } from '../story/collaboration.ts';
+import { composeScene } from '../story/composition.ts';
+import { turnModels } from '../story/retry.ts';
+import { TemporaryModelError } from '../story/model.ts';
+import { observeDraft } from '../story/context.ts';
+import { sceneTask } from '../story/engine.ts';
 import { command, lastTurn } from '../story/types.ts';
 import { rememberPlayer, rememberTurn, isMuted, selectByMeaning, recall } from '../story/memory.ts';
 import { append, fake, fresh, proposal } from './fixtures.ts';
@@ -66,6 +73,148 @@ test('text adapters isolate credentials, provider JSON mode and request shapes',
   assert.equal(inputs[1].data.response_format.type, 'json_object');
   assert.equal(inputs[2].header.get('x-goog-api-key'), 'test-secret');
   assert.ok(inputs[2].data.generationConfig.responseJsonSchema);
+});
+test('team only upgrades an unmodified legacy default and never recovers a key from storage', () => {
+  const prior = { ...defaults.llama, key: 'discard' };
+  assert.deepEqual(storyPreference(undefined, 'team'), together);
+  assert.deepEqual(storyPreference(prior, 'team'), together);
+  assert.deepEqual(storyPreference(prior, 'team', 1), defaults.llama);
+  assert.deepEqual(storyPreference(together, 'local'), defaults.llama);
+  assert.deepEqual(storyPreference({ ...prior, model: 'custom' }, 'team'), {
+    ...defaults.llama,
+    model: 'custom',
+  });
+  assert.deepEqual(storyPreference({ ...defaults.openai, key: 'discard' }, 'team'), defaults.openai);
+  assert.deepEqual(storyPreference(undefined), defaults.llama);
+  assert.ok(writingTeam(together));
+  assert.ok(!writingTeam(defaults.aimon));
+});
+test('both members are checked, with scoped credentials and no instructions for a third model', async (t) => {
+  const seen: string[] = [];
+  mockFetch(t, (url, init) => {
+    assert.equal(url, '/__after-seven/aimon');
+    const body = JSON.parse(String(init.body));
+    assert.equal(credentialScope(body), 'story');
+    assert.deepEqual(Object.keys(body).sort(), ['instruction', 'kind', 'model', 'prompt']);
+    seen.push(body.model);
+    return { result: JSON.stringify({ word: body.model === director ? '开场' : '早上好' }) };
+  });
+  assert.equal(await testConnection(together), '导演「开场」 · 写作「早上好」');
+  assert.deepEqual(seen, [director, writer]);
+  for (const role of [writer, director]) {
+    assert.equal(credentialScope({ kind: 'catalog', model: role }), 'text');
+    assert.equal(credentialScope({ kind: 'text', model: role + '-demo' }), 'text');
+    assert.equal(credentialScope({ kind: 'art', model: role }), undefined);
+  }
+});
+test('Opus plans and checks events while Neon speaks, even when no memory was found', async () => {
+  const calls: string[] = [];
+  const engine = createModel(together, async (b) => {
+    calls.push((b as { model: string }).model);
+    return { result: '{"line":"到了。"}' };
+  });
+  assert.equal(engine.splitDirection, true);
+  const jobs = [
+    'world',
+    'premise',
+    'decision',
+    'review',
+    'outcome',
+    'itinerary',
+    'reflect',
+    'new_goal',
+    'recall',
+    'verify_memory',
+    'permit',
+    'sequence',
+    'arrival',
+    'same_event',
+    'travel',
+    'object',
+  ];
+  const pages = [
+    'scene',
+    'cast',
+    'life',
+    'recollection',
+    'uncertain',
+    'answer',
+    'inscription',
+    'options',
+    'chapter',
+    'solo',
+  ];
+  for (const name of [...jobs, ...pages]) {
+    await engine.ask({ name, instruction: '回答', data: {}, fields: { line: '一句话' } });
+    assert.equal(assignedModel(defaults.aimon, name), writer);
+    assert.equal(assignedModel({ ...defaults.llama, director }, name), defaults.llama.model);
+  }
+  assert.deepEqual(calls, [...jobs.map(() => director), ...pages.map(() => writer)]);
+});
+test('the director indexes the actual prose, not plans or private reflections, without modifying the text', async () => {
+  const s = fresh(),
+    c = command('talk', '我叫这家店“风铃”，不要把照片贴在外面。');
+  const { task } = sceneTask(s, c);
+  task.data = { ...(task.data as object), 秘密: '从未告诉别人我怕风' };
+  const calls: { model: string; prompt: string; instruction: string }[] = [];
+  const engine = createModel(together, async (body) => {
+    const call = body as (typeof calls)[number];
+    calls.push(call);
+    return {
+      result: JSON.stringify(
+        call.model === writer
+          ? {
+              title: '等风',
+              action: '她把相纸装进信封。',
+              line: '那你来保管。',
+              mood: 'calm',
+              item: '虚构物件',
+            }
+          : proposal({
+              title: '不能改稿',
+              item: '',
+              agreement: '不要把照片贴在外面',
+              anchors: ['风铃'],
+              cues: ['风铃', '相纸', '信封'],
+            })
+      ),
+    };
+  });
+  const delivery = observeDraft();
+  const draft = await composeScene(delivery, engine, s, c, () => {}, task);
+  assert.equal(draft.title, '等风');
+  assert.equal(draft.item, '');
+  assert.equal(draft.agreement, '不要把照片贴在外面');
+  assert.deepEqual(draft.anchors, ['风铃']);
+  assert.deepEqual(
+    calls.map((c) => c.model),
+    [writer, director]
+  );
+  assert.match(calls[0].prompt, /从未告诉别人我怕风/);
+  assert.doesNotMatch(calls[0].instruction, /"anchors"|"goalProof"|"agreement"/);
+  assert.doesNotMatch(calls[1].prompt, /从未告诉别人我怕风/);
+  assert.match(calls[1].prompt, /她把相纸装进信封/);
+  assert.match(calls[1].prompt, /那你来保管/);
+  assert.equal(JSON.parse(calls[1].prompt).本次玩家原话, c.text);
+  assert.equal(delivery.summary([], []).window?.reserved, 420);
+});
+test('a cancelled scene cannot launch its second pass', async () => {
+  const s = fresh(),
+    c = command('begin'),
+    ctrl = new AbortController();
+  const engine = fake(() => {
+    ctrl.abort();
+    return proposal();
+  });
+  engine.splitDirection = true;
+  await assert.rejects(
+    composeScene(observeDraft(), engine, s, c, () => {}, sceneTask(s, c).task, ctrl.signal),
+    { name: 'AbortError' }
+  );
+  assert.deepEqual(
+    engine.requests.map((t) => t.name),
+    ['scene']
+  );
 });
 test('endpoint must be HTTPS or loopback, never inline credentials', async (t) => {
   assert.equal(endpoint('http://localhost:4567/v1/'), 'http://localhost:4567/v1');
@@ -241,6 +390,39 @@ test('Aimon repairs malformed replies once without replaying a transport failure
   });
   await assert.rejects(failed.ask(field), /quota/);
   assert.equal(calls, 5);
+});
+test('manual retry preserves only the exact responses within a single turn, without automatic transport retries', async () => {
+  const calls: string[] = [];
+  const task = { name: 'scene', data: {}, instruction: '一句', fields: { word: '回话' } };
+  const check = { ...task, name: 'review' };
+  const relay = async (b: object) => {
+    const name = (b as { model: string }).model;
+    calls.push(name);
+    if (calls.length === 3) throw new TemporaryModelError('网关 502');
+    return { result: JSON.stringify({ word: '回话' + calls.length }) };
+  };
+  const jobs = turnModels(together, relay);
+  const first = jobs.attempt();
+  assert.equal((await first.ask(task)).word, '回话1');
+  assert.equal((await first.ask(task)).word, '回话2');
+  await assert.rejects(
+    first.ask(check),
+    (e) => e instanceof TemporaryModelError && /Opus.*502/.test(e.message)
+  );
+  assert.deepEqual(calls, [writer, writer, director]);
+  const retry = jobs.attempt();
+  const receipt: number[] = [];
+  assert.equal((await retry.ask({ ...task, onContext: (r) => receipt.push(r.input) })).word, '回话1');
+  assert.equal(receipt.length, 1);
+  assert.equal((await retry.ask(task)).word, '回话2');
+  assert.equal((await retry.ask(check)).word, '回话4');
+  assert.equal((await jobs.attempt().ask({ ...task, data: { 玩家: '当天的新话' } })).word, '回话5');
+  assert.equal((await turnModels(together, relay).attempt().ask(task)).word, '回话6');
+  const ctl = new AbortController();
+  ctl.abort();
+  await assert.rejects(jobs.attempt().ask(task, ctl.signal), { name: 'AbortError' });
+  jobs.clear();
+  assert.equal((await jobs.attempt().ask(task)).word, '回话7');
 });
 test('Aimon in browser sends no credential or upstream location', async (t) => {
   const b64 = 'a'.repeat(128);

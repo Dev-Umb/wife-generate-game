@@ -60,6 +60,7 @@ export function inVoice(model: Model, seed: Seed): Model {
   return {
     label: model.label,
     parallelReview: model.parallelReview,
+    splitDirection: model.splitDirection,
     ask<T extends object>(task: Task<T>, signal?: AbortSignal) {
       // The companion is never the subject of a solo scene.
       if (task.name === 'solo') return model.ask(task, signal);

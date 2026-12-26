@@ -2,6 +2,7 @@
  * never an arbitrary API path or upstream host. Key material stays here. */
 import type { Connect, Plugin } from 'vite';
 import { execFile } from 'node:child_process';
+import { director, writer } from '../story/collaboration.ts';
 
 const base = 'https://aimon.umb.ink/v1';
 const hostPattern = /^(127\.0\.0\.1|localhost):(?:3000|4173)$/;
@@ -10,15 +11,17 @@ const modelName = /^[a-zA-Z0-9_.-]{1,100}$/;
 const maxArt = 8 * 1024 * 1024;
 
 // No UI, configuration file or generated bundle has access to the game
-// credential. Read it just in time and only for a validated image task.
-function imageCredential(): Promise<string> {
-  const injected = process.env.AIMON_IMAGE_API_KEY?.trim();
+// credentials. Read just one, after validating the task and model.
+function gameCredential(scope: 'story' | 'image'): Promise<string> {
+  const injected = (
+    scope === 'story' ? process.env.AIMON_STORY_API_KEY : process.env.AIMON_IMAGE_API_KEY
+  )?.trim();
   if (injected) return Promise.resolve(injected);
   if (process.platform !== 'darwin') return Promise.resolve('');
   return new Promise((resolve) => {
     execFile(
       '/usr/bin/security',
-      ['find-generic-password', '-s', 'ink.umb.aimon.after-seven.image', '-a', 'after-seven', '-w'],
+      ['find-generic-password', '-s', 'ink.umb.aimon.after-seven.' + scope, '-a', 'after-seven', '-w'],
       { encoding: 'utf8', timeout: 12000, maxBuffer: 4096 },
       (err, stdout) => {
         resolve(err ? '' : stdout.trim());
@@ -28,6 +31,7 @@ function imageCredential(): Promise<string> {
 }
 export function credentialScope(body: Record<string, unknown>) {
   if (body.kind === 'art' && body.model === 'gpt-image') return 'image';
+  if (body.kind === 'text' && (body.model === writer || body.model === director)) return 'story';
   if (body.kind === 'text' || body.kind === 'catalog') return 'text';
 }
 
@@ -132,13 +136,19 @@ export function aimon(): Plugin {
         if (!body || typeof body !== 'object' || Array.isArray(body)) return end({}, 400);
         const spec = gameRequest(body);
         if (!spec || (raw.length > 125000 && !spec.form)) return end({}, 400);
-        const image = credentialScope(body) === 'image';
-        const key = image ? await imageCredential() : process.env.AIMON_API_KEY?.trim();
+        const scope = credentialScope(body);
+        const image = scope === 'image';
+        const key =
+          scope === 'story' || scope === 'image'
+            ? await gameCredential(scope)
+            : process.env.AIMON_API_KEY?.trim();
         if (!key)
           return end({
             error: image
               ? '未找到 Aimon 绘图凭据。请解锁本机钥匙串或在服务端设置 AIMON_IMAGE_API_KEY。你可以继续上传图片。'
-              : '文字服务未配置 AIMON_API_KEY。可使用本机故事模型。',
+              : scope === 'story'
+                ? '未找到故事专用凭据。请解锁本机钥匙串或在服务端设置 AIMON_STORY_API_KEY。'
+                : '自选模型和目录需要在服务端配置 AIMON_API_KEY，故事专用凭据只支持 Opus 5.6 与 Gemini Neon。',
           });
         if (abort.signal.aborted) return;
         const signal = AbortSignal.any([
@@ -173,7 +183,7 @@ export function aimon(): Plugin {
           return end({ error: '上游未返回可用内容，请检查所选模型和接口。' });
         end({ result });
       } catch {
-        end({ error: 'Aimon 请求未完成，请检查服务和模型。' });
+        end({ error: 'Aimon 请求未完成，请检查服务和模型。', temporary: true });
       }
     });
   };

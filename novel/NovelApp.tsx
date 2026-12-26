@@ -20,6 +20,8 @@ import { drafts, dropDraft, recoverDraft, type Draft, type Workspace } from '../
 import { getAllSessions } from '../services/storageService.ts';
 import type { GameState } from '../types.ts';
 import type { Save } from '../story/types.ts';
+import { writingTeam } from '../story/collaboration.ts';
+import { TemporaryModelError } from '../story/model.ts';
 import { Stage } from './Stage.tsx';
 import { Setup } from './Setup.tsx';
 import { Reader } from './Reader.tsx';
@@ -436,7 +438,7 @@ function Cover({
   latest?: Save;
   resume: () => void;
 }) {
-  const { motion } = useGame();
+  const { motion, text, settings } = useGame();
   return (
     <main className="cover page">
       <Stage home portrait={artist} motion={motion} />
@@ -486,10 +488,16 @@ function Cover({
         </nav>
       </section>
       <footer className="cover-footer">
-        <span>
-          01　—　07　 <i />
-          　08
-        </span>
+        {writingTeam(text) ? (
+          <button className="story-models" onClick={settings} aria-label="查看云端故事模型">
+            Aimon　·　Opus 5.6 导演　/　Neon 写作
+          </button>
+        ) : (
+          <span>
+            01　—　07　 <i />
+            　08
+          </span>
+        )}
         <a href="/classic.html">
           进入原版 <ArrowRight />
         </a>
@@ -510,8 +518,8 @@ export function NovelApp() {
   const [shelf, list] = useState(() => !!readingByLink());
   const [busy, status] = useState('');
   const lock = useRef<AbortController | null>(null);
-  const [error, say] = useState<string>();
-  const fail = (e: unknown) => say(e instanceof Error ? e.message : '操作未完成，请重试');
+  const [error, say] = useState<{ message: string; retry?: () => void }>();
+  const fail = (e: unknown) => say({ message: e instanceof Error ? e.message : '操作未完成，请重试' });
   useEffect(() => {
     let active = true;
     drafts()
@@ -533,7 +541,7 @@ export function NovelApp() {
       lock.current?.abort();
     };
   }, []);
-  const run = async (label: string, job: Job) => {
+  const run = async (label: string, job: Job, retryable = false) => {
     if (lock.current) return false;
     const ctl = new AbortController();
     lock.current = ctl;
@@ -544,7 +552,18 @@ export function NovelApp() {
       });
       return !ctl.signal.aborted;
     } catch (e) {
-      if (!ctl.signal.aborted) fail(e);
+      if (!ctl.signal.aborted) {
+        ctl.abort();
+        if (retryable && e instanceof TemporaryModelError) {
+          say({
+            message: e.message,
+            retry: () => {
+              say(undefined);
+              void run(label, job, true);
+            },
+          });
+        } else fail(e);
+      }
       return false;
     } finally {
       if (lock.current === ctl) {
@@ -685,13 +704,24 @@ export function NovelApp() {
                   设置
                 </button>
               )}
-              <button className="primary" onClick={() => say(undefined)}>
+              <button className={error.retry ? 'bare' : 'primary'} onClick={() => say(undefined)}>
                 返回
               </button>
+              {error.retry && (
+                <button className="primary" onClick={error.retry}>
+                  重试这一步
+                </button>
+              )}
             </>
           }
         >
-          <p role="alert">{error}</p>
+          <p role="alert">{error.message}</p>
+          {error.retry && (
+            <p className="hint">
+              {prefs.text.provider === 'aimon' ? '重试会沿用这次已经收到的相同回复。' : ''}
+              新的请求可能计费。返回后仍可修改行动。
+            </p>
+          )}
         </Panel>
       )}
     </Context.Provider>

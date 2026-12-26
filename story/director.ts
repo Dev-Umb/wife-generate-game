@@ -557,7 +557,7 @@ export async function reflect(
   // rejected diaries she can still choose a place without reusing any
   // part of those drafts. A plan cannot retroactively become a fact.
   async function separatePlan() {
-    if (!route) return {};
+    if (!route && !model.splitDirection) return {};
     const plan = await generate<
       Pick<Reflection, 'intent' | 'pressure' | 'friction' | 'nextTime' | 'nextPlace'>
     >(
@@ -566,8 +566,9 @@ export async function reflect(
         name: 'itinerary',
         instruction:
           director +
-          '\n只考虑明日。她要去哪里，为什么偏偏选那里？用她想做的下一件事来选时段和地点。结合已有成果换个做法。不得替玩家行动、擅改约定或提前写下结果。',
-        data: { ...profile, 次日碰面地点: route.context },
+          '\n只考虑明日。用她想做的下一件事来选时段。结合已有成果换个做法。不得替玩家行动、擅改约定或提前写下结果。' +
+          (route ? '她要去哪里，为什么偏偏选那里？' : '她安排自己的时间，不能替玩家选择见面地点。'),
+        data: { ...profile, 次日碰面地点: route?.context },
         fields: planFields,
         temperature: 0.63,
         maxTokens: 270,
@@ -588,84 +589,96 @@ export async function reflect(
       pressure: plan.pressure,
       friction: plan.friction,
       nextTime: plan.nextTime,
-      nextPlace: plan.nextPlace && route.candidates.includes(plan.nextPlace) ? plan.nextPlace : undefined,
+      nextPlace: plan.nextPlace && route?.candidates.includes(plan.nextPlace) ? plan.nextPlace : undefined,
     };
   }
   let issue = '';
   let repairWorld = false;
+  // With separate providers only the director sees the plan and chooses
+  // tomorrow's route. The writer's private diary cannot certify progress.
+  let agenda: Awaited<ReturnType<typeof separatePlan>> | undefined;
   for (let attempt = 0; attempt < (repairWorld ? 4 : 3); attempt++) {
     // On the standalone pass, separate the diary from work, prior prose
     // and tomorrow's plan. Repeating their vocabulary can turn private life
     // into a second copy of the day shift. Never reuse a rejected plan.
-    const standalone = attempt >= 2;
-    const entry: PrivateDay = standalone
-      ? {
-          ...(await generate<Pick<PrivateDay, 'personal' | 'index' | 'keys'>>(
+    const standalone = !!model.splitDirection || attempt >= 2;
+    const writeDay = async (): Promise<PrivateDay> =>
+      standalone
+        ? {
+            ...(await generate<Pick<PrivateDay, 'personal' | 'index' | 'keys'>>(
+              model,
+              {
+                name: 'life',
+                instruction:
+                  '刚过完一天，写一篇只有自己读的日记。想一件别人不知道的生活小事。独处时，一个念头怎么让你临时改了主意？写出这个决定的具体后果。允许发现自己新的一面。从动作和心情写，不从物品写。只写自己，不写别人的行为，不涉及工作、购物、收藏和他人许可。不要复述要求，服从世界规则及禁区。',
+                data: {
+                  你的名字: s.book.name,
+                  种族: s.seed.race,
+                  平时的性子和口吻: freshTraits(s, own),
+                  只供写日记的往事若有后续只写新变化:
+                    model.splitDirection && !attempt && thread ? [thread.day, thread.body] : undefined,
+                  基调: s.seed.tone,
+                  世界: [s.seed.world || s.book.world, s.book.law, s.seed.rules, s.seed.limits],
+                  界限: now.明确不可公开,
+                  第几日: s.day,
+                  改稿要求: issue,
+                  ...(repairWorld
+                    ? {
+                        只写自己的反应:
+                          '地点和环境留白。只写一件你独自尝试的小事和内心的真实反应，不描写风景、设施或他人的行动。',
+                      }
+                    : {}),
+                },
+                fields: {
+                  personal:
+                    '第一人称日记，30至60字。写没人看见时一个与往常不同的小举动。不要提职业、物品和修理。',
+                  index: '今天的小事，12字内',
+                  keys: list('原文中的独特线索', 2, 4),
+                },
+                temperature: repairWorld ? 0.5 : 0.88,
+                maxTokens: 250,
+              },
+              signal
+            )),
+            intent: goal || s.book.interests || '',
+            friction: '',
+            pressure: '',
+          }
+        : await generate<PrivateDay>(
             model,
             {
               name: 'life',
               instruction:
-                '刚过完一天，写一篇只有自己读的日记。想一件别人不知道的生活小事。独处时，一个念头怎么让你临时改了主意？写出这个决定的具体后果。允许发现自己新的一面。从动作和心情写，不从物品写。只写自己，不写别人的行为，不涉及工作、购物、收藏和他人许可。不要复述要求，服从世界规则及禁区。',
-              data: {
-                你的名字: s.book.name,
-                种族: s.seed.race,
-                平时的性子和口吻: freshTraits(s, own),
-                基调: s.seed.tone,
-                世界: [s.seed.world || s.book.world, s.book.law, s.seed.rules, s.seed.limits],
-                界限: now.明确不可公开,
-                第几日: s.day,
-                改稿要求: issue,
-                ...(repairWorld
-                  ? {
-                      只写自己的反应:
-                        '地点和环境留白。只写一件你独自尝试的小事和内心的真实反应，不描写风景、设施或他人的行动。',
-                    }
-                  : {}),
-              },
-              fields: {
-                personal:
-                  '第一人称日记，30至60字。写没人看见时一个与往常不同的小举动。不要提职业、物品和修理。',
-                index: '今天的小事，12字内',
-                keys: list('原文中的独特线索', 2, 4),
-              },
-              temperature: repairWorld ? 0.5 : 0.88,
-              maxTokens: 250,
-            },
-            signal
-          )),
-          intent: goal || s.book.interests || '',
-          friction: '',
-          pressure: '',
-        }
-      : await generate<PrivateDay>(
-          model,
-          {
-            name: 'life',
-            instruction:
-              director +
-              `
+                director +
+                `
 先写明天的计划。围绕明天的目标，提出一件只有她能选择并主动做到的事，直接回应阻力。记得她做过的尝试，失败后要改主意或换办法，不再重做准备。没有目标才转向生活里的其他愿望。已有的承诺必须尊重。即使玩家不来，她也有自己的行程。不移动玩家、不假定会见面，计划尚未发生。遵守禁区，不能把排除的题材当成阻力。
 最后另写今天的个人日记，计划与日记讲两件事。独处时玩家不在场。她的人生还关心什么？用她的口吻写一件今天已经发生的私事，具体到让人一看就知道是她。避开职业、主线和主角两人相处的场景。可以写她挣扎后做了的小决定、独特的癖好、与某位旧识的变化，选一个角度。不要每次都写吃喝、买东西、清理东西和观景。日记不能替主线作结、获得许可、实现或放弃愿望。别照搬工作时的语气口癖，不要中英文混杂。`,
-            data: {
-              ...profile,
-              次日碰面地点: route?.context,
-              只供写日记的往事若有后续只写新变化: !attempt && thread ? [thread.day, thread.body] : undefined,
-              改稿要求: issue || undefined,
-              切入点: attempt ? '找一个她一直在回避但今天真的做到了的小事，与衣食和工作无关。' : undefined,
+              data: {
+                ...profile,
+                次日碰面地点: route?.context,
+                只供写日记的往事若有后续只写新变化:
+                  !attempt && thread ? [thread.day, thread.body] : undefined,
+                改稿要求: issue || undefined,
+                切入点: attempt ? '找一个她一直在回避但今天真的做到了的小事，与衣食和工作无关。' : undefined,
+              },
+              fields: {
+                ...planFields,
+                personal:
+                  '第一人称，只用50至75字写一件与工作和主线无关的小事。像偷偷写给自己看的，留一处有点丢脸或可爱的细节。不讲道理。',
+                index: '用具体人名、动作和结果为日记起短标题，不解释含义，15字内',
+                keys: list('她的私事索引词，含细节与关联词', 3, 5),
+              },
+              temperature: 0.78 + attempt * 0.1,
+              maxTokens: 600,
             },
-            fields: {
-              ...planFields,
-              personal:
-                '第一人称，只用50至75字写一件与工作和主线无关的小事。像偷偷写给自己看的，留一处有点丢脸或可爱的细节。不讲道理。',
-              index: '用具体人名、动作和结果为日记起短标题，不解释含义，15字内',
-              keys: list('她的私事索引词，含细节与关联词', 3, 5),
-            },
-            temperature: 0.78 + attempt * 0.1,
-            maxTokens: 600,
-          },
-          signal
-        );
-    if (!entry.personal || (!entry.intent && attempt < 2) || !entry.index)
+            signal
+          );
+    const [entry, plan] = await Promise.all([
+      writeDay(),
+      model.splitDirection && !agenda ? separatePlan() : agenda,
+    ]);
+    agenda = plan;
+    if (!entry.personal || (!entry.intent && !standalone) || !entry.index)
       issue = '日记和明天的行动必须完整。';
     else if (copiedDiary(entry.personal, entry.index, own))
       issue = '重复了以前的日记。这次换一个地点和对象，让她体验不同的生活。';
@@ -707,7 +720,7 @@ export async function reflect(
         ...(entry.nextPlace && route?.candidates.includes(entry.nextPlace)
           ? { nextPlace: entry.nextPlace }
           : {}),
-        ...(standalone ? await separatePlan() : {}),
+        ...(standalone ? (agenda ?? (await separatePlan())) : {}),
       };
     }
   }
@@ -724,7 +737,7 @@ export async function reflect(
     intent: goal || s.book.interests || '',
     friction: '',
     pressure: '',
-    ...(await separatePlan()),
+    ...(agenda ?? (await separatePlan())),
   };
 }
 

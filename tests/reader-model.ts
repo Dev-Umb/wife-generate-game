@@ -6,16 +6,20 @@ export function readerModel(): Model {
   const model = process.env.STORY_AIMON_MODEL?.trim();
   const origin = process.env.STORY_AIMON_PORT === '4173' ? 'http://127.0.0.1:4173' : 'http://127.0.0.1:3000';
   const base = model
-    ? createModel({ ...defaults.aimon, model }, async (body, signal) => {
-        const data = await sendJson(origin + '/__after-seven/aimon', body, { Origin: origin }, signal);
-        if (data.error) throw new Error(data.error);
-        return data;
-      })
+    ? createModel(
+        { ...defaults.aimon, model, director: process.env.STORY_AIMON_DIRECTOR?.trim() || undefined },
+        async (body, signal) => {
+          const data = await sendJson(origin + '/__after-seven/aimon', body, { Origin: origin }, signal);
+          if (data.error) throw new Error(data.error);
+          return data;
+        }
+      )
     : createModel(localDefaults);
   if (!process.env.STORY_TRACE) return base;
   return {
     label: base.label,
     parallelReview: base.parallelReview,
+    splitDirection: base.splitDirection,
     async ask(task, signal) {
       const info = task.data as Record<string, unknown>;
       if (info?.草稿作废原因 || info?.改稿要求) console.log('revision', info.草稿作废原因 || info.改稿要求);

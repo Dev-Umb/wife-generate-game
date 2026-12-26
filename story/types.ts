@@ -213,6 +213,7 @@ export interface Save {
 
 export interface TextConfig {
   provider: 'llama' | 'openai' | 'gemini' | 'aimon';
+  director?: string;
   base: string;
   model: string;
   key: string;

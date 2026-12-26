@@ -350,3 +350,43 @@ test('an approval has a scope, a date, an actor and a branch', () => {
     ''
   );
 });
+
+test('a restriction on working is not a veto on a day off, and dates belong to the application', () => {
+  const s = before(3);
+  const reply = (answer: string) => {
+    const branch = structuredClone(s);
+    append(
+      branch,
+      command('talk'),
+      proposal({
+        action: '绯罗接过热面包，用传话筒向白芷请明日白天的假。' + answer + '。',
+        line: '哨亭外。',
+      })
+    );
+    return branch;
+  };
+  const words = '那头白芷准了，条件是金栗独守，她不许插手或返岗';
+  const granted = reply(words);
+  const day = granted.day;
+  assert.ok(!unverifiedGrant(granted, '白芷批准了。'));
+  granted.day++;
+  const seq = sequence(granted)!;
+  assert.equal(seq.gate?.quote, words);
+  assert.equal(seq.gate?.status, 'granted');
+  assert.equal(seq.gate?.forDay, day + 1);
+  assert.deepEqual(sameAttempt(granted, seq), [granted.turns.at(-1)]);
+  assert.match(progressContext(seq)!.接下来 ?? "", /不重做申请/);
+  assert.ok(
+    sequenceIssue(granted, command('act'), proposal({ action: '绯罗重新填写请假申请表。', line: '' }))
+  );
+  for (const text of [
+    '那头白芷没准了',
+    '白芷如果准了，条件是不能插手',
+    '白芷说金栗获准了，条件是不能插手',
+    '白芷还没批准，条件是找到替班才会批',
+    '金栗准了，条件是不许插手',
+    '白芷准了，条件是找人替班，随后又撤销了许可',
+  ]) {
+    assert.notEqual(sequence(reply(text))?.gate?.status, 'granted', text);
+  }
+});

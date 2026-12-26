@@ -1,5 +1,6 @@
 import type { TextConfig, ArtConfig } from './types.ts';
 import { packContext, type ContextRead } from './context.ts';
+import { assignedModel, together, writingTeam } from './collaboration.ts';
 
 export const localDefaults: TextConfig = {
   provider: 'llama',
@@ -7,6 +8,19 @@ export const localDefaults: TextConfig = {
   model: 'qwen3.6-35b-a3b',
   key: '',
 };
+export function storyPreference(
+  previous: TextConfig | undefined,
+  preferred?: string,
+  savedVersion?: number
+): TextConfig {
+  if (preferred === 'local') return { ...localDefaults };
+  const oldDefault =
+    previous?.provider === localDefaults.provider &&
+    previous.base === localDefaults.base &&
+    previous.model === localDefaults.model;
+  if (preferred === 'team' && (!previous || (oldDefault && !savedVersion))) return { ...together };
+  return previous ? { ...previous, key: '' } : { ...localDefaults };
+}
 export const artDefaults: ArtConfig = {
   provider: 'aimon',
   base: '',
@@ -45,7 +59,7 @@ export function savedArt(config?: Partial<ArtConfig>, version?: number): ArtConf
 }
 export const defaults: Record<TextConfig['provider'], TextConfig> = {
   llama: localDefaults,
-  aimon: { provider: 'aimon', base: '', model: 'gpt-6.3-astra', key: '' },
+  aimon: { ...together, director: undefined },
   openai: { provider: 'openai', base: 'https://api.openai.com/v1', model: 'gpt-4.1-mini', key: '' },
   gemini: { provider: 'gemini', base: '', model: 'gemini-3-flash-preview', key: '' },
 };
@@ -68,10 +82,12 @@ export interface Task<T> {
 export interface Model {
   label: string;
   parallelReview?: boolean;
+  splitDirection?: boolean;
   ask<T extends object>(task: Task<T>, signal?: AbortSignal): Promise<T>;
 }
 export const list = (description: string, min: number, max: number) => ({ list: description, min, max });
 export class FormatError extends Error {}
+export class TemporaryModelError extends Error {}
 const localLimit: Record<string, number> = { title: 14, action: 112, line: 80, next: 48 };
 
 /** A JSON grammar can terminate a string halfway through a sentence and
@@ -224,8 +240,8 @@ export async function sendJson(
     });
   } catch (err) {
     if (signal?.aborted) throw err;
-    if (timeout.aborted) throw new Error('模型响应超时，进度没有改变。请重试或更换模型。');
-    throw new Error('服务未连接。请检查模型服务是否已启动、地址和跨域设置。');
+    if (timeout.aborted) throw new TemporaryModelError('模型响应超时，进度没有改变。请重试或更换模型。');
+    throw new TemporaryModelError('服务未连接。请检查模型服务是否已启动、地址和跨域设置。');
   }
   if (!response.ok) {
     const msg: Record<number, string> = {
@@ -234,9 +250,12 @@ export async function sendJson(
       403: '没有访问权限',
       404: '请检查模型名与接口地址',
       429: '请求过多或余额不足',
+      502: '上游没有正常返回。当前进度已保留，可稍后重试。',
       503: '模型尚未就绪',
+      504: '上游等待超时。当前进度已保留，可稍后重试。',
     };
-    throw new Error(`服务错误 ${response.status} · ${msg[response.status] ?? '暂时无法生成'}`);
+    const Problem = [408, 500, 502, 503, 504].includes(response.status) ? TemporaryModelError : Error;
+    throw new Problem(`服务错误 ${response.status} · ${msg[response.status] ?? '暂时无法生成'}`);
   }
   return response.json();
 }
@@ -249,7 +268,10 @@ export async function askAimon(body: object, signal?: AbortSignal, ms?: number) 
     signal,
     ms
   );
-  if (data?.error) throw new Error(data.error);
+  if (data?.error) {
+    if (data.temporary) throw new TemporaryModelError(data.error);
+    throw new Error(data.error);
+  }
   return data;
 }
 export function geminiURL(model: string) {
@@ -260,11 +282,13 @@ export function geminiURL(model: string) {
   );
 }
 export function createModel(config: TextConfig, relay = askAimon): Model {
-  const { provider, model, key, base } = config;
+  const { provider, key, base } = config;
   return {
-    label: model,
+    label: writingTeam(config) ? 'Opus 5.6 · Gemini Neon' : config.model,
     parallelReview: provider === 'aimon',
+    splitDirection: provider === 'aimon' && !!config.director && config.director !== config.model,
     async ask<T extends object>(task: Task<T>, signal?: AbortSignal): Promise<T> {
+      const model = assignedModel(config, task.name);
       if (!model.trim()) throw new Error('请先填写模型名称');
       const spec = schema(task.fields, provider === 'llama' ? task.name : '');
       const system =
@@ -290,7 +314,15 @@ export function createModel(config: TextConfig, relay = askAimon): Model {
           const instruction = attempt
             ? system + '\n上一次返回格式有误。请遵循以上取值范围，逐个填写所有字段，不用 Markdown。'
             : system;
-          const reply = await relay({ kind: 'text', model, prompt, instruction }, signal);
+          const reply = await relay({ kind: 'text', model, prompt, instruction }, signal).catch(
+            (err: unknown) => {
+              if (signal?.aborted || !writingTeam(config) || !(err instanceof Error)) throw err;
+              const Problem = err instanceof TemporaryModelError ? TemporaryModelError : Error;
+              throw new Problem(
+                (model === config.director ? 'Opus 5.6 导演' : 'Gemini Neon 写作') + ' · ' + err.message
+              );
+            }
+          );
           try {
             if (typeof reply.result !== 'string') throw new FormatError('没有可用的模型输出');
             return readObject(reply.result, task.fields);
@@ -351,16 +383,22 @@ export function createModel(config: TextConfig, relay = askAimon): Model {
   };
 }
 export async function testConnection(config: TextConfig, signal?: AbortSignal) {
-  const answer = await createModel(config).ask<{ word: string }>(
-    {
-      name: 'hello',
-      instruction: '按要求写一句十字以内的中文问候。',
-      data: { language: 'zh' },
-      fields: { word: '一句简短问候' },
-      maxTokens: 100,
-    },
-    signal
-  );
-  if (!answer.word) throw new Error('模型没有返回问候');
-  return answer.word;
+  const service = createModel(config);
+  const greet = async (name: string) => {
+    const answer = await service.ask<{ word: string }>(
+      {
+        name,
+        instruction: '按要求写一句十字以内的中文问候。',
+        data: { language: 'zh' },
+        fields: { word: '一句简短问候' },
+        maxTokens: 100,
+      },
+      signal
+    );
+    if (!answer.word) throw new Error('模型没有返回问候');
+    return answer.word;
+  };
+  if (!service.splitDirection) return greet('hello');
+  const [stage, prose] = await Promise.all([greet('director_hello'), greet('hello')]);
+  return '导演「' + stage + '」 · 写作「' + prose + '」';
 }

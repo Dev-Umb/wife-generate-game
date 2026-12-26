@@ -10,7 +10,6 @@
 
 ```sh
 npm ci
-npm run models
 npm run play
 ```
 
@@ -64,13 +63,17 @@ npm run play
 
 ## 模型与边界
 
-默认文字使用 [Qwen3.6-35B-A3B](https://huggingface.co/Qwen/Qwen3.6-35B-A3B) 的 [Unsloth UD-Q3_K_XL](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF) 量化权重和 [llama.cpp](https://github.com/ggml-org/llama.cpp)，只监听本机 `8790`。更换本地权重可设 `LLAMA_SERVER`、`ANIMA_GGUF`、`ANIMA_MODEL`，同时修改游戏设置中的模型名。
+**故事模型**　`npm run play` 发现 Aimon 故事专用凭据时，默认使用 Opus 5.6 做导演，Gemini Neon 写正文和对白，不启动本机推理。标题页可以查看分工。旧版未调整的本机默认配置会随这次升级切换，已自选的模型和新版手动保存的设置保留。只读书架样章不调用模型。测试连接会向两个模型各发一条简短问候。
+
+没有故事凭据时，`npm run play` 会尝试连接或启动已安装的本机文字模型。也可明确运行 `npm run play -- --local` 使用本机文字。首次使用先执行 `npm run models`。本地选项使用 [Qwen3.6-35B-A3B](https://huggingface.co/Qwen/Qwen3.6-35B-A3B) 的 [Unsloth UD-Q3_K_XL](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF) 量化权重和 [llama.cpp](https://github.com/ggml-org/llama.cpp)，只监听本机 `8790`。更换本地权重可设 `LLAMA_SERVER`、`ANIMA_GGUF`、`ANIMA_MODEL`，同时修改游戏设置中的模型名。此开关不改变绘图配置。
 
 设置还提供 Gemini、OpenAI 兼容服务及 Gradio 绘图。直连密钥仅留在当前标签页的会话存储，切换服务地址会清空它。**选择云服务后**，故事请求会把相关设定、选中的角色回忆与近期对白交给所选服务。绘图默认发送画室显示的文字。选择 Aimon 的 `gpt-image` 后，生成表情或本幕插画时可以为不超过 8 MB 的原画单次勾选「这次参考常驻立绘」。此操作会把常驻立绘连同描述发往 Aimon，网关会保留图片。只使用有权上传、无隐私内容的图片。远端可能留存输入或收费，请使用可信服务和虚构资料。
 
 **Aimon 绘图**　在新版和原版中默认使用 `gpt-image`。画室只在点击生成时请求，原版的剧情工具也可触发绘图。文字生成和绘图分开配置。游戏服务端从 macOS 钥匙串读取服务名 `ink.umb.aimon.after-seven.image`、账户 `after-seven` 的通用密码，也可以向服务进程单独注入 `AIMON_IMAGE_API_KEY`。请勿在网页里填写这把 Key。密钥查询只在校验主机、来源、操作、模型、尺寸、提示词和参考图之后发生。服务端将单张图片请求发往 Aimon 的 `/images/generations` 或 `/images/edits`。缺少凭据时仍可上传图片。网络或绘图失败时保留旧图，不调用本机绘图程序。历史版本用过的本机模型文件不随升级删除。
 
-**Aimon 文字服务**　可选。通过密钥管理工具向启动进程单独注入 `AIMON_API_KEY`，重启 `npm run play` 或 `npm run dev`，然后在故事模型设置中选「Aimon · 本机转发」。可读取文字密钥的模型列表或直接填写别名。绘图凭据不供文字或目录接口使用。上述用途限制在游戏服务端实施。两项配置均只接受本机同源请求，密钥不写入前端和存档。**不要给密钥加 `VITE_` 前缀，不要把它提交进 Git。** 单独托管 `dist` 时没有 Aimon 转发服务。
+**Aimon 文字服务**　故事专用凭据来自 macOS 钥匙串服务 `ink.umb.aimon.after-seven.story`、账户 `after-seven`，也可向启动进程注入 `AIMON_STORY_API_KEY`。游戏仅用它访问 `claude-opus-5-6` 与 `gemini-4-neon`。在 `npm run dev` 下可到「设置 → 故事模型 → Aimon · 本机转发」启用该组合。要访问模型目录或其他自选文字模型，需另向服务端注入通用的 `AIMON_API_KEY`。
+
+用途限制在游戏服务端实施。专用凭据相互独立，不用于目录请求。游戏只接受本机同源请求，服务端凭据不进入前端或存档。**不要给密钥加 `VITE_` 前缀，不要把它提交进 Git。** 单独托管 `dist` 时没有 Aimon 转发服务。
 
 当前是单主角、可继续的开放叙事原型。场景有时间色调、表情切换、视差与触摸交互。没有 Live2D 骨骼文件。多次生图可能出现人物漂移，参考图也不能保证完全一致。剧情判断仍有误读，遇到问题可换个说法，或用行动菜单「跳出这一幕」。生成失败时保留上一次成功存档。
 
@@ -84,7 +87,7 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-浏览器测试使用隔离的 Chromium 和模拟回复，可用 `CHROME_BIN` 指定已有的兼容浏览器。以下命令会调用本机真实文本模型，请先在另一个终端运行 `npm run play`，依次执行。生成结果会随采样变化。
+浏览器测试使用隔离的 Chromium 和模拟回复，可用 `CHROME_BIN` 指定已有的兼容浏览器。以下命令会调用本机真实文本模型，请先在另一个终端运行 `npm run play -- --local`，依次执行。生成结果会随采样变化。
 
 ```sh
 npm run test:live
@@ -109,4 +112,4 @@ npm run test:outcomes
 
 测试覆盖完整七天到下一章、同一起点分歧、回忆与时间跳跃、角色主动性、跨周约定、独处和公开后的记忆、离场、物品交接与愿望成立的正反例。程序断言无法判断文笔或全部因果，另见[实玩记录](docs/playthrough/README.md)。
 
-如需自愿对照云端模型，先按上文配置本机转发，再在另一个终端运行 `STORY_AIMON_MODEL=gpt-6.3-astra npm run test:sunrise -- shared secret`。此命令把随项目提供的虚构测试片段发送至 Aimon，会计入用量。默认测试连接本机 3000 端口，预览服务改用 `STORY_AIMON_PORT=4173`。使用的凭据由服务端进程持有，脚本不读取密钥。
+如需自愿对照云端模型，先按上文配置本机转发，再在另一个终端运行 `STORY_AIMON_MODEL=gemini-4-neon STORY_AIMON_DIRECTOR=claude-opus-5-6 npm run test:dragon -- 9 34`。此命令把随项目提供的虚构测试片段发送至 Aimon，会计入用量。默认测试连接本机 3000 端口，预览服务改用 `STORY_AIMON_PORT=4173`。使用的凭据由服务端进程持有，脚本不读取密钥。

@@ -1,6 +1,7 @@
 import { list, FormatError, type Model, type Task } from './model.ts';
 import { inVoice } from './reference.ts';
 import { observeDraft } from './context.ts';
+import { composeScene, type Proposal, type Draft } from './composition.ts';
 import { opensAt, todaysMeeting, meetingContext } from './meetings.ts';
 import { closedRoute } from './calendar.ts';
 import { addressedGuest, guestScene } from './cast.ts';
@@ -194,14 +195,8 @@ const directions: Record<Command['kind'], string> = {
   continue:
     '新章的第一幕，已进入下一周。从前一周真实留下的变化开场，以新的具体行动追求她的新目标。避免重复初遇。',
 };
-interface Proposal extends Scene {
-  agreement: string;
-  cancel: string;
-  replaces: string;
-}
 // The writer never speaks for the player. Only the final, accepted surface
 // text can be sent to the separate reader who suggests the next choices.
-type Draft = Omit<Proposal, 'options'>;
 const fields: Task<Draft>['fields'] = {
   title: '这幕的独特短标题，最多8字',
   line: '主角对玩家说的一句口语，直接回答问题。不带名字、旁白或外层引号。最多38字，静默或未联系才留空',
@@ -1470,8 +1465,12 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
         ? await guestScene(model, task, s, c, guest, issue, signal)
         : reduce
           ? await shortScene(model, s, c, issue, signal)
-          : await delivery.ask(
+          : await composeScene(
+              delivery,
               model,
+              s,
+              c,
+              progress,
               {
                 ...task,
                 data: {

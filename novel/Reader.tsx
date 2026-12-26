@@ -35,6 +35,7 @@ import { playerInput, leftScene, startTomorrow } from '../story/commands.ts';
 import { playerOptions } from '../story/options.ts';
 import { privateTurn, playerView, chapterSources } from '../story/memory.ts';
 import { createModel } from '../story/model.ts';
+import { turnModels } from '../story/retry.ts';
 import { Stage } from './Stage.tsx';
 import { Field, pad, Panel, SettingsButton, useGame, type Amend } from './ui.tsx';
 import { Journal, type JournalTab } from './Journal.tsx';
@@ -196,25 +197,32 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
   const portrait = expressionFor(s.portrait, s.faces, scene.mood);
   const background = s.frames['place:' + s.location] || s.background;
   const item = s.items.find((i) => i.id === sketch);
-  const send = (c: Command) =>
-    run('翻到下一页…', async (signal, progress) => {
-      stopHints();
-      let suggest: Suggest | undefined;
-      const next = await play(s, c, createModel(text), progress, signal, {
-        suggestions,
-        deferOptions: (task) => {
-          suggest = task;
-        },
-      });
-      await amend(next, signal);
-      type('');
-      after('');
-      inspire(undefined);
-      chooseStart('');
-      chooseTomorrow('');
-      close();
-      if (suggest && !signal.aborted) void loadHints(suggest, c.id, next.revision + 1);
-    });
+  const send = (c: Command) => {
+    const models = turnModels(text);
+    return run(
+      '翻到下一页…',
+      async (signal, progress) => {
+        stopHints();
+        let suggest: Suggest | undefined;
+        const next = await play(s, c, models.attempt(), progress, signal, {
+          suggestions,
+          deferOptions: (task) => {
+            suggest = task;
+          },
+        });
+        models.clear();
+        await amend(next, signal);
+        type('');
+        after('');
+        inspire(undefined);
+        chooseStart('');
+        chooseTomorrow('');
+        close();
+        if (suggest && !signal.aborted) void loadHints(suggest, c.id, next.revision + 1);
+      },
+      true
+    );
+  };
   const talk = () => input.trim() && send(playerInput(s, input));
   // These are disposable reading aids. Asking for hints never advances
   // time, replaces the draft in the composer, or changes another open tab.

@@ -188,3 +188,45 @@ test('following her agenda survives discarded diaries without inheriting a rejec
   assert.equal(explicit.nextPlace, undefined);
   assert.equal(model.requests.filter((t) => t.name === 'itinerary').length, 1);
 });
+
+test('split direction keeps a single plan through diary rewrites and honors player-selected locations', async () => {
+  const s = initial();
+  let tries = 0;
+  const plan = {
+    intent: '当面问表姐愿不愿意合唱',
+    friction: '刚刚闹过别扭',
+    pressure: '表姐要出发了',
+    nextTime: '薄暮',
+    nextPlace: '排练室',
+  };
+  const m = fake((t) =>
+    t.name === 'itinerary'
+      ? plan
+      : t.name === 'life'
+        ? {
+            ...journal,
+            personal: ++tries === 1 ? '' : '我这回没说上次那个笑话，结果自己先憋得满脸通红。',
+            intent: '作废的安排',
+            nextPlace: '厨房',
+          }
+        : undefined
+  );
+  m.splitDirection = true;
+  const day = await reflect(m, s, undefined, true);
+  assert.equal(day.intent, plan.intent);
+  assert.equal(day.nextPlace, plan.nextPlace);
+  assert.equal(day.nextTime, plan.nextTime);
+  assert.match(day.personal, /笑话/);
+  assert.equal(m.requests.filter((t) => t.name === 'itinerary').length, 1);
+  assert.equal(tries, 2);
+  for (const t of m.requests.filter((t) => t.name === 'life')) {
+    assert.deepEqual(Object.keys(t.fields).sort(), ['index', 'keys', 'personal']);
+    assert.doesNotMatch(JSON.stringify(t.data), /要出发了|作废的安排|当面问表姐/);
+  }
+  const player = await reflect(m, s);
+  assert.equal(player.nextPlace, undefined);
+  assert.equal(player.intent, plan.intent);
+  const explicit = m.requests.filter((t) => t.name === 'itinerary');
+  assert.equal(explicit.length, 2);
+  assert.ok(!('nextPlace' in explicit[1].fields));
+});

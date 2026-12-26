@@ -6,12 +6,13 @@ import {
   artProviders,
   defaults,
   endpoint,
-  localDefaults,
+  storyPreference,
   savedArt,
   remoteArtEndpoint,
   testConnection,
 } from '../story/model.ts';
 import type { TextConfig, ArtConfig } from '../story/types.ts';
+import { together, writingTeam } from '../story/collaboration.ts';
 import { Done, Field, Panel, Tabs, useGame } from './ui.tsx';
 
 export interface Preferences {
@@ -32,13 +33,24 @@ function load<T>(store: Storage, key: string, fallback: T): T {
 }
 type Keys = Record<string, { endpoint: string; value: string }>;
 export function getPreferences(): Preferences {
-  const fallback = { text: localDefaults, art: artDefaults, motion: true, isolate: true, suggestions: true };
+  const preferred = import.meta.env.VITE_AFTER_SEVEN_STORY;
+  const fallback = {
+    text: storyPreference(undefined, preferred),
+    art: artDefaults,
+    motion: true,
+    isolate: true,
+    suggestions: true,
+  };
   try {
-    const saved = load<Partial<Preferences> & { artVersion?: number }>(localStorage, session, {});
+    const saved = load<Partial<Preferences> & { artVersion?: number; textVersion?: number }>(
+      localStorage,
+      session,
+      {}
+    );
     const prefs = {
       ...fallback,
       ...saved,
-      text: { ...(saved.text || localDefaults) },
+      text: storyPreference(saved.text, preferred, saved.textVersion),
       art: savedArt(saved.art, saved.artVersion),
     };
     const secrets = load<Keys>(sessionStorage, session, {});
@@ -62,6 +74,7 @@ function putPreferences(p: Preferences) {
   localStorage.setItem(
     session,
     JSON.stringify({
+      textVersion: 1,
       text: { ...p.text, key: '' },
       artVersion: 2,
       art: { ...p.art, key: '' },
@@ -90,6 +103,7 @@ const options = <T extends TextConfig | ArtConfig>(
   const p = conf.provider;
   const noKey = p === 'llama' || p === 'aimon';
   const cloudArt = p === 'aimon' && 'size' in conf;
+  const team = !('size' in conf) && writingTeam(conf);
   return (
     <>
       <label className="field">
@@ -110,7 +124,24 @@ const options = <T extends TextConfig | ArtConfig>(
           set={(base) => set({ ...conf, base, key: '' })}
         />
       )}
-      {p !== 'gradio' && !cloudArt && (
+      {p === 'aimon' && !cloudArt && (
+        <label className="field">
+          <span>创作分工</span>
+          <select
+            value={team ? 'team' : 'single'}
+            onChange={(e) => set({ ...conf, ...(e.target.value === 'team' ? together : defaults.aimon) })}
+          >
+            <option value="team">Opus 5.6 导演 · Gemini Neon 写作</option>
+            <option value="single">指定一个模型</option>
+          </select>
+          {team && (
+            <small className="hint">
+              Opus 负责角色计划、事件推进、记忆索引和校对。Neon 写旁白、对白、日记和尾声。使用服务端专用凭据。
+            </small>
+          )}
+        </label>
+      )}
+      {p !== 'gradio' && !cloudArt && !team && (
         <Field
           label="模型名"
           value={conf.model}
@@ -123,7 +154,7 @@ const options = <T extends TextConfig | ArtConfig>(
           gpt-image　<span className="hint">云端绘图 · 服务端授权</span>
         </p>
       )}
-      {p === 'aimon' && !cloudArt && (
+      {p === 'aimon' && !cloudArt && !team && (
         <>
           <button className="subtle" onClick={catalog}>
             从 Aimon 读取模型
@@ -145,7 +176,7 @@ const options = <T extends TextConfig | ArtConfig>(
             </label>
           )}
           <p className="hint">
-            使用本机服务端 AIMON_API_KEY，内容会转发到 Aimon 并可能被网关记录。只有选用这项服务时才会发送。
+            故事专用 Key 支持 Gemini Neon 和 Opus 5.6。读取目录或使用其他模型需另设 AIMON_API_KEY。
           </p>
         </>
       )}
@@ -206,7 +237,7 @@ export function PreferencesPanel({ close, apply }: { close: () => void; apply: (
         <>
           {options(
             text,
-            defaults,
+            { ...defaults, aimon: together },
             (c) => {
               report('');
               setText(c);
@@ -217,7 +248,7 @@ export function PreferencesPanel({ close, apply }: { close: () => void; apply: (
           <p className="hint">
             {text.provider === 'llama' &&
             /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?=[:/]|$)/.test(text.base)
-              ? '默认由本机 Qwen3.6 35B A3B 写作。请从项目目录运行 npm run play，或指定支持 JSON Schema 的本地服务。'
+              ? '本机 Qwen3.6 35B A3B 可用 npm run play -- --local 启动，也可指定支持 JSON Schema 的本地服务。'
               : '故事服务会收到设定、近期对白、相关回忆和角色私事。独行时还会发送你的行动和相关独行片段。手账里手写的便笺不会发送。请使用可信服务，调用可能产生费用。'}
           </p>
           <button className="subtle" onClick={test}>

@@ -17,6 +17,7 @@ const ctx = await browser.newContext({
 });
 const origin = 'http://127.0.0.1:3000';
 const sketches = [];
+const greetings = [];
 const requested = [],
   errors = [];
 const headers = {
@@ -54,7 +55,15 @@ await ctx.route('**/*', async (route) => {
     url = new URL(req.url());
   if (url.origin === origin) {
     if (url.pathname === '/__after-seven/aimon') {
-      const { model, reference, prompt } = req.postDataJSON();
+      const { kind, model, reference, prompt, instruction } = req.postDataJSON();
+      if (kind === 'text') {
+        assert.match(instruction, /问候/);
+        assert.ok(['gemini-4-neon', 'claude-opus-5-6'].includes(model));
+        greetings.push(model);
+        return route.fulfill({
+          json: { result: JSON.stringify({ word: model === 'gemini-4-neon' ? '窗外有雪' : '请进' }) },
+        });
+      }
       assert.equal(model, 'gpt-image');
       assert.ok(prompt);
       sketches.push(Boolean(reference));
@@ -199,6 +208,29 @@ try {
   assert.equal((await db()).length, 0);
   await click('返回书架');
   await close();
+  await click('设置');
+  const textService = dialog('设置').getByLabel('服务', { exact: true });
+  await textService.selectOption('aimon');
+  const team = dialog('设置').getByLabel(/创作分工/);
+  assert.equal(await team.inputValue(), 'team');
+  assert.equal(await dialog('设置').locator('input[type=password]').count(), 0);
+  assert.equal(await dialog('设置').getByText('从 Aimon 读取模型').count(), 0);
+  await team.selectOption('single');
+  await dialog('设置').getByText('从 Aimon 读取模型').waitFor();
+  await team.selectOption('team');
+  assert.deepEqual(greetings, []);
+  await click('测试连接');
+  await dialog('设置')
+    .getByText(/导演「请进」 · 写作「窗外有雪」/)
+    .waitFor();
+  assert.deepEqual(greetings.sort(), ['claude-opus-5-6', 'gemini-4-neon']);
+  await click('保存');
+  await page.reload();
+  await click('查看云端故事模型');
+  assert.equal(await team.inputValue(), 'team');
+  await textService.selectOption('llama');
+  await click('保存');
+  await dialog('设置').waitFor({ state: 'hidden' });
   const togglePaper = async () => {
     await click('设置');
     await click('阅读');
@@ -441,7 +473,13 @@ try {
   mode = 'fail';
   await click('发送');
   await dialog('这一步没完成').waitFor();
+  await dialog('这一步没完成').getByText('重试这一步').waitFor();
+  const failedRequests = requested.length;
+  await click('重试这一步');
+  await dialog('这一步没完成').waitFor();
+  assert.equal(requested.length, failedRequests + 1);
   await click('返回');
+  assert.equal(await free().inputValue(), '周六去看戏');
   assert.deepEqual((await db())[0], afterNote);
   mode = 'ok';
   const toggleHints = async () => {
@@ -455,7 +493,12 @@ try {
   };
   await toggleHints();
   const beforeHint = requested.filter((x) => x.name === 'options').length;
+  mode = 'fail';
   await click('发送');
+  await dialog('这一步没完成').waitFor();
+  assert.deepEqual((await db())[0], afterNote);
+  mode = 'ok';
+  await click('重试这一步');
   await page.getByText('试试', { exact: true }).waitFor();
   await screenshot('reader-post');
   const committed = (await db())[0];
