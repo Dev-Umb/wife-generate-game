@@ -7,6 +7,8 @@ import {
   defaults,
   endpoint,
   localDefaults,
+  savedArt,
+  remoteArtEndpoint,
   testConnection,
 } from '../story/model.ts';
 import type { TextConfig, ArtConfig } from '../story/types.ts';
@@ -32,11 +34,20 @@ type Keys = Record<string, { endpoint: string; value: string }>;
 export function getPreferences(): Preferences {
   const fallback = { text: localDefaults, art: artDefaults, motion: true, isolate: true, suggestions: true };
   try {
-    const prefs = { ...fallback, ...load(localStorage, session, fallback) };
+    const saved = load<Partial<Preferences> & { artVersion?: number }>(localStorage, session, {});
+    const prefs = {
+      ...fallback,
+      ...saved,
+      text: { ...(saved.text || localDefaults) },
+      art: savedArt(saved.art, saved.artVersion),
+    };
     const secrets = load<Keys>(sessionStorage, session, {});
     for (const which of ['text', 'art'] as const) {
       const config = prefs[which];
-      config.key = secrets[which]?.endpoint === address(config) ? secrets[which].value : '';
+      config.key =
+        config.provider !== 'aimon' && secrets[which]?.endpoint === address(config)
+          ? secrets[which].value
+          : '';
     }
     return prefs;
   } catch {
@@ -52,6 +63,7 @@ function putPreferences(p: Preferences) {
     session,
     JSON.stringify({
       text: { ...p.text, key: '' },
+      artVersion: 2,
       art: { ...p.art, key: '' },
       motion: p.motion,
       isolate: p.isolate,
@@ -65,7 +77,6 @@ const naming = {
   llama: '本机模型',
   openai: 'OpenAI 兼容',
   gemini: 'Gemini',
-  local: '本机绘图',
   gradio: 'Gradio',
   aimon: 'Aimon · 本机转发',
 };
@@ -77,7 +88,8 @@ const options = <T extends TextConfig | ArtConfig>(
   catalog: () => void
 ) => {
   const p = conf.provider;
-  const noKey = p === 'local' || p === 'llama' || p === 'aimon';
+  const noKey = p === 'llama' || p === 'aimon';
+  const cloudArt = p === 'aimon' && 'size' in conf;
   return (
     <>
       <label className="field">
@@ -90,15 +102,15 @@ const options = <T extends TextConfig | ArtConfig>(
           ))}
         </select>
       </label>
-      {p !== 'gemini' && p !== 'local' && p !== 'aimon' && (
+      {p !== 'gemini' && p !== 'aimon' && (
         <Field
           label={p === 'gradio' ? 'Gradio 调用地址' : '服务地址'}
           value={conf.base}
-          placeholder={p === 'gradio' ? 'http://127.0.0.1:7860/gradio_api/call/generate' : 'https://…/v1'}
+          placeholder={p === 'gradio' ? 'https://…/gradio_api/call/generate' : 'https://…/v1'}
           set={(base) => set({ ...conf, base, key: '' })}
         />
       )}
-      {p !== 'gradio' && p !== 'local' && (
+      {p !== 'gradio' && !cloudArt && (
         <Field
           label="模型名"
           value={conf.model}
@@ -106,7 +118,12 @@ const options = <T extends TextConfig | ArtConfig>(
           set={(model) => set({ ...conf, model })}
         />
       )}
-      {p === 'aimon' && (
+      {cloudArt && (
+        <p>
+          gpt-image　<span className="hint">云端绘图 · 服务端授权</span>
+        </p>
+      )}
+      {p === 'aimon' && !cloudArt && (
         <>
           <button className="subtle" onClick={catalog}>
             从 Aimon 读取模型
@@ -168,7 +185,10 @@ export function PreferencesPanel({ close, apply }: { close: () => void; apply: (
   const save = () => {
     try {
       for (const c of [text, art]) {
-        if (c.provider !== 'gemini' && c.provider !== 'local' && c.provider !== 'aimon') endpoint(c.base);
+        if (c.provider !== 'gemini' && c.provider !== 'aimon') {
+          if ('size' in c) remoteArtEndpoint(c.base);
+          else endpoint(c.base);
+        }
         if (c.provider !== 'gradio' && !c.model.trim()) throw new Error('模型名不能为空');
       }
       const p = { text, art, motion, isolate, suggestions };
@@ -228,13 +248,11 @@ export function PreferencesPanel({ close, apply }: { close: () => void; apply: (
             </label>
           )}
           <p className="hint">
-            {art.provider === 'local'
-              ? '本机使用 Z-Image Turbo。仅在画室点击生成时加载，无需密钥。在其他设备上需单独安装。'
-              : art.provider === 'gradio'
-                ? '接口依次接收提示词、高度和宽度，返回同源图片。'
-                : art.provider === 'aimon' && art.model === 'gpt-image'
-                  ? '默认只发画室描述。生成表情或本幕插画时可单次勾选上传常驻立绘。Aimon 会保留图片，调用可能产生费用。'
-                  : '只会发送画室里显示的文字，不上传立绘或聊天记录。调用可能产生费用。'}
+            {art.provider === 'gradio'
+              ? '接口依次接收提示词、高度和宽度，返回同源图片。'
+              : art.provider === 'aimon' && art.model === 'gpt-image'
+                ? '默认只发画室描述。生成表情或本幕插画时可单次勾选上传常驻立绘。Aimon 会保留图片，调用可能产生费用。'
+                : '只会发送画室里显示的文字，不上传立绘或聊天记录。调用可能产生费用。'}
           </p>
         </>
       )}

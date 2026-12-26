@@ -8,19 +8,41 @@ export const localDefaults: TextConfig = {
   key: '',
 };
 export const artDefaults: ArtConfig = {
-  provider: 'local',
+  provider: 'aimon',
   base: '',
-  model: 'z-image-turbo',
+  model: 'gpt-image',
   key: '',
   size: '1K',
 };
 export const artProviders: Record<ArtConfig['provider'], ArtConfig> = {
-  local: artDefaults,
-  aimon: { ...artDefaults, provider: 'aimon', model: 'gpt-image' },
+  aimon: artDefaults,
   gemini: { ...artDefaults, provider: 'gemini', model: 'gemini-2.5-flash-image' },
   openai: { ...artDefaults, provider: 'openai', model: 'gpt-image-1', base: 'https://api.openai.com/v1' },
   gradio: { ...artDefaults, provider: 'gradio', model: '', base: '' },
 };
+export function remoteArtEndpoint(value: string) {
+  const target = endpoint(value);
+  const url = new URL(target);
+  if (
+    url.protocol !== 'https:' ||
+    /^(?:localhost\.?|127\.|0\.|\[::|10\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.|.*\.local\.?$)/i.test(
+      url.hostname
+    )
+  )
+    throw new Error('不使用本机绘图。请选择 Aimon · gpt-image，或指定云端 HTTPS 绘图服务。');
+  return target;
+}
+// Only an explicit new selection can change the cloud service. Never
+// restore the retired local renderer or inherit a key from another URL.
+export function savedArt(config?: Partial<ArtConfig>, version?: number): ArtConfig {
+  if (version === 2 && config?.provider && ['openai', 'gemini', 'gradio'].includes(config.provider)) {
+    try {
+      if (config.provider !== 'gemini') remoteArtEndpoint(config.base ?? '');
+      return { ...artProviders[config.provider], ...config, key: '' };
+    } catch {}
+  }
+  return { ...artDefaults };
+}
 export const defaults: Record<TextConfig['provider'], TextConfig> = {
   llama: localDefaults,
   aimon: { provider: 'aimon', base: '', model: 'gpt-6.3-astra', key: '' },

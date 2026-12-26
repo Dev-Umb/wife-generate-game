@@ -8,9 +8,10 @@ export enum AffectionLevel {
 }
 
 // Image Service Configuration
-export type ImageServiceType = 'gemini' | 'gradio';
+export type ImageServiceType = 'aimon' | 'gemini' | 'gradio';
 
 export interface ImageServiceConfig {
+  version?: number;
   type: ImageServiceType;
   gradioEndpoint: string; // Custom Gradio endpoint URL
 }

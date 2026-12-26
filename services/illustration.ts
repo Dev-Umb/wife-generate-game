@@ -1,4 +1,4 @@
-import { askAimon, endpoint, geminiURL, sendJson } from '../story/model.ts';
+import { askAimon, remoteArtEndpoint, geminiURL, sendJson } from '../story/model.ts';
 import type { ArtConfig, Emotion, Expressions } from '../story/types.ts';
 
 export type CanvasKind = 'portrait' | 'background' | 'scene' | 'item';
@@ -123,16 +123,14 @@ export async function illustrate(
   if (guide && !canGuide(config, kind, guide))
     throw new Error('目前仅支持在 Aimon 选择 gpt-image 后参考常驻立绘。');
   if (provider === 'aimon') {
+    if (model !== 'gpt-image') throw new Error('Aimon 绘图仅使用 gpt-image。');
     const size = portrait ? '1024x1536' : square ? '1024x1024' : '1536x1024';
     const reference = guide ? await referenceData(guide, timer) : undefined;
     const data = await askAimon({ kind: 'art', model, prompt, size, reference }, timer, 300000);
     return inline(data.result);
   }
-  if (provider === 'local') {
-    const result = await sendJson('/__after-seven/draw', { kind, prompt }, {}, timer, 300000);
-    if (result?.error) throw new Error(result.error);
-    return inline(result?.image);
-  }
+  if (!['gemini', 'openai', 'gradio'].includes(provider))
+    throw new Error('本机绘图已关闭，请使用 Aimon · gpt-image。');
   if (provider === 'gemini') {
     if (!key) throw new Error('请在设置中填写绘图用的 Gemini 密钥');
     const result = await sendJson(
@@ -156,7 +154,7 @@ export async function illustrate(
     )?.inlineData;
     return inline(image?.data, image?.mimeType);
   }
-  const api = endpoint(base);
+  const api = remoteArtEndpoint(base);
   if (provider === 'openai') {
     const result = await sendJson(
       api + '/images/generations',

@@ -72,7 +72,8 @@ export const App: React.FC = () => {
 
     // Image Service Configuration
     const [imageService, setImageService] = useState<ImageServiceConfig>({
-        type: 'gradio',
+        type: 'aimon',
+        version: 2,
         gradioEndpoint: DEFAULT_GRADIO_ENDPOINT
     });
     const [showImageServiceSettings, setShowImageServiceSettings] = useState(false);
@@ -191,7 +192,11 @@ export const App: React.FC = () => {
 
             const savedImageService = localStorage.getItem(SAVE_KEY_IMAGE_SERVICE);
             if (savedImageService && savedImageService !== "undefined") {
-                setImageService(JSON.parse(savedImageService));
+                const previous = JSON.parse(savedImageService);
+                if (previous.version === 2) setImageService(previous);
+                else setImageService(current => ({
+                    ...current, gradioEndpoint: previous.gradioEndpoint || DEFAULT_GRADIO_ENDPOINT
+                }));
             }
 
             // 4. Restore active session if ID matches
@@ -1117,7 +1122,7 @@ export const App: React.FC = () => {
                                         className="flex items-center gap-2 px-3 py-1.5 bg-slate-700 hover:bg-slate-600 rounded-lg text-slate-300 text-sm transition-colors border border-slate-600"
                                     >
                                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
-                                        <span>🖼️ {imageService.type === 'gradio' ? 'Gradio' : 'Gemini'}</span>
+                                        <span>🖼️ {imageService.type === 'aimon' ? 'Aimon · gpt-image' : imageService.type === 'gradio' ? 'Gradio' : 'Gemini'}</span>
                                     </button>
                                 </div>
                             </div>
@@ -1136,12 +1141,18 @@ export const App: React.FC = () => {
                                         {/* Service Type Selection */}
                                         <div className="space-y-3">
                                             <label className="text-slate-400 text-xs uppercase font-bold block">服务类型</label>
-                                            <div className="flex gap-3">
+                                            <div className="flex flex-wrap gap-3">
+                                                <button
+                                                    onClick={() => setImageService(prev => ({ ...prev, type: 'aimon' }))}
+                                                    className={`flex-1 py-3 px-4 rounded-xl border text-sm font-bold transition-all ${imageService.type === 'aimon' ? 'bg-green-600/20 border-green-500 text-green-400' : 'bg-slate-900 border-slate-700 text-slate-400 hover:border-slate-500'}`}
+                                                >
+                                                    Aimon
+                                                </button>
                                                 <button
                                                     onClick={() => setImageService(prev => ({ ...prev, type: 'gradio' }))}
                                                     className={`flex-1 py-3 px-4 rounded-xl border text-sm font-bold transition-all ${imageService.type === 'gradio' ? 'bg-green-600/20 border-green-500 text-green-400' : 'bg-slate-900 border-slate-700 text-slate-400 hover:border-slate-500'}`}
                                                 >
-                                                    🚀 Gradio (推荐)
+                                                    Gradio
                                                 </button>
                                                 <button
                                                     onClick={() => setImageService(prev => ({ ...prev, type: 'gemini' }))}
@@ -1153,6 +1164,9 @@ export const App: React.FC = () => {
                                         </div>
 
                                         {/* Gradio Endpoint Input */}
+                                        {imageService.type === 'aimon' && (
+                                            <p className="text-sm text-slate-300">原版使用 Aimon 的 gpt-image 生成立绘、场景和物品。生成时仅发送绘图描述，剧情中的自动绘图也可能产生费用。</p>
+                                        )}
                                         {imageService.type === 'gradio' && (
                                             <div className="space-y-2 animate-in fade-in slide-in-from-top-2">
                                                 <label className="text-slate-400 text-xs uppercase font-bold block">Gradio 服务地址</label>
@@ -1181,7 +1195,7 @@ export const App: React.FC = () => {
                                                     ✨ 使用 Google Gemini 进行图片生成，需要有效的 API Key。
                                                 </p>
                                                 <p className="text-xs text-slate-400 mt-2">
-                                                    支持 2K/4K 画质，但可能受内容政策限制。
+                                                    生成时会向 Gemini 发送绘图描述，可能产生费用。
                                                 </p>
                                             </div>
                                         )}

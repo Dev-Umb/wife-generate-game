@@ -1,7 +1,6 @@
 import path from 'path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import { localArt } from './scripts/localArt';
 import { aimon } from './scripts/aimon';
 
 export default defineConfig(() => {
@@ -20,7 +19,7 @@ export default defineConfig(() => {
         },
       },
     },
-    plugins: [react(), localArt(), aimon()],
+    plugins: [react(), aimon()],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

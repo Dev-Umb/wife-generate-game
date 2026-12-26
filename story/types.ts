@@ -218,7 +218,7 @@ export interface TextConfig {
   key: string;
 }
 export interface ArtConfig {
-  provider: 'local' | 'gemini' | 'openai' | 'gradio' | 'aimon';
+  provider: 'gemini' | 'openai' | 'gradio' | 'aimon';
   base: string;
   model: string;
   key: string;

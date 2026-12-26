@@ -1,58 +1,20 @@
 import { GoogleGenerativeAI, SchemaType, type ChatSession, type FunctionDeclaration } from "@google/generative-ai";
 import { WaifuProfile, ChatMessage, VisualState, ImageServiceConfig } from "../types";
 
-// Default Gradio endpoint
-const DEFAULT_GRADIO_ENDPOINT = import.meta.env.VITE_GRADIO_ENDPOINT || "";
+import { artDefaults, artProviders } from "../story/model";
+import { illustrate, type CanvasKind } from "./illustration";
 
-const GRADIO_SIZE_MAP = {
-  portrait: { width: 768, height: 1024 },
-  scene: { width: 1024, height: 576 },
-  item: { width: 1024, height: 1024 }
-} as const;
-
-type GradioImageType = keyof typeof GRADIO_SIZE_MAP;
-
-/* --- Gradio Logic (Unchanged) --- */
-const generateImageWithGradio = async (
-  prompt: string,
-  imageType: GradioImageType,
-  gradioEndpoint: string = DEFAULT_GRADIO_ENDPOINT
-): Promise<string> => {
-  const size = GRADIO_SIZE_MAP[imageType];
-  try {
-    const submitResponse = await fetch(gradioEndpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ data: [prompt, size.height, size.width] })
-    });
-    if (!submitResponse.ok) throw new Error(`Gradio submit failed: ${submitResponse.status}`);
-    const submitResult = await submitResponse.json();
-    const eventId = submitResult.event_id || submitResult;
-    if (!eventId) throw new Error("No event_id returned");
-
-    const resultResponse = await fetch(`${gradioEndpoint}/${eventId}`);
-    if (!resultResponse.ok) throw new Error("Gradio result fetch failed");
-    const resultText = await resultResponse.text();
-    const dataMatch = resultText.match(/data:\s*(\[.*\])/);
-    if (!dataMatch) throw new Error("Could not parse Gradio SSE");
-    const resultData = JSON.parse(dataMatch[1]);
-    const imageInfo = resultData[0];
-    if (!imageInfo?.url) throw new Error("No image URL");
-
-    const imageResponse = await fetch(imageInfo.url);
-    const imageBlob = await imageResponse.blob();
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(reader.result as string);
-      reader.onerror = reject;
-      reader.readAsDataURL(imageBlob);
-    });
-  } catch (error) {
-    console.error("Gradio generation failed:", error);
-    return ""; // Return empty string on failure handled by caller
+// Share the same server relay and image-only credential with the new reader.
+// A failed generation never retries against a different provider.
+function drawClassic(prompt: string, kind: CanvasKind, service?: ImageServiceConfig) {
+  if (service?.type === 'gradio') {
+    return illustrate({ ...artProviders.gradio, base: service.gradioEndpoint }, kind, prompt);
   }
-};
-
+  if (service?.type === 'gemini') {
+    return illustrate({ ...artProviders.gemini, key: geminiKey() }, kind, prompt);
+  }
+  return illustrate(artDefaults, kind, prompt);
+}
 /* --- Key Management --- */
 let storedApiKey = '';
 export const setStoredApiKey = (key: string) => {
@@ -60,12 +22,13 @@ export const setStoredApiKey = (key: string) => {
   try { sessionStorage.setItem("gemini_api_key", key); } catch (e) { }
 };
 
-const getClient = () => {
+const geminiKey = () => {
   const sessionKey = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem("gemini_api_key") : null;
-  const apiKey = storedApiKey || sessionKey || import.meta.env.VITE_GEMINI_API_KEY || import.meta.env.VITE_API_KEY || "";
-  // Note: App.tsx or env handling might differ, logic adapted. 
-  // Ideally process.env.API_KEY or import.meta.env.VITE_API_KEY
+  return storedApiKey || sessionKey || import.meta.env.VITE_GEMINI_API_KEY || import.meta.env.VITE_API_KEY || "";
+};
 
+const getClient = () => {
+  const apiKey = geminiKey();
   if (!apiKey) throw new Error("API Key missing");
   return new GoogleGenerativeAI(apiKey);
 };
@@ -155,11 +118,10 @@ export const generateWaifuImage = async (
     prompt += `, nsfw, mature, detailed features`;
   }
   if (refImage) {
-    // In a real implementation with ControlNet, we'd use refImage.
-    // Here we might verify if Gradio supports it, but for now just optimize prompt.
+    // The classic reader has no explicit image-sharing control. Send text only.
     prompt += `, consistent character`;
   }
-  return generateImageWithGradio(prompt, 'portrait', service?.gradioEndpoint);
+  return drawClassic(prompt, 'portrait', service);
 };
 
 export const generateSceneImage = async (
@@ -180,12 +142,12 @@ export const generateSceneImage = async (
 
   const prompt = `(masterpiece), (best quality), ${artStyle} style, ${r18Keywords} ${visualDesc} ${contextDesc}, detailed background, cinematic lighting, 8k resolution`;
 
-  return generateImageWithGradio(prompt, 'scene', service?.gradioEndpoint);
+  return drawClassic(prompt, 'scene', service);
 };
 
 export const generateItemImage = async (description: string, service?: ImageServiceConfig) => {
   const prompt = `Game item illustration, (masterpiece), ${description}, single object, black background`;
-  return generateImageWithGradio(prompt, 'item', service?.gradioEndpoint);
+  return drawClassic(prompt, 'item', service);
 };
 
 /* The legacy route uses the callable contract of @google/generative-ai 0.24. */

@@ -1,12 +1,35 @@
 /** Server-only relay. The browser can request game text or one illustration,
  * never an arbitrary API path or upstream host. Key material stays here. */
 import type { Connect, Plugin } from 'vite';
+import { execFile } from 'node:child_process';
 
 const base = 'https://aimon.umb.ink/v1';
 const hostPattern = /^(127\.0\.0\.1|localhost):(?:3000|4173)$/;
 const loopback = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const modelName = /^[a-zA-Z0-9_.-]{1,100}$/;
 const maxArt = 8 * 1024 * 1024;
+
+// No UI, configuration file or generated bundle has access to the game
+// credential. Read it just in time and only for a validated image task.
+function imageCredential(): Promise<string> {
+  const injected = process.env.AIMON_IMAGE_API_KEY?.trim();
+  if (injected) return Promise.resolve(injected);
+  if (process.platform !== 'darwin') return Promise.resolve('');
+  return new Promise((resolve) => {
+    execFile(
+      '/usr/bin/security',
+      ['find-generic-password', '-s', 'ink.umb.aimon.after-seven.image', '-a', 'after-seven', '-w'],
+      { encoding: 'utf8', timeout: 12000, maxBuffer: 4096 },
+      (err, stdout) => {
+        resolve(err ? '' : stdout.trim());
+      }
+    );
+  });
+}
+export function credentialScope(body: Record<string, unknown>) {
+  if (body.kind === 'art' && body.model === 'gpt-image') return 'image';
+  if (body.kind === 'text' || body.kind === 'catalog') return 'text';
+}
 
 /** Only a single inline portrait. Never follow a reference URL, path or
  * filename supplied by the browser, even on a trusted loopback request. */
@@ -65,6 +88,7 @@ export function gameRequest(body: Record<string, unknown>) {
     };
   if (
     body.kind === 'art' &&
+    model === 'gpt-image' &&
     prompt.length <= 3000 &&
     typeof size === 'string' &&
     ['1024x1536', '1024x1024', '1536x1024'].includes(size)
@@ -94,8 +118,6 @@ export function aimon(): Plugin {
         !localOrigin(req.headers.host || '', req.headers.origin || '', req.socket.remoteAddress || '')
       )
         return end({}, 403);
-      const key = process.env.AIMON_API_KEY?.trim();
-      if (!key) return end({ error: '本机游戏服务未配置 AIMON_API_KEY。可先使用本机模型。' });
       const abort = new AbortController();
       res.once('close', () => abort.abort());
       try {
@@ -107,8 +129,18 @@ export function aimon(): Plugin {
           if (raw.length > limit) return end({}, 413);
         }
         const body = JSON.parse(raw);
+        if (!body || typeof body !== 'object' || Array.isArray(body)) return end({}, 400);
         const spec = gameRequest(body);
         if (!spec || (raw.length > 125000 && !spec.form)) return end({}, 400);
+        const image = credentialScope(body) === 'image';
+        const key = image ? await imageCredential() : process.env.AIMON_API_KEY?.trim();
+        if (!key)
+          return end({
+            error: image
+              ? '未找到 Aimon 绘图凭据。请解锁本机钥匙串或在服务端设置 AIMON_IMAGE_API_KEY。你可以继续上传图片。'
+              : '文字服务未配置 AIMON_API_KEY。可使用本机故事模型。',
+          });
+        if (abort.signal.aborted) return;
         const signal = AbortSignal.any([
           abort.signal,
           AbortSignal.timeout(body.kind === 'art' ? 285000 : 145000),
@@ -136,7 +168,7 @@ export function aimon(): Plugin {
             : [];
           return end({ models });
         }
-        const result = body.kind === 'art' ? data?.data?.[0]?.b64_json : data?.choices?.[0]?.message?.content;
+        const result = image ? data?.data?.[0]?.b64_json : data?.choices?.[0]?.message?.content;
         if (typeof result !== 'string' || result.includes(key))
           return end({ error: '上游未返回可用内容，请检查所选模型和接口。' });
         end({ result });

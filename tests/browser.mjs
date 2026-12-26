@@ -320,7 +320,11 @@ try {
   const expression = page.getByLabel('随剧情切换表情');
   await click('绘图设置');
   await click('绘图模型');
-  await dialog('设置').getByLabel('服务', { exact: true }).selectOption('aimon');
+  const artService = dialog('设置').getByLabel('服务', { exact: true });
+  assert.equal(await artService.inputValue(), 'aimon');
+  assert.equal(await artService.locator('option[value=local]').count(), 0);
+  assert.match(await dialog('设置').innerText(), /gpt-image/);
+  assert.equal(await dialog('设置').locator('input[type=password]').count(), 0);
   await click('保存');
   const guide = page.getByLabel('这次参考常驻立绘');
   assert.equal(await guide.count(), 0);

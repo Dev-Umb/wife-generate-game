@@ -10,7 +10,7 @@ const home = process.env.ANIMA_HOME || path.resolve(root, '../.anima-local');
 const server = process.env.LLAMA_SERVER || path.join(home, 'llama-b13702', 'llama-server');
 const weights = process.env.ANIMA_GGUF || path.join(home, 'Qwen3.6-35B-A3B-UD-Q3_K_XL.gguf');
 const alias = process.env.ANIMA_MODEL || 'qwen3.6-35b-a3b';
-const { AIMON_API_KEY: unused, ...inferenceEnv } = process.env;
+const { AIMON_API_KEY: unused, AIMON_IMAGE_API_KEY: unusedArt, ...inferenceEnv } = process.env;
 let child,
   web,
   closing = false;

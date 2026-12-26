@@ -216,8 +216,9 @@ export function Artwork(props: ArtworkProps) {
             />
           </div>
           <p className="hint">
-            {art.provider === 'local' ? '本机绘制 · Z-Image Turbo' : '绘图服务 · ' + (art.model || 'Gradio')}
+            {art.provider === 'aimon' ? 'Aimon · gpt-image' : '绘图服务 · ' + (art.model || 'Gradio')}
             {guided ? '。将附上参考图。' : '。本次生图只发送文字。'}
+            {art.provider === 'aimon' && '由云端生成，可能产生费用。'}
             {kind === 'portrait'
               ? slot
                 ? '未配置时沿用常驻立绘。新立绘外貌可能变化。'

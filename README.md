@@ -26,7 +26,7 @@ npm run play
 
 左右方向键翻页，右上角可跳到任意一天。点「从这里续写」会保存一个新分支，之后写新内容才会调用故事模型。只读可以跳过权重安装，用 `npm run dev` 启动页面。
 
-- **本地安装**　`npm run models` 仅适用于 Apple Silicon。脚本会下载约 23 GB 的权重并核验文件，另需推理环境空间。绘图用 [uv](https://docs.astral.sh/uv/) 建立隔离的 Python 3.12 环境。可分开运行 `npm run models -- text` 或 `npm run models -- art`。默认文件在项目上一级的 `.anima-local`，可用 `ANIMA_HOME` 指向其他目录。切换目录需在安装与运行时使用相同的绝对路径。
+- **本地安装**　`npm run models` 仅适用于 Apple Silicon。脚本只下载约 17 GB 的文字权重和推理程序并核验文件，不安装绘图环境。默认文件在项目上一级的 `.anima-local`，可用 `ANIMA_HOME` 指向其他目录。切换目录需在安装与运行时使用相同的绝对路径。
 - **使用已有服务**　跳过权重安装，运行 `npm run dev`，在标题页的设置中分别选择故事与绘图模型。文字需支持结构化 JSON。局域网之外请用 HTTPS。浏览器直连要求服务允许本机页面跨域。随时可以只上传图片、使用自带画作或留白。
 - **旧玩家**　标题页「进入原版」对应 [/classic.html](http://127.0.0.1:3000/classic.html)。在相同浏览器和来源下，可从「我的书架 → 从原版续写」选择旧档。新篇接续原来的对话、物品、回忆、已知秘密和分离状态，原库保留。
 
@@ -64,11 +64,13 @@ npm run play
 
 ## 模型与边界
 
-默认文字使用 [Qwen3.6-35B-A3B](https://huggingface.co/Qwen/Qwen3.6-35B-A3B) 的 [Unsloth UD-Q3_K_XL](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF) 量化权重和 [llama.cpp](https://github.com/ggml-org/llama.cpp)，只监听本机 `8790`。本机绘图用 [MFLUX](https://github.com/mflux-community/mflux) 与 [Z-Image Turbo Q4](https://huggingface.co/mflux-community/z-image-turbo-mflux-q4)，仅按需启动。更换本地权重可设 `LLAMA_SERVER`、`ANIMA_GGUF`、`ANIMA_MODEL`，同时修改游戏设置中的模型名。
+默认文字使用 [Qwen3.6-35B-A3B](https://huggingface.co/Qwen/Qwen3.6-35B-A3B) 的 [Unsloth UD-Q3_K_XL](https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF) 量化权重和 [llama.cpp](https://github.com/ggml-org/llama.cpp)，只监听本机 `8790`。更换本地权重可设 `LLAMA_SERVER`、`ANIMA_GGUF`、`ANIMA_MODEL`，同时修改游戏设置中的模型名。
 
 设置还提供 Gemini、OpenAI 兼容服务及 Gradio 绘图。直连密钥仅留在当前标签页的会话存储，切换服务地址会清空它。**选择云服务后**，故事请求会把相关设定、选中的角色回忆与近期对白交给所选服务。绘图默认发送画室显示的文字。选择 Aimon 的 `gpt-image` 后，生成表情或本幕插画时可以为不超过 8 MB 的原画单次勾选「这次参考常驻立绘」。此操作会把常驻立绘连同描述发往 Aimon，网关会保留图片。只使用有权上传、无隐私内容的图片。远端可能留存输入或收费，请使用可信服务和虚构资料。
 
-Aimon 可选。通过本机密钥管理工具向启动进程注入 `AIMON_API_KEY`，重启 `npm run play` 或 `npm run dev`，然后在模型设置中选「Aimon · 本机转发」。可读取该密钥的模型列表或直接填写别名。服务端只接受本机同源请求，密钥不写入前端和存档。**不要给密钥加 `VITE_` 前缀，不要把它提交进 Git。** 单独托管 `dist` 时不包含本地绘图或 Aimon 转发服务。
+**Aimon 绘图**　在新版和原版中默认使用 `gpt-image`。画室只在点击生成时请求，原版的剧情工具也可触发绘图。文字生成和绘图分开配置。游戏服务端从 macOS 钥匙串读取服务名 `ink.umb.aimon.after-seven.image`、账户 `after-seven` 的通用密码，也可以向服务进程单独注入 `AIMON_IMAGE_API_KEY`。请勿在网页里填写这把 Key。密钥查询只在校验主机、来源、操作、模型、尺寸、提示词和参考图之后发生。服务端将单张图片请求发往 Aimon 的 `/images/generations` 或 `/images/edits`。缺少凭据时仍可上传图片。网络或绘图失败时保留旧图，不调用本机绘图程序。历史版本用过的本机模型文件不随升级删除。
+
+**Aimon 文字服务**　可选。通过密钥管理工具向启动进程单独注入 `AIMON_API_KEY`，重启 `npm run play` 或 `npm run dev`，然后在故事模型设置中选「Aimon · 本机转发」。可读取文字密钥的模型列表或直接填写别名。绘图凭据不供文字或目录接口使用。上述用途限制在游戏服务端实施。两项配置均只接受本机同源请求，密钥不写入前端和存档。**不要给密钥加 `VITE_` 前缀，不要把它提交进 Git。** 单独托管 `dist` 时没有 Aimon 转发服务。
 
 当前是单主角、可继续的开放叙事原型。场景有时间色调、表情切换、视差与触摸交互。没有 Live2D 骨骼文件。多次生图可能出现人物漂移，参考图也不能保证完全一致。剧情判断仍有误读，遇到问题可换个说法，或用行动菜单「跳出这一幕」。生成失败时保留上一次成功存档。
 

@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { fileImage, artPrompt, illustrate } from '../services/illustration.ts';
 import {
   artProviders,
+  artDefaults,
+  savedArt,
+  remoteArtEndpoint,
   createModel,
   defaults,
   endpoint,
@@ -15,7 +18,7 @@ import {
 import { command, lastTurn } from '../story/types.ts';
 import { rememberPlayer, rememberTurn, isMuted, selectByMeaning, recall } from '../story/memory.ts';
 import { append, fake, fresh, proposal } from './fixtures.ts';
-import { gameRequest, localOrigin } from '../scripts/aimon.ts';
+import { gameRequest, localOrigin, credentialScope } from '../scripts/aimon.ts';
 
 function mockFetch(t: import('node:test').TestContext, reply: (url: string, init: RequestInit) => object) {
   const original = globalThis.fetch;
@@ -93,20 +96,21 @@ test('art inputs are text only and only include the subject needed on that canva
         candidates: [{ content: { parts: [{ inlineData: { data: encoded, mimeType: 'image/png' } }] } }],
       };
     if (url.includes('images/generations')) return { data: [{ b64_json: encoded }] };
-    return { image: encoded };
+    assert.equal(url, '/__after-seven/aimon');
+    return { result: encoded };
   });
   const portrait = artPrompt('portrait', '深棕色外套', '柜台边等候', '');
   assert.ok(!portrait.includes('柜台'));
   const background = artPrompt('background', '深棕色外套', '柜台边等候', '');
   assert.ok(!background.includes('外套'));
-  for (const k of ['gemini', 'openai', 'local'] as const) {
+  for (const k of ['gemini', 'openai', 'aimon'] as const) {
     const img = await illustrate({ ...artProviders[k], key: 'test-key' }, 'portrait', portrait);
     assert.equal(img, 'data:image/png;base64,' + encoded);
   }
   assert.equal(bodies[0].generationConfig.imageConfig.aspectRatio, '3:4');
   assert.equal(bodies[1].size, '1024x1536');
   assert.equal(bodies[1].background, 'transparent');
-  assert.deepEqual(bodies[2], { kind: 'portrait', prompt: portrait });
+  assert.deepEqual(bodies[2], { kind: 'art', model: 'gpt-image', size: '1024x1536', prompt: portrait });
   assert.throws(() => fileImage(new Blob(['invalid'], { type: 'text/html' })));
 });
 test('image route refuses third-party file URLs from a Gradio reply', async (t) => {
@@ -151,6 +155,11 @@ test('Aimon relay limits origin, API path, fields and one image per request', ()
   });
   assert.equal(gameRequest({ ...body, kind: 'other' }), undefined);
   assert.equal(gameRequest({ ...body, model: '../test' }), undefined);
+  assert.equal(gameRequest({ ...body, model: 'banana' }), undefined);
+  assert.equal(credentialScope(body), 'image');
+  assert.equal(credentialScope({ kind: 'text', model: 'gpt-image' }), 'text');
+  assert.equal(credentialScope({ kind: 'catalog', model: 'gpt-image' }), 'text');
+  assert.equal(credentialScope({ kind: 'art', model: 'another' }), undefined);
   assert.equal(gameRequest({ ...body, prompt: 'p'.repeat(3001) }), undefined);
   const story = gameRequest({ ...body, kind: 'text', instruction: '写故事', model: 'gemini-3.8-flash' });
   assert.equal(story?.url, 'https://aimon.umb.ink/v1/chat/completions');
@@ -199,7 +208,7 @@ test('one deliberately supplied inline portrait is sent as a file only for suppo
     return { result: png };
   });
   await assert.rejects(illustrate(artProviders.aimon, 'item', '道具', undefined, reference));
-  await assert.rejects(illustrate(artProviders.local, 'scene', '场景', undefined, reference));
+  await assert.rejects(illustrate(artProviders.openai, 'scene', '场景', undefined, reference));
   await assert.rejects(
     illustrate(artProviders.aimon, 'portrait', '表情', undefined, reference + 'A'.repeat(12 * 1024 * 1024)),
     /8 MB/
@@ -293,4 +302,60 @@ test('correction retires the old claim but leaves historical dialogue intact', (
     selected.some((e) => e.original.includes(old.text)),
     false
   );
+});
+
+test('retired and unconfigured renderers use Aimon only, failed art never retries locally', async (t) => {
+  assert.equal(artDefaults.model, 'gpt-image');
+  assert.equal(artDefaults.provider, 'aimon');
+  assert.equal('local' in artProviders, false);
+  const old = JSON.parse('{"provider":"local","model":"z-image-turbo","key":"unused"}');
+  assert.deepEqual(savedArt(old), artDefaults);
+  assert.deepEqual(savedArt({ ...artProviders.aimon, model: 'invalid' }, 2), artDefaults);
+  assert.deepEqual(savedArt({ ...artProviders.gradio, base: 'http://127.0.0.1:7860/' }, 2), artDefaults);
+  for (const target of [
+    'https://localhost:7680',
+    'http://127.0.0.1',
+    'https://127.0.0.1',
+    'https://[::1]',
+    'https://local-machine.local/api',
+  ])
+    assert.throws(() => remoteArtEndpoint(target));
+  const urls: string[] = [];
+  mockFetch(t, (url) => {
+    urls.push(url);
+    return { error: '上游不可用' };
+  });
+  await assert.rejects(illustrate(old, 'scene', '云海'), /本机绘图已关闭/);
+  await assert.rejects(illustrate(artDefaults, 'portrait', '红发'), /上游不可用/);
+  assert.deepEqual(urls, ['/__after-seven/aimon']);
+});
+
+test('the classic reader also draws via the server, one prompt and no implicit uploads', async (t) => {
+  const { generateWaifuImage, generateSceneImage, generateItemImage } = await import(
+    '../services/geminiService.ts'
+  );
+  const received: string[] = [];
+  mockFetch(t, (url, init) => {
+    const body = JSON.parse(String(init.body));
+    assert.equal(url, '/__after-seven/aimon');
+    assert.equal(body.kind, 'art');
+    assert.equal(body.model, 'gpt-image');
+    assert.equal(body.reference, undefined);
+    assert.ok(!body.prompt.includes('private-file'));
+    received.push(body.size);
+    return { result: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB' };
+  });
+  await generateWaifuImage('一位成年女摄影师', '1K', false, 'private-file');
+  await generateSceneImage(
+    '女摄影师',
+    { waifuPose: '站立', waifuClothing: '风衣', userAction: '问好', envAtmosphere: '午后' },
+    '秋天',
+    '1K',
+    false,
+    'Anime',
+    false,
+    'private-file'
+  );
+  await generateItemImage('老式玻璃相机');
+  assert.deepEqual(received, ['1024x1536', '1536x1024', '1024x1024']);
 });
