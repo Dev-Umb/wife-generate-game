@@ -545,7 +545,9 @@ export async function reflect(
     intent: daysOff
       ? '不做工作或相似事情。她明天想主动改变一段怎样的关系，或者跨过什么个人难关？写出能做到的具体行为，30字内'
       : '明天她基于最新进展、为实现愿望决定亲自做的新行动，30字内',
-    friction: '会碰到的现实限制或有代价的选择，30字内',
+    friction: daysOff
+      ? '源于性格、人际关系的两难。工作手续全部留在幕外。30字内'
+      : '会碰到的现实限制或有代价的选择，30字内',
     pressure: '来自配角或环境的一点新机会，30字内。不要重启已经结束的事',
     nextTime: { one: times },
     ...(route ? { nextPlace: { one: [...route.candidates, ''] } } : {}),

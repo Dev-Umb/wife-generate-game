@@ -8,7 +8,7 @@ import { skipsTime, elapsedDirection, lifeEvents, currentInterests } from './tim
 import type { Model } from './model.ts';
 import { initiative, agencyContext, arrivalBeat, afterAttempt } from './arc.ts';
 import { stage } from './setting.ts';
-import { sequence } from './sequence.ts';
+import { sequence, reopensPermission } from './sequence.ts';
 
 interface Beat {
   choice: string;
@@ -79,6 +79,11 @@ export function freeDay(s: Save, c: Command) {
   const later = s.turns.slice(s.turns.indexOf(decided) + 1).filter((t) => !isMuted(s, t.id));
   const resting = restingTopics(s);
   const here = stage(s, c);
+  const life = activePlan(s, resting);
+  if (visit) {
+    for (const k of ['intent', 'friction', 'pressure'] as const)
+      if (life[k] && reopensPermission(s, life[k])) life[k] = undefined;
+  }
   return {
     角色: [s.book.name, s.book.voice, s.seed.race],
     故事基调: s.seed.tone,
@@ -97,8 +102,7 @@ export function freeDay(s: Save, c: Command) {
       .slice(-3),
     关系演变: '已经建立的关系仍然有效。接着写在新关系里做什么，无需重复相识、确立关系或加入团体。',
     可以联系的配角: s.book.cast,
-    眼下想做的事:
-      (result || visit) && decided.day < s.day && c.kind !== 'divert' ? activePlan(s, resting) : undefined,
+    眼下想做的事: (result || visit) && decided.day < s.day && c.kind !== 'divert' ? life : undefined,
     本人最近说过:
       visit && !result
         ? undefined

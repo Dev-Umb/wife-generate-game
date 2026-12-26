@@ -168,6 +168,16 @@ test('a grant and a later outing survive a day change, while a personal boundary
   assert.equal(settlement(after), undefined);
   assert.ok(!initiative(after, input(9)));
   assert.ok(freeDay(after, input(9)));
+  const tomorrow = structuredClone(after);
+  tomorrow.day++;
+  tomorrow.plan = { intent: '和邻居拍合影', friction: '需要向上级申请调班', pressure: '光线快没了' };
+  const plan = freeDay(tomorrow, input(9))?.眼下想做的事;
+  assert.equal(plan?.intent, tomorrow.plan.intent);
+  assert.equal(plan?.friction, undefined);
+  assert.equal(plan?.pressure, tomorrow.plan.pressure);
+  assert.ok(
+    sequenceIssue(tomorrow, input(9), proposal({ action: '她将调休单拍在柜台。', line: '批条盖了章。' }))
+  );
   assert.match(sequenceIssue(after, input(9), before(10).turns[9].scene), /不要再申请/);
   assert.ok(sceneTask(before(40), confession).afterChoice);
 });

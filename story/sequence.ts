@@ -260,11 +260,23 @@ export function progressContext(seq?: Sequence) {
   };
 }
 
+// An off-duty activity must not drag the planner through yesterday's
+// bureaucracy again. Suppress the stale obstacle, not the world rule.
+export function reopensPermission(s: Save, words: string) {
+  if (!permission.test(s.goal)) return false;
+  if (/回想|上[次回]|昨天|曾经|当时|还记得|原先|以前|退回申请|已经驳回|驳回了/.test(words)) return false;
+  return (
+    (/假/.test(s.goal) &&
+      /请.{0,4}假|调休|换班|申请调班|批条|准假|假条|销假|休假申请|批准.{0,5}休假/.test(words)) ||
+    /申请许可|申请授权|申请表|申报单|请示批准|请示上级|等候审批|等.{0,6}(?:批准|批复)/.test(words)
+  );
+}
 export function sequenceIssue(s: Save, c: Command, scene: Scene, seq = sequence(s)) {
   if (!seq || !seq.approval || c.kind === 'continue') return '';
   const { gate, visit, endpoint } = seq;
   const now = scene.action + '。' + scene.line;
   const prior = gate?.quote ?? '';
+  if (visit && !c.text && reopensPermission(s, now)) return nextStep(seq)!;
   const repeatedGrant =
     !c.text &&
     !!visit &&

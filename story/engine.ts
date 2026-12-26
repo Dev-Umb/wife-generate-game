@@ -5,7 +5,7 @@ import { opensAt, todaysMeeting, meetingContext } from './meetings.ts';
 import { closedRoute } from './calendar.ts';
 import { addressedGuest, guestScene } from './cast.ts';
 import { soloHistory, wantsReply, localReplyIssue } from './solitude.ts';
-import { sequence, sequenceIssue, progressContext } from './sequence.ts';
+import { sequence, sequenceIssue, progressContext, reopensPermission } from './sequence.ts';
 import {
   grams,
   availableMemories,
@@ -1153,8 +1153,11 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
       ? await planBeat(model, s, c, signal)
       : undefined;
   const gone = departures(c.text);
+  const seq = sequence(s);
   const plan =
-    beat && !timeIssue(c.text, beat.choice, beat.result)
+    beat &&
+    !timeIssue(c.text, beat.choice, beat.result) &&
+    !(leisure && seq?.visit && reopensPermission(s, [beat.choice, beat.result, beat.alternative].join('。')))
       ? outOfFrame(s, beat.choice) ||
         fixtureIssue(s, c, beat.choice + beat.result) ||
         gone.some((noun) => restoredAfterDeparture(beat.choice + beat.result, noun) || s.goal.includes(noun))
@@ -1224,8 +1227,7 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
   }
   const offsite = fixtures(s, c);
   const freelyActing = decisive && ['act', 'advance', 'continue'].includes(c.kind);
-  const seq = settlement(s) ? undefined : sequence(s);
-  if (seq && !afterChoice && !leisure && !personalHelp && !page && !asking) {
+  if (seq && !settlement(s) && !afterChoice && !leisure && !personalHelp && !page && !asking) {
     task.data = { ...(task.data as object), 已经发生的进展以此为准: progressContext(seq) };
     task.instruction +=
       '\n尊重真实进展。“明天想做”不是“今天已经做了”。已答复的事不得重新申请。必须由本人经历的关键行动留在读者眼前，不准在换日时直接跳过。';
