@@ -401,6 +401,26 @@ function freshTraits(s: Save, previous: Episode[]) {
     .slice(0, 2);
 }
 
+/** Give the private writer one thing the lead herself actually said.
+ * A response to a memory quiz is often a quote from someone else. Do
+ * not use it, a planned line, or a player's personal notes as a cue. */
+function diaryVoice(s: Save, unrelated: (line: string) => boolean) {
+  const scenes = new Set(availableMemories(s, 'shared').entries.map((e) => e.id));
+  return dayTurns(s)
+    .reverse()
+    .find((t) => {
+      const line = t.scene.line;
+      return (
+        line.length >= 6 &&
+        line.length <= 110 &&
+        scenes.has('scene:' + t.id) &&
+        (!t.recalled.length || t.scene.action || t.context?.window) &&
+        !/记得|记不记得|来着|谁起的名|你猜我/.test(t.text) &&
+        unrelated(line)
+      );
+    });
+}
+
 /** A shared verb or a common destination is insufficient to identify
  * the goal. Check for multiple clues or a repeated completion phrase. */
 export function diaryResolves(goal: string, diary: string) {
@@ -513,6 +533,7 @@ export async function reflect(
         .slice(-3)
     : [];
   const thread = own.filter((e) => e.day > 0 && e.day < s.day - 1 && e.body && unrelated(e.body)).at(-1);
+  const said = model.splitDirection ? diaryVoice(s, unrelated) : undefined;
   const profile = {
     世界: [s.book.world, s.book.law, s.seed.rules, s.seed.limits],
     你自己: [
@@ -603,10 +624,11 @@ export async function reflect(
   let agenda: Awaited<ReturnType<typeof separatePlan>> | undefined;
   for (let attempt = 0; attempt < (repairWorld ? 4 : 3); attempt++) {
     progress?.(attempt ? '重新整理这一天的私记…' : '写下今天的私记，安排明天的行程…');
-    // On the standalone pass, separate the diary from work, prior prose
-    // and tomorrow's plan. Repeating their vocabulary can turn private life
-    // into a second copy of the day shift. Never reuse a rejected plan.
+    // A first-person reaction, an older diary and a completely independent
+    // entry are different ways into the day. Never reuse a rejected plan.
     const standalone = !!model.splitDirection || attempt >= 2;
+    const voice = attempt === 0 ? said : undefined;
+    const earlier = !voice && (attempt === 0 || (said && attempt === 1)) ? thread : undefined;
     const writeDay = async (): Promise<PrivateDay> =>
       standalone
         ? {
@@ -615,13 +637,16 @@ export async function reflect(
               {
                 name: 'life',
                 instruction:
-                  '刚过完一天，写一篇只有自己读的日记。想一件别人不知道的生活小事。独处时，一个念头怎么让你临时改了主意？写出这个决定的具体后果。允许发现自己新的一面。从动作和心情写，不从物品写。只写自己，不写别人的行为，不涉及工作、购物、收藏和他人许可。不要复述要求，服从世界规则及禁区。',
+                  (voice
+                    ? '今天说完这句话，独处时还有什么心思没说出口？用一个只有自己知道的小动作写出来。可以跟嘴上说的不一样。别照抄、复盘对话，也别替对方猜心。'
+                    : '写一件只有自己知道的生活小事。可以从身体的感觉、一个偏好、无人看见时的怪习惯写起，停在具体的一刻。') +
+                  '这是私人日记，只写自己。不要写成先出门、临时改主意、最后感叹一番的流水账。别写他人的行动、工作进展、约定或许可。材料只作回忆，服从世界规则及禁区。',
                 data: {
                   你的名字: s.book.name,
                   种族: s.seed.race,
                   平时的性子和口吻: freshTraits(s, own),
-                  只供写日记的往事若有后续只写新变化:
-                    model.splitDirection && !attempt && thread ? [thread.day, thread.body] : undefined,
+                  今天我说过的原话: voice?.scene.line,
+                  只供写日记的往事若有后续只写新变化: earlier ? [earlier.day, earlier.body] : undefined,
                   基调: s.seed.tone,
                   世界: [s.seed.world || s.book.world, s.book.law, s.seed.rules, s.seed.limits],
                   界限: now.明确不可公开,
@@ -635,8 +660,7 @@ export async function reflect(
                     : {}),
                 },
                 fields: {
-                  personal:
-                    '第一人称日记，30至60字。写没人看见时一个与往常不同的小举动。不要提职业、物品和修理。',
+                  personal: '第一人称日记，30至60字。用本人口吻，别写成工作日志，不重复自己的旧事。',
                   index: '今天的小事，12字内',
                   keys: list('原文中的独特线索', 2, 4),
                 },
@@ -661,8 +685,7 @@ export async function reflect(
               data: {
                 ...profile,
                 次日碰面地点: route?.context,
-                只供写日记的往事若有后续只写新变化:
-                  !attempt && thread ? [thread.day, thread.body] : undefined,
+                只供写日记的往事若有后续只写新变化: earlier ? [earlier.day, earlier.body] : undefined,
                 改稿要求: issue || undefined,
                 切入点: attempt ? '找一个她一直在回避但今天真的做到了的小事，与衣食和工作无关。' : undefined,
               },
@@ -685,6 +708,8 @@ export async function reflect(
     agenda = plan;
     if (!entry.personal || (!entry.intent && !standalone) || !entry.index)
       issue = '日记和明天的行动必须完整。';
+    else if (voice && norm(entry.personal).includes(norm(voice.scene.line)))
+      issue = '上一稿照抄了说出口的话。只写独处时的感受和动作。';
     else if (copiedDiary(entry.personal, entry.index, own))
       issue = '重复了以前的日记。这次换一个地点和对象，让她体验不同的生活。';
     else if (
@@ -717,6 +742,7 @@ export async function reflect(
       return {
         ...index,
         personal: entry.personal,
+        inspiredBy: voice ? 'scene:' + voice.id : earlier?.id,
         index: entry.index,
         keys: entry.keys,
         intent: entry.intent,

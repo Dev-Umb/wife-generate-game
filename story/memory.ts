@@ -264,16 +264,30 @@ export function hiddenSources(s: Save) {
 }
 
 type Readable = Episode & { owner: Recalled['owner'] };
+/** The original player notebook can never be a source for a private
+ * diary. Resolving against earlier entries keeps the graph acyclic. */
+export function validInspiration(e: Episode, previous: ReadonlyMap<string, Episode>) {
+  if (e.inspiredBy === undefined) return true;
+  const parent = previous.get(e.inspiredBy);
+  if (!parent || e.owner !== 'character' || e.source.length || !e.body) return false;
+  if (parent.owner === 'character') return parent.day < e.day && !!parent.body;
+  return (
+    parent.owner === 'shared' &&
+    parent.day === e.day &&
+    parent.source.length === 1 &&
+    parent.id === 'scene:' + parent.source[0]
+  );
+}
 /** The player's journal is a different reader. Search, reflection and the
  * actor all start from the same current, admissible set of sources. A
  * stale or partial list of references is not a shorter valid episode. */
 export function availableMemories(s: Save, purpose: 'actor' | 'shared' | 'diary' = 'actor') {
   const hidden = hiddenSources(s);
   const turns = new Map(s.turns.map((t, i) => [t.id, { t, i }]));
-  const entries = s.episodes.filter((e): e is Readable => {
+  const valid = new Map<string, Episode>();
+  const allowed = (e: Episode): e is Readable => {
     if (e.owner === 'player' || e.suppressed || e.supersededBy || e.notedAt || e.day > s.day) return false;
-    if (purpose === 'shared' && e.owner === 'character') return false;
-    if (purpose === 'diary' && e.owner !== 'character') return false;
+    if (!validInspiration(e, valid)) return false;
     if (!e.source.length)
       return !!e.body && (e.owner === 'character' || (e.owner === 'shared' && e.day === 0));
     if (e.owner === 'character' || e.body !== undefined) return false;
@@ -283,6 +297,16 @@ export function availableMemories(s: Save, purpose: 'actor' | 'shared' | 'diary'
       if (!entry || hidden.has(id) || entry.t.day !== e.day || entry.i <= previous) return false;
       previous = entry.i;
     }
+    return true;
+  };
+  // Resolve dependencies in save order before applying the reader's
+  // scope. A diary may depend on a visible scene without exposing its
+  // own contents during public playback, or on an earlier diary.
+  const entries = s.episodes.filter((e): e is Readable => {
+    if (!allowed(e)) return false;
+    valid.set(e.id, e);
+    if (purpose === 'shared') return e.owner !== 'character';
+    if (purpose === 'diary') return e.owner === 'character';
     return true;
   });
   const index = new Map(entries.map((e) => [e.id, e]));

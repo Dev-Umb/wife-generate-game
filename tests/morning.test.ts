@@ -5,7 +5,7 @@ import { startTomorrow } from '../story/commands.ts';
 import { morningPlaces, reflect } from '../story/director.ts';
 import { command, lastTurn } from '../story/types.ts';
 import { play } from '../story/engine.ts';
-import { rememberTurn } from '../story/memory.ts';
+import { availableMemories, rememberTurn } from '../story/memory.ts';
 import { forkAt } from '../services/novelStore.ts';
 import { restoreArchive, archiveText } from '../services/archive.ts';
 import { dayLook, outfitKey, stagePortrait, artist, artistFaces } from '../services/illustration.ts';
@@ -252,4 +252,75 @@ test('split direction keeps a single plan through diary rewrites and honors play
   const explicit = m.requests.filter((t) => t.name === 'itinerary');
   assert.equal(explicit.length, 2);
   assert.ok(!('nextPlace' in explicit[1].fields));
+});
+
+test('a private reflection can start with her own words without borrowing the player’s notes or another voice', async () => {
+  const s = initial();
+  const line = '再说我也不爱热闹。';
+  const memento = s.episodes.find((e) => e.id === 'scene:' + s.turns[0].id)!;
+  s.turns[0].scene.line = line;
+  append(s, command('talk', '那只猫还记得叫什么吗？'), proposal({ line: '你叫它枇杷大人。', action: '' }));
+  s.episodes.push(rememberTurn(lastTurn(s)));
+  append(s, command('talk', '我来迟了。'), proposal({ line: '我偷偷去学了滑冰。' }));
+  s.episodes.push({ ...rememberTurn(lastTurn(s)), suppressed: true });
+  s.episodes.push({
+    id: 'mine',
+    day: 1,
+    title: '私人',
+    cues: [],
+    body: '家里的铜钥匙',
+    owner: 'player',
+    source: [],
+  });
+  const m = fake((t) =>
+    t.name === 'itinerary'
+      ? journal
+      : t.name === 'scene' || t.name === 'scene_index'
+        ? uniqueScene(2)
+        : undefined
+  );
+  m.splitDirection = true;
+  const next = await play(s, startTomorrow(s, '', '厨房'), m, undefined, undefined, { suggestions: false });
+  const material = JSON.stringify(m.requests.find((t) => t.name === 'life')!.data);
+  assert.ok(material.includes(line));
+  assert.doesNotMatch(material, /枇杷大人|偷偷去学|铜钥匙|我来迟了/);
+  const save = restoreArchive(archiveText(next));
+  const entry = save.episodes.find((e) => e.id === 'self:1')!;
+  assert.equal(entry.inspiredBy, memento.id);
+  assert.equal(availableMemories(save, 'diary').resolve(entry.id)?.original, journal.personal);
+  assert.equal(availableMemories(save, 'shared').resolve(entry.id), undefined);
+  assert.equal(availableMemories(forkAt(save, s.turns[0].id)).resolve(entry.id), undefined);
+  const child = { ...entry, id: 'self:2', day: 2, inspiredBy: entry.id };
+  save.episodes.push(child);
+  assert.ok(availableMemories(save).resolve(child.id));
+  save.episodes.find((e) => e.id === memento.id)!.suppressed = true;
+  assert.equal(availableMemories(save).resolve(entry.id), undefined);
+  assert.equal(availableMemories(save, 'diary').resolve(child.id), undefined);
+  assert.equal(entry.body, journal.personal);
+  for (const id of ['mine', 'self:2', 'missing', 'self:1']) {
+    entry.inspiredBy = id;
+    assert.equal(availableMemories(save).resolve(entry.id), undefined);
+    assert.throws(() => restoreArchive(archiveText(save)));
+  }
+});
+
+test('a discarded diary echo cannot establish a source link or feed the next draft', async () => {
+  const s = initial();
+  const line = '下次我自己演树。';
+  s.turns[0].scene.line = line;
+  let count = 0;
+  const m = fake((t) =>
+    t.name === 'itinerary'
+      ? journal
+      : t.name === 'life' && count++ === 0
+        ? { ...journal, personal: '我说了。' + line }
+        : undefined
+  );
+  m.splitDirection = true;
+  const result = await reflect(m, s);
+  assert.equal(result.personal, journal.personal);
+  assert.equal(result.inspiredBy, undefined);
+  const requests = m.requests.filter((t) => t.name === 'life');
+  assert.equal(requests.length, 2);
+  assert.ok(!JSON.stringify(requests[1].data).includes(line));
 });

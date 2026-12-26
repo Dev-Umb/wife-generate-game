@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { recoverReceipts } from '../story/inventory.ts';
 import { dayOf, lastTurn, newId, references, weekOf, type Save } from '../story/types.ts';
-import { privateTurn } from '../story/memory.ts';
+import { privateTurn, validInspiration } from '../story/memory.ts';
 import { builtInPortrait, paper } from './illustration.ts';
 
 export const ARCHIVE_LIMIT = 128 * 1024 * 1024;
@@ -147,6 +147,7 @@ const episode = z.object({
   cues: tags,
   source: z.array(id).max(20000),
   consequence: id.optional(),
+  inspiredBy: id.optional(),
   body: text.optional(),
   notedAt: id.optional(),
   pinned: yes.optional(),
@@ -269,7 +270,11 @@ export function restoreArchive(raw: string): Save {
     s.period !== last.period
   )
     throw invalid();
-  const indexes = new Set(s.episodes.map((ep) => ep.id));
+  const indexes = new Map<string, (typeof s.episodes)[number]>();
+  for (const e of s.episodes) {
+    if (!validInspiration(e, indexes)) throw invalid();
+    indexes.set(e.id, e);
+  }
   if (
     indexes.size !== s.episodes.length ||
     s.episodes.some(

@@ -1732,6 +1732,7 @@ async function morning(s: Save, c: Command, model: Model, progress: Progress, si
       cues: day.keys,
       body: day.personal,
       source: [],
+      ...(day.inspiredBy ? { inspiredBy: day.inspiredBy } : {}),
       impression,
     });
   s.day++;

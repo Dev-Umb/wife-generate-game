@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { BookLock, Download, EyeOff, GitBranch, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react';
 import { forkAt } from '../services/novelStore.ts';
 import {
+  availableMemories,
   episodeText,
   isMuted,
   norm,
@@ -93,6 +94,11 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
   const match = (text: string) => norm(text).includes(norm(phrase));
   const current = lastTurn(s);
   const from = React.useMemo(() => replaySources(s), [s]);
+  const inspiration = React.useMemo(
+    () =>
+      new Map((unlocked && tab === 'character' ? availableMemories(s).entries : []).map((e) => [e.id, e])),
+    [s, unlocked, tab]
+  );
   const read = current.context?.window;
   const used = new Set(current.recalled);
   const count = s.episodes.filter((e) => e.owner === tab && used.has(e.id)).length;
@@ -344,8 +350,10 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
                 </p>
               )}
               {entries.map((e) => {
+                const basis = e.inspiredBy ? inspiration.get(e.inspiredBy) : undefined;
                 const off =
                   e.suppressed ||
+                  (!!e.inspiredBy && !basis) ||
                   !!e.supersededBy ||
                   (e.owner !== 'player' && e.source.some((id) => isMuted(s, id)));
                 const path = current.context?.via[e.id];
@@ -372,6 +380,20 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
                       <div className="original">
                         {turning && <small>影响后来的一幕　{turning.scene.title}</small>}
                         <p>{episodeText(s, e)}</p>
+                        {basis && !off && (
+                          <details>
+                            <summary>
+                              {basis.owner === 'shared'
+                                ? '写这篇之前说过的话'
+                                : '想起第 ' + basis.day + ' 日的私记'}
+                            </summary>
+                            <p className="mine">
+                              {basis.owner === 'shared'
+                                ? s.turns.find((t) => t.id === basis.source[0])?.scene.line
+                                : basis.body}
+                            </p>
+                          </details>
+                        )}
                         {e.impression && !isMuted(s, e.impression.source) && (
                           <>
                             <small>{s.book.name}记住的一句话</small>
