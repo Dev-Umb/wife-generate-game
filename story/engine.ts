@@ -969,13 +969,24 @@ function immediateChoice(s: Save, c: Command, wish: string, issue: string) {
 
 async function writeScene(model: Model, s: Save, c: Command, progress: Progress, signal?: AbortSignal) {
   if (solo(s, c)) return writeSolo(model, s, c, signal);
-  const pending = !changesSubject(c) && !skipsTime(c.text) ? shownText(s, c) : undefined;
-  const help = replyRequest(c);
-  const facts = testimony(s, c);
+  // Arrival and speaking can share one input. The day, place, message
+  // recipient and privacy boundaries are already resolved by play().
+  // Only use the spoken view for the lookup, never for the saved action.
+  const question: Command = { ...c, kind: 'talk' };
+  const spoken =
+    ['advance', 'move', 'meet'].includes(c.kind) &&
+    !c.alone &&
+    !directOffer(question) &&
+    asksForEvent(s, question)
+      ? question
+      : c;
+  const pending = !changesSubject(c) && !skipsTime(c.text) ? shownText(s, spoken) : undefined;
+  const help = replyRequest(spoken);
+  const facts = testimony(s, spoken);
   const precise = facts.exact.length > 0 || !!facts.relation;
-  const records = recordsFor(s, c);
+  const records = recordsFor(s, spoken);
   const specific = !!records.owed || !!records.trail?.submission || !!records.entrusted;
-  const guest = !specific && !records.scope && !skipsTime(c.text) ? addressedGuest(s, c) : undefined;
+  const guest = !specific && !records.scope && !skipsTime(c.text) ? addressedGuest(s, spoken) : undefined;
   if (
     !guest &&
     !changesSubject(c) &&
@@ -984,17 +995,17 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
     !specific &&
     (!help || help.kind === 'question') &&
     !pending &&
-    (precise || asksForEvent(s, c))
+    (precise || asksForEvent(s, spoken))
   ) {
     progress('想起你们说过的话…');
-    const event = precise ? undefined : await recallEvent(model, s, c, signal);
+    const event = precise ? undefined : await recallEvent(model, s, spoken, signal);
     const gap =
       !precise &&
       !event &&
       /记得|记不记|上次|当时|来着|我.{0,16}(?:说|写|画|取|叫|养|约|答应|起名)/.test(c.text)
-        ? await missingMemory(model, s, c, signal)
+        ? await missingMemory(model, s, spoken, signal)
         : undefined;
-    const reply = precise ? await recallLine(model, s, c, facts, signal) : (event?.reply ?? gap?.reply);
+    const reply = precise ? await recallLine(model, s, spoken, facts, signal) : (event?.reply ?? gap?.reply);
     if (reply) {
       const proposal: Proposal = {
         ...reply,
@@ -1024,7 +1035,7 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
         !evidenceIssue(c, evidence, proposal) &&
         !unsupportedClaim(s, c, reply.line) &&
         !violation(s, reply.line) &&
-        !continuityIssue(proposal, s, c, true)
+        !continuityIssue(proposal, s, spoken, true)
       )
         return { proposal, recalled: gap?.references ?? ids.map((id) => 'scene:' + id), attempts: 1 };
       if (gap) throw new Error('这段往事还没有可靠的依据。可以换个线索再问，上一幕已保留。');

@@ -109,6 +109,9 @@ function parts(t: Turn, speaker?: string) {
 function rankedMoments(s: Save, q: string, day = recollectionDay(s, q)) {
   if (day !== undefined && (day < 1 || day > s.day)) return [];
   const subject = namingSubject(q);
+  // A deictic question like “刚才挑的是哪儿来着” may share no
+  // searchable terms with the answer. Only look back within this day.
+  if (day === undefined && /刚才|刚刚|前一刻/.test(q) && !/以前|当时|上次|那天|上周/.test(q)) day = s.day;
   const accessible = s.turns.filter(
     (t) => (day === undefined || t.day === day) && !isMuted(s, t.id) && matchesSubject(s, t, subject)
   );

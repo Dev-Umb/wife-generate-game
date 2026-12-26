@@ -126,7 +126,7 @@ export function expressedPeriod(text: string, newDay = false) {
   ];
   let period: number | undefined;
   const narration = text.replace(/[“「『‘"]([^”」』’"\n]*)[”」』’"]/g, ' ');
-  for (const part of narration.split(/[，。！？!?\n]/)) {
+  for (const part of narration.split(/[，。！!\n]|(?<=[？?])/u)) {
     const m = /(?:等(?:到|至)|待到|留到|一直到|熬到|睡到|忙到|坐到|写到|直到|快进到|直接跳到)(.{0,12})/.exec(
       part
     );
@@ -136,11 +136,16 @@ export function expressedPeriod(text: string, newDay = false) {
       )
     )
       continue;
-    const stated = part
-      .trim()
-      .match(
-        /^(?:今天|我|在|到了|这天|一到|就|又|趁着)*(一早|今早|早上|清早|清晨|早晨|上午|午前|午后|中午|下午|傍晚|黄昏|薄暮|晚上|今晚|夜晚|夜里|深夜|午夜)(?![的要会能])/u
-      );
+    // A player can set the clock while arriving on a new day. Do not
+    // borrow the hour from an appointment being made for another day.
+    const phrase = part.trim();
+    const start =
+      newDay && !/[?？]|有空吗|见面吗|要不要|约在|怎么样|再约|见[吧啊呀]?$/.test(phrase)
+        ? phrase.replace(/^(?:今天是?)?(?:周|星期|礼拜)[一二三四五六日天末]\s*/u, '')
+        : phrase;
+    const stated = start.match(
+      /^(?:今天|我|在|到了|这天|一到|就|又|趁着)*(一早|今早|早上|清早|清晨|早晨|上午|午前|午后|中午|下午|傍晚|黄昏|薄暮|晚上|今晚|夜晚|夜里|深夜|午夜)(?![的要会能])/u
+    );
     if (!m && !stated) {
       if (
         newDay &&
