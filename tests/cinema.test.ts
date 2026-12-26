@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { frame, replay, scene, through } from './cinema-session.ts';
+import { frame, replay, scene, through, missedDate } from './cinema-session.ts';
 import { availableMemories, settlement } from '../story/memory.ts';
 import { openingRelation } from '../story/objects.ts';
 import { asksForEvent, moments, recallEvent } from '../story/recollection.ts';
 import { testimony } from '../story/testimony.ts';
-import { fake, proposal } from './fixtures.ts';
+import { fake, proposal, append } from './fixtures.ts';
+import { checkWish, coversDuration } from '../story/wish.ts';
 import { laterToday } from '../story/meetings.ts';
 import { agencyContext } from '../story/arc.ts';
 import { readBack } from '../story/evidence.ts';
@@ -161,4 +162,92 @@ test('not coming is a choice, not a time jump to the end of a booked event', asy
   s.episodes.find((e) => e.id === scene(6))!.suppressed = true;
   assert.equal(laterToday(s, c), undefined);
   assert.equal(agencyContext(s, c).今天稍后, undefined);
+});
+
+test('a whole event witnessed independently can use a previously identified start signal', async () => {
+  const { s, c, p } = missedDate();
+  const m = fake((t) =>
+    t.name === 'wish'
+      ? { basis: '1', result: 'fulfilled' }
+      : { observed: '从暗灯看到散场', kind: 'complete', missing: '' }
+  );
+  await checkWish(m, s, c, p);
+  assert.deepEqual(
+    m.requests.map((r) => r.name),
+    ['wish', 'outcome']
+  );
+  for (const r of m.requests) {
+    const data = JSON.stringify(r.data);
+    assert.match(data, /开场前暗灯/);
+    assert.match(data, /林姐已经接了班/);
+    assert.doesNotMatch(data, /汽水铺的小窗|水管钳|店里漏水/);
+  }
+  assert.equal(p.goalStatus, 'achieved');
+  assert.equal(p.goalProof, '从暗灯看到散场，林姐换本稳得很。');
+  assert.deepEqual(
+    p.goalSources,
+    s.turns.slice(-2).map((t) => t.id)
+  );
+  append(s, c, p);
+  assert.equal(settlement(s)?.id, c.id);
+  for (const id of p.goalSources!) {
+    const source = s.episodes.find((e) => e.id === 'scene:' + id)!;
+    source.suppressed = true;
+    assert.equal(settlement(s), undefined);
+    source.suppressed = false;
+  }
+});
+
+test('a cue alone, an interrupted attempt and a plan never establish attendance', async () => {
+  const { s, c, p } = missedDate();
+  const earlier = s.turns.slice(-2);
+  assert.equal(coversDuration(s.goal, p.line), false);
+  for (const text of [
+    '从暗灯看到散场，中途离席了一会儿。',
+    '从中场看到散场。',
+    '我没从暗灯看到散场。',
+    '下次想从暗灯看到散场。',
+    '灯一亮就散场了。',
+    '我从中途一直看到最后一秒。',
+    '我从片头看到一半就走了。',
+    '我没有错过开场。',
+  ]) {
+    assert.equal(coversDuration(s.goal, text, earlier), false, text);
+  }
+  s.episodes.find((e) => e.id === scene(6))!.suppressed = true;
+  p.goalStatus = 'achieved';
+  const m = fake((t) =>
+    t.name === 'wish'
+      ? { basis: '1', result: 'fulfilled' }
+      : { observed: '从暗灯看到散场', kind: 'complete', missing: '' }
+  );
+  await checkWish(m, s, c, p);
+  assert.doesNotMatch(JSON.stringify(m.requests), /开场前暗灯/);
+  assert.equal(p.goalStatus, 'advanced');
+  assert.equal(p.goalProof, '');
+  assert.equal(p.goalSources, undefined);
+});
+
+test('opening signals work outside the cinema and a late cue cannot stand for a start', () => {
+  const goal = '全程陪妹妹跑完接力赛';
+  const line = '我陪她从铜钟跑到终点。';
+  const earlier = (words: string) => [{ ...frame(6), scene: { ...frame(6).scene, line: words } }];
+  assert.equal(coversDuration(goal, line, earlier('铜钟一响就起跑。')), true);
+  assert.equal(coversDuration(goal, line, earlier('中途才敲响铜钟。')), false);
+  assert.equal(coversDuration(goal, '整场都陪着她，中途没有离开。'), true);
+});
+
+test('a correction in the next sentence can contradict a claim of full attendance', async () => {
+  const { s, c, p } = missedDate();
+  p.line = '从暗灯看到散场。不过，我中途离席了二十分钟。';
+  p.goalStatus = 'achieved';
+  const m = fake((t) =>
+    t.name === 'wish'
+      ? { basis: '1', result: 'fulfilled' }
+      : { observed: '从暗灯看到散场', kind: 'complete', missing: '' }
+  );
+  await checkWish(m, s, c, p);
+  assert.equal(p.goalStatus, 'advanced');
+  assert.equal(p.goalProof, '');
+  assert.equal(p.goalSources, undefined);
 });

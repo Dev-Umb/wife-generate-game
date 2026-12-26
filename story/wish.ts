@@ -1,8 +1,9 @@
 import type { Model } from './model.ts';
-import { timeOf, type Command, type Save, type Scene, type Turn } from './types.ts';
+import { timeOf, weekOf, type Command, type Save, type Scene, type Turn } from './types.ts';
+import { dueDay } from './timeline.ts';
 import { sequence, reachedNow, sameAttempt } from './sequence.ts';
 import { decisionEvidence, settlement } from './continuity.ts';
-import { grams, isMuted, norm } from './memory.ts';
+import { grams, isMuted, norm, visibleTurns } from './memory.ts';
 import { generate } from './director.ts';
 
 /** Decide what would count as evidence BEFORE writing the first scene. Only
@@ -37,6 +38,7 @@ interface Finding {
 // early. This is a trigger for a second reading, never evidence in itself.
 function mightBeDone(s: Save, p: Scene) {
   const passage = p.action + ' ' + p.line;
+  if (durationGoal.test(s.goal) && durationGoal.test(passage)) return true;
   if (
     !/终于|已经|实现|办成|做到了|全程|从头到尾|完毕|完成|达成|成功|如愿|无误|没问题|恢复|收下|卖出|成交|买走|交付|[修做交看唱听画演写读跑送寄谈走跳上]完|[修办写做画谈签]好|搞定|通过了|同意了|放弃了|汇入|融入|汇合|追上|归队|回归|回到|并入/.test(
       passage
@@ -49,22 +51,73 @@ function mightBeDone(s: Save, p: Scene) {
   );
 }
 
+const durationGoal =
+  /从(?:头|开[始幕场]|起点|第[一1][刻秒分钟天日起幕回集站页拍章班]|[\p{Script=Han}]{1,4}头).{0,12}(?:到|至)|从始至终|自始至终|全程|完整(?:地)?[观看读听唱跑参加陪演奏]+完|整(?:场|部|段|晚|天).{0,6}(?:不|都|全)/u;
+
+// “From the bell to the finish” only covers the event if a visible
+// passage actually identifies that bell as the starting signal.
+function spanCue(text: string) {
+  return text.match(
+    /(?:从|自)([\p{Script=Han}]{2,9}?)(?:那一刻|那一下|那声|起|开始|一直|一路)*(?:听|看|唱|演|跑|读|跳|坐|守|陪|站|待|走|跟)(?:到|至)(?:了|最后的?)?(?:结束|散场|末尾|终点|片尾|收场|落幕|谢幕|终场|闭幕|最后一[刻秒页幕章拍])/u
+  )?.[1];
+}
+function startsWithCue(line: string, cue: string) {
+  return line.split(/[。！？；，,\n]/).some((clause) => {
+    if (!clause.includes(cue) || /中途|半场|中场|并非|不是|没赶上|错过/.test(clause)) return false;
+    const at = clause.indexOf(cue);
+    return (
+      /(?:开场|起跑|开幕|开演|开赛|开始|发令|起点|第一声|第一拍).{0,5}$/.test(clause.slice(0, at)) ||
+      /^.{0,5}(?:开场|起跑|开幕|开演|开赛|开始|发令|起点)/.test(clause.slice(at + cue.length))
+    );
+  });
+}
+
+/** A report from a distance can identify a start described at the
+ * appointment. Include only the linked exchange and the companion's most
+ * recent same-day update. The outcome must still be in today's new line. */
+function spanHistory(s: Save, p: Scene): Turn[] {
+  if (!durationGoal.test(s.goal)) return [];
+  const cue = spanCue(p.line);
+  if (!cue && !(s.remote && durationGoal.test(p.line))) return [];
+  const visible = visibleTurns(s).filter((t) => weekOf(t.day) === weekOf(s.day));
+  const marker =
+    cue &&
+    visible
+      .filter(
+        (t) => (t.day === s.day || dueDay(t.scene.line, t.day) === s.day) && startsWithCue(t.scene.line, cue)
+      )
+      .at(-1);
+  if (!marker && !coversDuration(s.goal, p.line)) return [];
+  const entries = marker ? [marker] : [];
+  const update = visible.at(-1);
+  if (
+    update &&
+    update.day === s.day &&
+    update !== marker &&
+    s.remote &&
+    update.remote &&
+    update.scene.line &&
+    update.scene.goalStatus === 'advanced'
+  )
+    entries.push(update);
+  return entries;
+}
+
+const interruption =
+  /中途(?:我|她)?(?:还是|就|曾经|又|还|曾|得|临时|提前|不得不|偷偷|出去)?(?:离开|缺席|溜走|退场|离席|离场)|(?:没|未)(?:能|有)?(?:从|赶上开|看完|听完|读完|跑完|陪完|唱完|全程)|(?<!没|未|没有|不曾)错过(?:开场|开始|片头)|从(?:中场|半场|中途|半路)|(?:看|读|跑|听|唱|守|坐|陪)(?:到|至|了)(?:了)?(?:一半|半场|中场|中途)(?:就(?:走|离|得走)|而已|[。！；]|$)/;
+
 /** Being present at one boundary does not establish continuous participation.
  * Apply this only to goals explicitly spanning the duration of an event.
  * Spatial travel ("从甲地走到乙地") is a different kind of evidence. */
-export function coversDuration(goal: string, sentence: string) {
-  const span =
-    /从(?:头|开[始幕场]|起点|第[一1][刻秒分钟天日起幕回集站页拍章班]|[\p{Script=Han}]{1,4}头).{0,12}(?:到|至)|从始至终|自始至终|全程|完整(?:地)?[观看读听唱跑参加陪演奏]+完|整(?:场|部|段|晚|天).{0,6}(?:不|都|全)/u;
-  if (!span.test(goal)) return true;
-  if (
-    /中途.{0,3}(?:离开|缺席|溜走|退场)|没(?:能|有)?(?:从头|赶上开|看完|听完|读完|跑完|陪完|唱完|全程)/.test(
-      sentence
-    )
-  )
-    return false;
+export function coversDuration(goal: string, sentence: string, earlier: Turn[] = []) {
+  if (!durationGoal.test(goal)) return true;
+  if (interruption.test(sentence)) return false;
+  const cue = spanCue(sentence);
+  if (cue && /如果|要是|下次|明天|打算|想从|[？?]/.test(sentence)) return false;
   return (
-    span.test(sentence) ||
-    /全[部场段本]|整(?:场|部|段|晚|天|本|趟|个过程)|从头|自始|一(?:直|路).{0,9}(?:到|至).{0,5}(?:尾|最后|结束|终点|散场)|一.{1,5}(?:没|不曾)(?:漏|落|错过|缺|离开)|(?:坐|待|站|陪|守|跑|看)满|完整|完完整整|没(?:有)?(?:离开|中断|离场|错过)|一口气.{0,8}完/.test(
+    (!!cue && earlier.some((t) => startsWithCue(t.scene.line, cue))) ||
+    durationGoal.test(sentence) ||
+    /全[部场段本]|整(?:场|部|段|晚|天|本|趟|个过程)|从头|自始|一(?:直|路).{0,9}(?:到|至).{0,5}(?:尾|最后|结束|终点|散场)|一.{1,5}(?:没|不曾)(?:漏|落|错过|缺|离开)|(?:坐|待|站|陪|守|跑|看)满|完整|完完整整|没(?:有)?(?:离开|中断|离场|错过(?:任何|一[秒刻幕拍页段]))|一口气.{0,8}完/.test(
       sentence
     )
   );
@@ -206,11 +259,11 @@ function earlierConditions(s: Save, scenes: Turn[]) {
     已发生的同一次尝试: scenes.map((t) => [
       t.day,
       timeOf(t.period),
-      t.location,
+      t.remote ? '远程消息' : t.location,
       t.scene.action.slice(0, 170),
       t.scene.line.slice(0, 110),
     ]),
-    此刻: [s.day, timeOf(s.period), s.location],
+    此刻: [s.day, timeOf(s.period), s.remote ? '远程消息' : s.location],
     限制: '前面的原文只能证明已经做过的前置步骤。核对同一人、日期、用途和前后顺序。地点只作定位，不能据此推断角色身在现场。新片段必须由本人实际做完最后一步，不能只是走向、打算、借用、提及、整理物品。只摘录新片段里的最终效果。',
   };
 }
@@ -249,10 +302,20 @@ async function resultSentence(
   );
   if (check.kind !== 'complete' || check.missing || !check.observed || norm(check.observed).length < 3)
     return;
-  const matches = passages.filter(
-    (t) =>
-      t.原文.includes(check.observed) && coversDuration(s.goal, t.原文) && reachesDestination(s.goal, t.原文)
-  );
+  const matches = passages.filter((t, i) => {
+    if (!t.原文.includes(check.observed) || !reachesDestination(s.goal, t.原文)) return false;
+    if (!durationGoal.test(s.goal)) return true;
+    // A correction in the speaker's very next sentence still counts.
+    // Do not combine distinct speakers, dates or attempts into a single quote.
+    const next = passages[i + 1];
+    if (
+      next?.来源 === t.来源 &&
+      /^(?:只是|其实|不过|可惜|但|就是|可)?[，,]?(?:我)?中途/.test(next.原文) &&
+      interruption.test(next.原文)
+    )
+      return false;
+    return coversDuration(s.goal, t.原文, previous);
+  });
   return (matches.find((t) => t.编号 === basis) ?? matches[0])?.原文;
 }
 
@@ -263,12 +326,14 @@ export async function checkWish(model: Model, s: Save, c: Command, p: Scene, sig
   delete p.goalSources;
   const seq = sequence(s);
   const reached = !s.remote && reachedNow(s, p, seq);
+  const span = spanHistory(s, p);
   const reported = ['achieved', 'released', 'deferred'].includes(p.goalStatus || '');
   if (
     settlement(s) ||
     (c.kind !== 'resolve' &&
       !reported &&
       !reached &&
+      !span.length &&
       !mightBeDone(s, p) &&
       !/成了[，。！]|办到了|终于成功|成功了|终于好了|办妥了|已经[^\n]{0,10}(?:寄出|送出|修复|投进|交上)/.test(
         p.line
@@ -285,7 +350,7 @@ export async function checkWish(model: Model, s: Save, c: Command, p: Scene, sig
     }))
   );
   const passages = lines.map((line, i) => ({ 编号: String(i + 1), ...line }));
-  const previous = reached ? sameAttempt(s, seq) : [];
+  const previous = reached ? sameAttempt(s, seq) : span;
   const result = await model.ask<Finding>(
     {
       name: 'wish',

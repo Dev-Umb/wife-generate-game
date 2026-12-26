@@ -7,6 +7,7 @@ import { append, fresh, proposal } from './fixtures.ts';
 import { at } from './cloud-session.ts';
 import { before as broadcast } from './monster-session.ts';
 import { before as bridge } from './dragon-session.ts';
+import { missedDate } from './cinema-session.ts';
 
 const model = readerModel();
 const mismatches: string[] = [];
@@ -53,6 +54,16 @@ await judge(
   false
 );
 await judge(movie, '影院顶灯亮了。', '这是我第一次坐在台下，从片头一直看到片尾。', true);
+const { s: apart, c: message, p: report } = missedDate();
+await checkWish(model, apart, message, report);
+console.log(apart.book.name, report.goalStatus, report.goalProof || report.line);
+assert.equal(report.goalStatus, 'achieved');
+assert.deepEqual(
+  report.goalSources,
+  apart.turns.slice(-2).map((t) => t.id)
+);
+await judge(apart, '', '从暗灯看到散场的是林姐。我到门口时人都走光了。', false);
+await judge(apart, '', '我从暗灯看到散场，中途离席了二十分钟。', false);
 const letter = at(26);
 await judge(letter, '趁慢信筒还没升空，迟棠把写给一年后自己的第一封信投进了筒里。', '明年再见。', true);
 await judge(letter, '闻秋把自己的信投入慢信筒。迟棠让开一步。', '明年再见。', false);
