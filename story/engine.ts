@@ -1697,7 +1697,7 @@ async function morning(s: Save, c: Command, model: Model, progress: Progress, si
   progress('整理这一天的记忆…');
   const choose =
     c.kind === 'advance' && !!c.follow && !c.text.trim() && !s.remote && !c.alone && !c.destination;
-  const day = await reflect(model, s, signal, choose);
+  const day = await reflect(model, s, signal, choose, progress);
   if (today.length && !s.episodes.some((e) => e.id === 'day:' + s.day))
     s.episodes.push({
       id: 'day:' + s.day,
@@ -1979,7 +1979,7 @@ export async function play(
     });
   rememberPlayer(next, turn, replaces);
   if (c.kind === 'resolve') {
-    progress('装订这一章…');
+    progress(model.splitDirection ? '写下尾声，想一想下一周的心愿…' : '装订这一章…');
     const chapter = await conclude(model, next, signal);
     next.chapters.push(chapter);
     next.episodes.push({

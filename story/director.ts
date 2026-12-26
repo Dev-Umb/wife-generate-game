@@ -43,6 +43,7 @@ import {
   type Episode,
   type Turn,
   type Reflection,
+  type Progress,
   type Chapter,
 } from './types.ts';
 
@@ -468,7 +469,8 @@ export async function reflect(
   model: Model,
   s: Save,
   signal?: AbortSignal,
-  follow = false
+  follow = false,
+  progress?: Progress
 ): Promise<Reflection> {
   const index = await indexDay(model, s, signal);
   const own = availableMemories(s, 'diary').entries.slice(-6);
@@ -598,6 +600,7 @@ export async function reflect(
   // tomorrow's route. The writer's private diary cannot certify progress.
   let agenda: Awaited<ReturnType<typeof separatePlan>> | undefined;
   for (let attempt = 0; attempt < (repairWorld ? 4 : 3); attempt++) {
+    progress?.(attempt ? '重新整理这一天的私记…' : '写下今天的私记，安排明天的行程…');
     // On the standalone pass, separate the diary from work, prior prose
     // and tomorrow's plan. Repeating their vocabulary can turn private life
     // into a second copy of the day shift. Never reuse a rejected plan.
@@ -703,6 +706,7 @@ export async function reflect(
         excludedTopic(s.seed.limits, future) ||
         proxyRequest(s.seed, s.book, future);
       if (issue) continue;
+      progress?.('核对日记与世界规则…');
       issue = await limitsIssue(model, s.seed, s.book, [entry.personal], signal, s);
       // One correction for a world conflict first discovered in the
       // standalone draft. A repeated diary never extends this budget.
@@ -790,84 +794,105 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
   const turns = s.turns.filter((t) => weekOf(t.day) === weekOf(s.day) && !isMuted(s, t.id));
   const final = turns.at(-1)!.scene;
   const earlier = callbacks(s, turns);
-  const finale = await generate<Omit<Chapter, 'week'>>(
-    model,
-    {
-      name: 'chapter',
-      instruction:
-        director +
-        `
-为刚刚真实发生的这一章写尾声。按证据总结她的目标落在何处，允许失败、折中、放下，绝不虚构圆满、共同出席或玩家承诺。
-给下一章构想一个由此生长、行动和追求均不同的新愿望。优先考虑这周她主动提出但尚未赴的约、想做却没敢做的事，或者最后一句话给她的触动。这些经历比角色职业和口头禅更重要。二人约好同行，就考虑她本人想为这段相处做些什么。不要强行拼接不同的线索。比喻、图案和玩笑都不能当作实物使用。绝不换个物件做同一件事。给余韵，不做预告片，不硬埋阴谋。`,
-      data: {
-        ...canon(s),
-        这一周: history(s),
-        下一周仍然重要的约定: s.threads
-          .filter(
-            (t) =>
-              t.state === 'open' &&
-              !isMuted(s, t.source) &&
-              /下周|下个星期|下星期|改天|明天|下个礼拜/.test(t.text)
-          )
-          .slice(-3)
-          .map((t) => t.text),
-        最后一天: dayTurns(s).map(original).slice(-10),
-        片尾回忆: earlier,
-        选择回忆:
-          'after 选一条能让读者看懂最后决定从何而来的原句编号。仅共享物件、回答问题或已推翻的计划都不选。没有呼应就选0，让结尾停在当下。',
-        下一章的方向: currentInterests(s)
-          ? [
-              '她曾经在意的这两件事中，哪一件最受本周经历影响？不要把原来的做法套在新事物上。除非玩家有明确约定，考虑一次不同性质的人际变化。',
-              currentInterests(s),
-            ]
-          : undefined,
-      },
-      fields: {
-        title: '本章结局名，8字内',
-        outcome: '从最后一幕原样摘录演出结果的完整原句',
-        after: { one: ['0', ...earlier.map((x) => x.id)] },
-        echo: '原样摘录能代表两人经历的一个物件、习惯或约定，15字内',
-        nextGoal:
-          '这一项只属于' +
-          s.book.name +
-          '本人。必须从“我想”开始。说到其他人请用姓名。留给我一个能靠我自己行动的新追求，不把我对玩家的要求写成我的任务。不能给自己送谢礼，禁止沿用旧目标的手段、工作内容或器物，30字内',
-        nextTitle:
-          '下一章的篇名，8字内。用人物的具体心事，不要添加可能与世界规则相悖的景物、天气、光照或新事件。',
-      },
+  const week = history(s);
+  type Sequel = Pick<Chapter, 'nextGoal' | 'nextTitle'>;
+  type Ending = Omit<Chapter, 'week' | keyof Sequel>;
+  const close =
+    '为刚刚真实发生的这一章写尾声。按证据总结她的目标落在何处，允许失败、折中、放下，绝不虚构圆满、共同出席或玩家承诺。给余韵，不做预告片。';
+  const plan =
+    '给下一章构想一个由此生长、行动和追求均不同的新愿望。优先考虑这周她主动提出但尚未赴的约、想做却没敢做的事，或者最后一句话给她的触动。这些经历比角色职业和口头禅更重要。二人约好同行，就考虑她本人想为这段相处做些什么。不要强行拼接不同的线索。比喻、图案和玩笑都不能当作实物使用。绝不换个物件做同一件事。给余韵，不做预告片，不硬埋阴谋。';
+  const section: Task<Ending> = {
+    name: 'chapter',
+    instruction: director + '\n' + close,
+    data: {
+      ...canon(s),
+      这一周: week,
+      最后一天: dayTurns(s).map(original).slice(-10),
+      片尾回忆: earlier,
+      选择回忆:
+        'after 选一条能让读者看懂最后决定从何而来的原句编号。仅共享物件、回答问题或已推翻的计划都不选。没有呼应就选0，让结尾停在当下。',
     },
-    signal
-  );
-  if (!finale.outcome || !finale.nextGoal) throw new FormatError('尾声不完整，请重试');
+    fields: {
+      title: '本章结局名，8字内',
+      outcome: '从最后一幕原样摘录演出结果的完整原句',
+      after: { one: ['0', ...earlier.map((x) => x.id)] },
+      echo: '原样摘录能代表两人经历的一个物件、习惯或约定，15字内',
+    },
+  };
+  const context = {
+    下一周仍然重要的约定: s.threads
+      .filter(
+        (t) =>
+          t.state === 'open' &&
+          !isMuted(s, t.source) &&
+          /下周|下个星期|下星期|改天|明天|下个礼拜/.test(t.text)
+      )
+      .slice(-3)
+      .map((t) => t.text),
+    下一章的方向: currentInterests(s)
+      ? [
+          '她曾经在意的这两件事中，哪一件最受本周经历影响？不要把原来的做法套在新事物上。除非玩家有明确约定，考虑一次不同性质的人际变化。',
+          currentInterests(s),
+        ]
+      : undefined,
+  };
+  const next: Task<Sequel> = {
+    name: 'new_goal',
+    instruction: director + '\n' + plan,
+    data: {
+      ...context,
+      主角本人: [s.book.name, s.book.identity, s.book.voice, currentInterests(s)],
+      玩家: s.seed.player,
+      世界: [s.seed.world, s.book.world, s.book.law, s.seed.rules, s.seed.limits],
+      已经结束的心愿: s.goal,
+      这一周: week,
+      最后一幕: [final.action, final.line],
+      约定: agreements(s),
+    },
+    fields: {
+      nextGoal:
+        '这一项只属于' +
+        s.book.name +
+        '本人。必须从“我想”开始。说到其他人请用姓名。留给我一个能靠我自己行动的新追求，不把我对玩家的要求写成我的任务。不能给自己送谢礼，禁止沿用旧目标的手段、工作内容或器物，30字内',
+      nextTitle:
+        '下一章的篇名，8字内。用人物的具体心事，不要添加可能与世界规则相悖的景物、天气、光照或新事件。',
+    },
+    temperature: 0.65,
+    maxTokens: 180,
+  };
+  // Both have the same accepted last scene. Only the director can set
+  // a new goal. Neither task needs the other's unfinished draft.
+  let finale: Ending & Sequel;
+  if (model.splitDirection) {
+    const [ending, direction] = await Promise.all([
+      generate(model, section, signal),
+      generate(model, next, signal),
+    ]);
+    finale = { ...ending, nextTitle: direction.nextTitle, nextGoal: direction.nextGoal };
+  } else {
+    finale = await generate<Ending & Sequel>(
+      model,
+      {
+        ...section,
+        instruction: section.instruction + '\n' + plan,
+        data: { ...(section.data as object), ...context },
+        fields: { ...section.fields, ...next.fields },
+      },
+      signal
+    );
+  }
+  if (!finale.outcome) throw new FormatError('尾声不完整，请重试');
   const sequelIssue = (goal: string, title: string) =>
     excludedTopic(s.seed.limits, [title, goal].join('。')) ||
     proxyRequest(s.seed, s.book, goal) ||
     (wrongProtagonist(s, goal) ? '愿望必须属于主角本人。' : '');
   const issue = sequelIssue(finale.nextGoal, finale.nextTitle);
   if (issue) {
-    const revised = await generate<Pick<Chapter, 'nextTitle' | 'nextGoal'>>(
+    const revised = await generate(
       model,
       {
-        name: 'new_goal',
-        instruction:
-          '你在写主角本人的新一章。结合人物经历、兴趣、世界规则，写一个她自己想做而且可以行动的新愿望，能带来新的生活体验。主角不能成为自己的交往对象，玩家可以不参与。已有的决定和约定依然有效，不重演旧事。',
-        data: {
-          主角本人: [s.book.name, s.book.identity, s.book.voice, currentInterests(s)],
-          玩家: s.seed.player,
-          世界: [s.seed.world, s.book.world, s.book.law, s.seed.rules, s.seed.limits],
-          已经结束的心愿: s.goal,
-          最后一幕: [final.action, final.line],
-          约定: agreements(s),
-          需要改正: issue,
-        },
-        fields: {
-          nextGoal:
-            '你就是' +
-            s.book.name +
-            '。以“我想”开头，想靠自己做到什么？写他人一律用具体称呼或姓名，不用代词。30字内',
-          nextTitle: '新篇名，八字以内。遵守世界规则和禁区。',
-        },
-        temperature: 0.65,
-        maxTokens: 170,
+        ...next,
+        data: { ...(next.data as object), 需要改正: issue },
       },
       signal
     );

@@ -229,7 +229,13 @@ test('split direction keeps a single plan through diary rewrites and honors play
         : undefined
   );
   m.splitDirection = true;
-  const day = await reflect(m, s, undefined, true);
+  const stages: string[] = [];
+  const day = await reflect(m, s, undefined, true, (stage) => stages.push(stage));
+  assert.deepEqual(stages, [
+    '写下今天的私记，安排明天的行程…',
+    '重新整理这一天的私记…',
+    '核对日记与世界规则…',
+  ]);
   assert.equal(day.intent, plan.intent);
   assert.equal(day.nextPlace, plan.nextPlace);
   assert.equal(day.nextTime, plan.nextTime);

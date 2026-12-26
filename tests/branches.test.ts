@@ -12,6 +12,36 @@ import { publicTranscript } from '../novel/Journal.tsx';
 import { wrongProtagonist, conclude } from '../story/director.ts';
 import { chapter } from './fixtures.ts';
 
+test('in a writing team only the director plans the next goal and a revision keeps the accepted ending', async () => {
+  const s = structuredClone(ferry);
+  s.chapters = [];
+  s.seed.limits = '不要出现吸烟';
+  const nextGoal = '我想学会用口哨回应隔壁的小鸟。';
+  let attempts = 0;
+  const team = fake((task) => {
+    if (task.name === 'chapter') {
+      assert.deepEqual(Object.keys(task.fields).sort(), ['after', 'echo', 'outcome', 'title']);
+      assert.ok(!JSON.stringify(task.data).includes('下一章的方向'));
+      return { ...chapter, nextGoal: '我想溜出城去。' };
+    }
+    if (task.name === 'new_goal') {
+      assert.deepEqual(Object.keys(task.fields).sort(), ['nextGoal', 'nextTitle']);
+      assert.ok(JSON.stringify(task.data).includes(lastTurn(s).scene.line));
+      if (!attempts++) return { nextGoal, nextTitle: '一支香烟' };
+      assert.match(JSON.stringify(task.data), /排除了/);
+      return { nextGoal, nextTitle: '邻居的哨声', title: '不能改尾声' };
+    }
+  });
+  team.splitDirection = true;
+  const end = await conclude(team, s);
+  assert.equal(end.nextTitle, '邻居的哨声');
+  assert.equal(end.nextGoal, nextGoal);
+  assert.equal(end.title, chapter.title);
+  assert.equal(attempts, 2);
+  assert.equal(team.requests.filter((t) => t.name === 'chapter').length, 1);
+  assert.equal(s.chapters.length, 0);
+});
+
 test('the next wish is the character’s, not a task for the player or a gift to the actor herself', async () => {
   const s = structuredClone(ferry);
   s.chapters = [];
