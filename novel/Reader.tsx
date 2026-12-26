@@ -26,7 +26,7 @@ import {
   type Command,
   type Save,
 } from '../story/types.ts';
-import { play, type Suggest } from '../story/engine.ts';
+import type { Suggest } from '../story/engine.ts';
 import { cacheSuggestions } from '../services/novelStore.ts';
 import { settlement } from '../story/continuity.ts';
 import { inVoice } from '../story/reference.ts';
@@ -204,6 +204,8 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
       async (signal, progress) => {
         stopHints();
         let suggest: Suggest | undefined;
+        const { play } = await import('../story/engine.ts');
+        signal.throwIfAborted();
         const next = await play(s, c, models.attempt(), progress, signal, {
           suggestions,
           deferOptions: (task) => {

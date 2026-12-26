@@ -260,3 +260,43 @@ export const emptySeed = (): Seed => ({
   cast: '',
   start: '',
 });
+
+export function newSave(seed: Seed, book: Book, portrait = '', background = ''): Save {
+  return {
+    version: 1,
+    id: newId(),
+    revision: 0,
+    updated: Date.now(),
+    seed,
+    book,
+    day: 1,
+    period: Math.max(0, times.indexOf(book.startTime || '')),
+    location: book.places[0],
+    places: [...book.places],
+    goal: book.goal,
+    remote: false,
+    plan: { intent: book.first, friction: book.conflict, pressure: '' },
+    turns: [],
+    episodes: book.secret
+      ? [
+          {
+            id: 'origin',
+            owner: 'character',
+            day: 0,
+            title: '相遇前的一件私事',
+            cues: [book.name, book.identity],
+            body: book.secret,
+            source: [],
+          },
+        ]
+      : [],
+    chapters: [],
+    items: [],
+    threads: [],
+    score: 40,
+    portrait,
+    background,
+    frames: {},
+    known: [],
+  };
+}

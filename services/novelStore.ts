@@ -1,6 +1,5 @@
 import type { Save, Seed, Book } from '../story/types.ts';
-import { emptySeed, newId, weekOf } from '../story/types.ts';
-import { newSave } from '../story/engine.ts';
+import { emptySeed, newId, newSave, weekOf } from '../story/types.ts';
 import { recoverReceipts } from '../story/inventory.ts';
 import type { GameState } from '../types.ts';
 

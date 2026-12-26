@@ -50,10 +50,13 @@ const scenes = [
   uniqueScene(7, true),
   uniqueScene(8),
 ];
+const loadedStoryModules = new Set();
 await ctx.route('**/*', async (route) => {
   const req = route.request(),
     url = new URL(req.url());
   if (url.origin === origin) {
+    const storyChunk = url.pathname.match(/^\/assets\/(engine|director)-[\w-]+\.js$/);
+    if (storyChunk) loadedStoryModules.add(storyChunk[1]);
     if (url.pathname === '/__after-seven/aimon') {
       const { kind, model, reference, prompt, instruction } = req.postDataJSON();
       if (kind === 'text') {
@@ -356,6 +359,11 @@ try {
   await page.reload();
   await click('新的故事');
   await page.getByLabel('你的称呼').fill('夏初');
+  assert.equal(
+    loadedStoryModules.size,
+    0,
+    'Reading and editing a seed should not load the generation engine'
+  );
   await page.getByLabel('角色自己的愿望').fill('独自上台');
   await click('人物');
   await page.getByLabel('旁白中的角色称呼').selectOption('她');
@@ -372,6 +380,7 @@ try {
   mode = 'ok';
   await click('重试这一步');
   await page.getByLabel('篇名').fill('在这里等我');
+  assert.deepEqual([...loadedStoryModules], ['director']);
   await click('立绘与背景');
   await click('故事背景');
   const openingOnly = page.getByLabel(/只在开场地点/);
@@ -403,6 +412,7 @@ try {
   await click('重试这一步');
   await free().waitFor();
   const [firstBook] = await db();
+  assert.ok(loadedStoryModules.has('engine'));
   assert.equal(firstBook.seed.reference, '她');
   assert.equal(firstBook.background, '');
   assert.equal(firstBook.frames['place:' + firstBook.location], '/art/twilight.png');

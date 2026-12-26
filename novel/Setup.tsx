@@ -4,6 +4,7 @@ import { JOBS_MAP, PERSONALITY_MAP, RACES_MAP, WORLD_OPTIONS } from '../story/pr
 import {
   command,
   emptySeed,
+  newSave,
   references,
   times,
   type Book,
@@ -14,8 +15,6 @@ import {
 } from '../story/types.ts';
 import type { Model } from '../story/model.ts';
 import { turnModels } from '../story/retry.ts';
-import { createBook } from '../story/director.ts';
-import { newSave, play } from '../story/engine.ts';
 import { artist, paper } from '../services/illustration.ts';
 import { fromLegacy, legacySeed } from '../services/novelStore.ts';
 import { makeWriter, type Study, type Workspace } from '../services/setupDraft.ts';
@@ -271,6 +270,8 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
   const submit = () =>
     step('构思人物与世界…', async (model, signal) => {
       const data = cleanSeed(seed);
+      const { createBook } = await import('../story/director.ts');
+      signal.throwIfAborted();
       const next = await createBook(model, data, signal);
       signal.throwIfAborted();
       take(next);
@@ -321,6 +322,8 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
         state.frames['place:' + state.location] = ground;
         state.background = '';
       }
+      const { play } = await import('../story/engine.ts');
+      signal.throwIfAborted();
       await open(await play(state, command('begin'), model, progress, signal, { suggestions }), signal);
       try {
         await writer.finish();

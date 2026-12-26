@@ -119,60 +119,19 @@ import {
 import { stageRequest, needsResult, finalWindow, payoffIssue } from './payoff.ts';
 import { changedCircumstance, effectContext, effectIssue } from './effects.ts';
 import {
-  newId,
   dayOf,
   isClosed,
   timeOf,
   weekOf,
   times,
   type Command,
-  type Book,
   type Save,
-  type Seed,
   type Scene,
   type Turn,
   type Progress,
 } from './types.ts';
 
-export function newSave(seed: Seed, book: Book, portrait = '', background = ''): Save {
-  return {
-    version: 1,
-    id: newId(),
-    revision: 0,
-    updated: Date.now(),
-    seed,
-    book,
-    day: 1,
-    period: Math.max(0, times.indexOf(book.startTime || '')),
-    location: book.places[0],
-    places: [...book.places],
-    goal: book.goal,
-    remote: false,
-    plan: { intent: book.first, friction: book.conflict, pressure: '' },
-    turns: [],
-    episodes: book.secret
-      ? [
-          {
-            id: 'origin',
-            owner: 'character',
-            day: 0,
-            title: '相遇前的一件私事',
-            cues: [book.name, book.identity],
-            body: book.secret,
-            source: [],
-          },
-        ]
-      : [],
-    chapters: [],
-    items: [],
-    threads: [],
-    score: 40,
-    portrait,
-    background,
-    frames: {},
-    known: [],
-  };
-}
+export { newSave } from './types.ts';
 
 const actor =
   `你写原创中文视觉小说。你掌管世界、配角与主角，玩家只由玩家自己扮演。按设定写正在发生的一幕，直接承接上一幕，优先回应玩家刚刚那句话或行动。
