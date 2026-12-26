@@ -29,6 +29,8 @@ export interface Testimony {
   quotes: Quote[];
   exact: string[];
   contextTurn?: string;
+  /** The reader uttered a word, then explained its meaning one turn later. */
+  clarifiedBy?: string;
   relation?: string;
   kinOwner?: '玩家' | '角色';
   seat?: { person: '你' | '我'; place: string };
@@ -202,6 +204,64 @@ function followUp(s: Save, query: string): Testimony | undefined {
     }
   }
 }
+/** "That was the nickname I wrote down." A noun may be spoken before the
+ * thing it labels is explained. Link actual adjacent *public* statements.
+ * Never recover the name from the private act of writing, a guess, or an
+ * index alone. Check the address against the speaker's exact quoted words. */
+function clarifiedAddress(s: Save, query: string, day?: number): Testimony | undefined {
+  const label = /绰号|外号|昵称|小名|别名|代号|暗号|称呼/;
+  if (
+    (!label.test(query) && !/叫你什么|喊你什么/.test(query)) ||
+    /我叫什么|你叫我|你给我|谁|为什么|并不是|猜.{0,5}[的了]|分别|几个|哪两个|怎么写|原文一字/.test(query)
+  )
+    return;
+  const hidden = hiddenSources(s);
+  const found: Testimony[] = [];
+  for (const [i, t] of s.turns.entries()) {
+    const next = s.turns[i + 1];
+    if (
+      (day !== undefined && t.day !== day) ||
+      hidden.has(t.id) ||
+      !next ||
+      hidden.has(next.id) ||
+      next.day !== t.day
+    )
+      continue;
+    const words = declarativeText(t.text);
+    const meaning = declarativeText(next.text);
+    if (
+      !label.test(meaning) ||
+      !/(?:那|这|刚才(?:的|那个|那句)?)(?:就|便|正|才)?是/.test(meaning) ||
+      /不是|猜猜|不算|更正|改成|没说|开玩笑|说错|如果|假如|想象|心里想/.test(words + meaning)
+    )
+      continue;
+    // A specific clue in the question must occur in the explanation.
+    // A matching generic category alone must not link two different objects.
+    const clues = grams(query.replace(/写在|记得|前天|昨天|偷偷|喊出|说过|当时|一个|叫做|刚才/g, ' '));
+    const overlap = [...clues].filter(
+      (g) => meaning.includes(g) && !label.test(g) && !/[那这什谁怎么我你的]/.test(g)
+    );
+    if (overlap.length < 2 && !(/(?:我|当时|时候).{0,6}(?:叫|喊)你什么/.test(query) && label.test(words)))
+      continue;
+    const spoken = quotations(words).flatMap((line) => line.split(/[，,。！!、：:\s]/u).filter(Boolean));
+    const names = (t.scene.anchors ?? []).filter(
+      (name) =>
+        name.length >= 2 &&
+        name.length <= 16 &&
+        !/^(?:来吧|好啊|好吧|好的|没事|行吧|可以|好不好|谢谢|再见|走吧|等等|知道了)$/.test(name) &&
+        spoken.includes(name) &&
+        ![s.book.name, s.seed.player].includes(name)
+    );
+    if (names.length !== 1) continue;
+    found.push({
+      quotes: [quoteSource(t, '玩家', words), quoteSource(next, '玩家', meaning)],
+      exact: names,
+      clarifiedBy: next.id,
+    });
+  }
+  if (found.length === 1) return found[0];
+}
+
 export function testimony(s: Save, c: Command): Testimony {
   const query = questionFocus(c.text);
   const empty: Testimony = { quotes: [], exact: [] };
@@ -219,6 +279,8 @@ export function testimony(s: Save, c: Command): Testimony {
       !/那天|原话|原文|那句|[那哪].{0,3}个字|字是什么/.test(query))
   )
     return empty;
+  const address = c.kind === 'talk' && clarifiedAddress(s, query, requested);
+  if (address) return address;
   const player = /我说过|我说的|我提过|我当时|我告诉你|我上回|我那个|我家|我写在|我写的/.test(query);
   const role = /你(?:自己|上次|昨天|之前|当时|刚才)?(?:说|提|讲|告诉|跟我|答应|约|写|念)|你自己|你当时/.test(
     query
@@ -612,7 +674,9 @@ export async function recallLine(
   )
     return;
   const prior = s.turns.filter(
-    (t) => (w.quotes[0]?.turn === t.id || w.attendance?.offerId === t.id) && !isMuted(s, t.id)
+    (t) =>
+      (w.quotes[0]?.turn === t.id || w.attendance?.offerId === t.id || w.clarifiedBy === t.id) &&
+      !isMuted(s, t.id)
   );
   const lead = w.contextTurn && s.turns.find((t) => t.id === w.contextTurn && !isMuted(s, t.id));
   let correction = '';
@@ -633,6 +697,9 @@ export async function recallLine(
             世界规则: s.book.law,
             玩家先问只用来认对象: lead ? lead.text : undefined,
             片段: lead ? undefined : prior.map(original),
+            前后两句的关系: w.clarifiedBy
+              ? '玩家在上一句叫出了名字，下一句才解释这个称呼。只知道对方说过的话。用当时听到的称呼回答，不能说自己看见过对方私下做的事。'
+              : undefined,
             后来已经揭晓: lead
               ? '玩家接着在下一条消息里亲口说了这个名字。你当时没听说，现在知道了。用自己的语气直接告诉对方名字。'
               : undefined,

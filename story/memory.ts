@@ -157,6 +157,32 @@ export function isMuted(s: Save, id: string) {
     s.episodes.some((e) => (e.owner === 'player' || e.suppressed || e.supersededBy) && e.source.includes(id))
   );
 }
+export function knownToCharacter(s: Save) {
+  const hidden = hiddenSources(s);
+  const seen = s.turns.filter((t) => !hidden.has(t.id));
+  return s.places.filter(
+    (p) =>
+      s.book.places.includes(p) ||
+      (mappedPlace(s, p) === p &&
+        seen.some(
+          (t) =>
+            (!t.remote && (t.location === p || t.scene.action.includes(p))) ||
+            t.text.includes(p) ||
+            t.scene.line.includes(p)
+        ))
+  );
+}
+// Early saves could put an entire "/去 <place> <line>" into the map.
+// Preserve user-authored names, including names containing whitespace.
+// Keep the original transcript intact when choosing the next location.
+export function mappedPlace(s: Save, p: string) {
+  if (!/\s+.+[。！？?!]/u.test(p) || s.book.places.includes(p)) return p;
+  if (
+    !s.turns.some((t) => t.kind === 'move' && t.location === p && !t.text && !t.remote && !isMuted(s, t.id))
+  )
+    return p;
+  return s.book.places.filter((name) => p.startsWith(name + ' ')).sort((a, b) => b.length - a.length)[0] || p;
+}
 export function dayTurns(s: Save) {
   const hidden = hiddenSources(s);
   return s.turns.filter((t) => t.day === s.day && !hidden.has(t.id));
@@ -167,6 +193,18 @@ export function dayTurns(s: Save) {
 export function visibleTurns(s: Save) {
   const hidden = hiddenSources(s);
   return s.turns.filter((t) => !hidden.has(t.id));
+}
+
+/** The transcript survives a withdrawal. A conclusion that depended on a
+ * withdrawn scene must stop steering the planner, reader and actor alike. */
+export function settlement(s: Save, hidden = hiddenSources(s)) {
+  return s.turns.find(
+    (t) =>
+      weekOf(t.day) === weekOf(s.day) &&
+      ['achieved', 'released', 'deferred'].includes(t.scene.goalStatus || '') &&
+      !hidden.has(t.id) &&
+      !t.scene.goalSources?.some((id) => hidden.has(id))
+  );
 }
 
 export interface Recalled {
@@ -399,12 +437,7 @@ export function recall(
   const anchors = grams(s.plan.intent + ' ' + (recent.at(-1)?.scene.cues.join(' ') ?? ''));
   const justUsed = new Set(s.turns.slice(-2).flatMap((t) => t.recalled));
   const pending = new Set(s.threads.filter(isPlan).map((t) => t.source));
-  const closed = s.turns.some(
-    (t) =>
-      !banned.has(t.id) &&
-      weekOf(t.day) === weekOf(s.day) &&
-      ['achieved', 'released', 'deferred'].includes(t.scene.goalStatus || '')
-  );
+  const closed = settlement(s, banned);
   const life = norm(s.plan.intent + ' ' + s.plan.pressure + ' ' + (closed ? '' : s.goal));
   const requested = recollectionDay(s, query);
   const pair = query ? exchangeFor(s, banned, query, requested) : undefined;

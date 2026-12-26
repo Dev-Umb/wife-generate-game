@@ -1,5 +1,5 @@
-import { grams, norm, isMuted, visibleTurns, availableMemories } from './memory.ts';
-import { weekOf, type Save, type Command } from './types.ts';
+import { grams, norm, isMuted, visibleTurns, availableMemories, settlement } from './memory.ts';
+import { type Save, type Command } from './types.ts';
 import { isAddress } from './reference.ts';
 
 /** Keep an established way of addressing someone without turning it into
@@ -28,9 +28,7 @@ export function restingTopics(s: Save, input = '') {
   const visible = visibleTurns(s).slice(-32);
   const recent = visible.slice(-8);
   if (recent.length < 3) return [];
-  const closed = s.turns.some(
-    (t) => weekOf(t.day) === weekOf(s.day) && t.scene.goalProof && !isMuted(s, t.id)
-  );
+  const closed = settlement(s);
   const ongoing = [
     input,
     ...recent.slice(-2).map((t) => t.text),

@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { readerModel } from './reader-model.ts';
 import { command, type Save } from '../story/types.ts';
 import { checkWish } from '../story/wish.ts';
-import { fresh, proposal } from './fixtures.ts';
+import { append, fresh, proposal } from './fixtures.ts';
 import { at } from './cloud-session.ts';
 import { before as broadcast } from './monster-session.ts';
+import { before as bridge } from './dragon-session.ts';
 
 const model = readerModel();
 const mismatches: string[] = [];
@@ -17,6 +18,7 @@ async function judge(s: Save, action: string, line: string, complete: boolean) {
   if (draft.goalStatus === 'achieved')
     assert.ok(draft.goalProof && [action, line].some((v) => v.includes(draft.goalProof!)));
   else assert.equal(draft.goalProof, '');
+  return draft;
 }
 const clock = fresh();
 clock.book.name = '千粒';
@@ -95,4 +97,39 @@ await judge(
   '没加滤镜的那句，连我妈都听见了。',
   true
 );
+// Identical last sentences. Only one branch has the required permission
+// and crossing, with an unbroken chain of witnesses for the correct date.
+const outing = bridge(3);
+outing.day++;
+outing.period = 1;
+outing.location = '桥长室';
+append(
+  outing,
+  command('advance'),
+  proposal({
+    action: '绯罗亲自向桥长白芷递交了明天休假一天的申请。白芷当场明确批准她明天休假一天。',
+    line: '谢谢，我明天不上班啦。',
+  })
+);
+outing.day++;
+outing.location = '云尾桥';
+append(
+  outing,
+  command('advance'),
+  proposal({
+    action: '休假当天的上午，绯罗换上便装，以游客身份从桥头走过整座云尾桥，来到对岸。',
+    line: '这次没穿制服，风好大。',
+  })
+);
+outing.location = '白花集市';
+const arrived = '绯罗亲脚踏进白花集市，往前走了两步。';
+const said = '这样，我就成了游客。';
+const yes = await judge(outing, arrived, said, true);
+assert.deepEqual(
+  yes.goalSources,
+  outing.turns.slice(-2).map((t) => t.id)
+);
+await judge(outing, '绯罗停在白花集市门外，让顾芒走了进去。', '我在这里等你。', false);
+outing.day++;
+await judge(outing, arrived, said, false);
 assert.deepEqual(mismatches, [], 'incorrect goal verdicts');

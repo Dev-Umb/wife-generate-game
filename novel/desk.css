@@ -973,6 +973,20 @@
 }
 .profile dd {
   white-space: pre-wrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.profile .visit:first-child {
+  border-top: 0;
+}
+.profile .visit:first-child summary {
+  padding-top: 0;
+}
+.profile .visit summary {
+  font-size: inherit;
+}
+.profile .visit:last-child:not([open]) summary {
+  padding-bottom: 0;
 }
 .item-photo {
   width: 120px;

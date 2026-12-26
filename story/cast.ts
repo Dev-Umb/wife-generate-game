@@ -13,9 +13,18 @@ const voices = (text: string) => text.replace(/[“「『"]([^”」』"\n]*)[�
  * actions. Never move the camera to a private conversation off screen. */
 export function addressedGuest(s: Save, c: Command): Guest | undefined {
   if (c.kind !== 'talk' || s.remote || c.alone || c.delivered) return;
-  const text = c.text,
-    stage = voices(text);
-  if (!/[?？]|请问|问(?:问|道|了)|请教|打听|你说说|您说说|你自己说|您自己说/.test(text)) return;
+  return localGuest(s, c.text);
+}
+/** Identify a speaker using only the cast sheet and the reader's present
+ * words. A private visit never routes the answer to the companion. */
+export function localGuest(s: Save, text: string): Guest | undefined {
+  const stage = voices(text);
+  if (
+    !/[?？]|请问|问(?:问|道|了)|请教|打听|你说说|您说说|你自己说|您自己说|轮到[您你]说|请[您你]回答/.test(
+      text
+    )
+  )
+    return;
   if (
     /如果|假如|打算|准备|明天去|待会|下次|以后|记不记得|还记得|回忆|上次问|没问|别问|不想问|你去问|你问问|帮我问|替我问|发消息|打电话/.test(
       stage

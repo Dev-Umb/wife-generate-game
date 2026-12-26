@@ -15,6 +15,17 @@ export function calledGuest(s: Save, part: string) {
     ...s.book.cast.map((b) => b.trim().split(/[，,：:（(。；、\s]/)[0]),
   ].filter(Boolean);
   const direct = people.filter((name) => name === head);
+  // A custom world may give a character an occupation not in the list of
+  // everyday titles. Accept only their full name and an explicit cast field.
+  const named = s.book.cast.flatMap((entry) => {
+    const [name, ...fields] = entry.trim().split(/[，,：:（(。；、\s]/);
+    const role = head.slice(name.length);
+    return name && head.startsWith(name) && role.length >= 2 && role.length <= 6 && fields.includes(role)
+      ? [name]
+      : [];
+  });
+  if (!direct.length && named.length === 1 && ![s.book.name, s.seed.player].includes(named[0]))
+    return named[0];
   const matches = direct.length
     ? direct
     : people.filter((name) =>

@@ -88,6 +88,9 @@ export interface Scene {
   anchors?: string[];
   goalStatus?: GoalStatus;
   goalProof?: string;
+  /** Earlier visible scenes supporting this attempt. The proof itself
+   * still has to be a verbatim sentence from the final action. */
+  goalSources?: string[];
   /** The independent reader chooses a visible sentence, never a synopsis. */
   pivot?: { kind: 'step' | 'setback' | 'choice'; quote: string };
   /** An index into this exact action. Never a free-form rewritten fact. */

@@ -764,6 +764,18 @@ try {
   await click('从这里续写');
   await idle();
   await readDay(4);
+  await click('探索');
+  await click('设定');
+  const progress = page.getByRole('group', { name: '愿望相关原文' });
+  await progress.locator('summary').last().click();
+  assert.match(await progress.locator('details[open] p').innerText(), /第3日.*芋泥大王/);
+  await fits();
+  await screenshot('wish-source');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fits();
+  await screenshot('wish-source-mobile');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await close();
   await click('手账');
   const lastLog = page.locator('.log').last();
   await lastLog.getByRole('button', { name: /查看关联原文/ }).click();

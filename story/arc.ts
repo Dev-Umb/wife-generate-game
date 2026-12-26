@@ -27,6 +27,7 @@ export function openingExchange(s: Save, c: Command) {
   );
 }
 import { changedCircumstance } from './effects.ts';
+import { sequence, progressContext } from './sequence.ts';
 import { witnesses } from './constraints.ts';
 
 /** A daily interaction belongs in the journal even if a reader mislabeled
@@ -77,7 +78,12 @@ function incidental(s: Save, p: Scene, kind: Movement, quote: string) {
  */
 export function turningPoints(s: Save) {
   return s.turns.flatMap((t) => {
-    if (weekOf(t.day) !== weekOf(s.day) || isMuted(s, t.id)) return [];
+    if (
+      weekOf(t.day) !== weekOf(s.day) ||
+      isMuted(s, t.id) ||
+      t.scene.goalSources?.some((id) => isMuted(s, id))
+    )
+      return [];
     const { pivot, goalProof, action, line } = t.scene;
     const quote = goalProof || pivot?.quote;
     if (
@@ -87,6 +93,32 @@ export function turningPoints(s: Save) {
     )
       return [];
     return [{ day: t.day, id: t.id, kind: goalProof ? t.scene.goalStatus : pivot?.kind, quote }];
+  });
+}
+
+/** Expandable excerpts for the field guide. An attempt may matter even
+ * when the reader never adjudicated it as a success. Do not expose a
+ * rejected draft, a director's inference, or a private part of a message. */
+export function wishHistory(s: Save) {
+  const done = settlement(s);
+  const sources = new Set(done?.scene.goalSources);
+  const excerpts = new Map(
+    turningPoints(s)
+      .filter((p) => ['step', 'choice', 'setback'].includes(p.kind || ''))
+      .slice(-4)
+      .map((p) => [p.id, p.quote] as const)
+  );
+  for (const { t, quote } of sequence(s)?.evidence ?? []) {
+    if (t.id !== done?.id) excerpts.set(t.id, quote);
+  }
+  return visibleTurns(s).flatMap((t) => {
+    if (!sources.has(t.id) && !excerpts.has(t.id)) return [];
+    const snippet = excerpts.get(t.id);
+    const quote =
+      snippet && [t.scene.action, t.scene.line].some((text) => text.includes(snippet))
+        ? snippet
+        : t.scene.title;
+    return [{ turn: t, quote }];
   });
 }
 
@@ -129,7 +161,14 @@ export function afterAttempt(s: Save, c: Command) {
 /** The scene budget is a request for a choice, never an appointment for
  * a particular plot event. Deliberate digressions and quiet time win. */
 export function initiative(s: Save, c: Command) {
-  if (solo(s, c) || changesSubject(c) || skipsTime(c.text) || settlement(s) || changedCircumstance(s, c))
+  if (
+    solo(s, c) ||
+    changesSubject(c) ||
+    skipsTime(c.text) ||
+    settlement(s) ||
+    changedCircumstance(s, c) ||
+    sequence(s)?.visit
+  )
     return false;
   if (finalWindow(s, c) || stageRequest(s, c)) return false;
   if (arrivalBeat(s, c) || afterAttempt(s, c)) return false;
@@ -287,6 +326,7 @@ export function agencyContext(s: Save, c: Command) {
     顾虑: s.day <= 7 ? s.book.conflict : undefined,
     她心里才知道的事只作动机不必说出: s.day <= 7 ? origin?.body : undefined,
     已改变局面的原文: pivots.slice(-4).map((t) => [t.day, t.quote]),
+    分步进展: progressContext(sequence(s)),
     不能把打算当成过去的事实:
       missed >= 2 ? '她的愿望已有一段时间没有实质变化，今天她有自己的选择。' : undefined,
     上次互动:

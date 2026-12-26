@@ -1,5 +1,6 @@
 import { grams, privateTurn, norm } from './memory.ts';
 import { timeOf, type Save, type Command } from './types.ts';
+import { localGuest } from './cast.ts';
 
 /** What the player saw last time. Never selected by the companion's
  * index. The narrator sees witnessed events, not unsent journal entries,
@@ -35,10 +36,17 @@ export function soloHistory(s: Save, c: Command) {
 
 // When the reader waits for a decision, provide the response itself.
 // A refusal or a concrete counter-offer can move the story forward.
-export function wantsReply(text: string) {
+export function wantsReply(text: string, s?: Save) {
   const action = text.replace(/[“「『"][^”」』"\n]*[”」』"]/g, '');
   if (/不(?:再)?等|没等|不想听|没听|没问|不问|如果|假如|以后再|默默问|问自己|在心里/.test(action))
     return false;
+  if (/自言自语|想象|心想|回想|写下|写信|留了?言|发消息|打电话|背诵|练习|假装/.test(action)) return false;
+  if (s && localGuest(s, text)) return true;
+  if (
+    /等(?:待)?[^。！？；]{0,15}(?:说完|开口|作答|表态|把话说完)/.test(action) &&
+    /[？?]|答复|回复|回答|怎么说/.test(text)
+  )
+    return true;
   return /(?:等(?:待|到)?|听(?:完|听|到)?|讨|要|请|让|给出|听取|得到|收到)[^。！？；]{0,22}(?:答复|回应|回复|回话|回答|答话|答应|决定|结果|回信|说法|开价|条件|最后.{0,5}句话|怎么说|怎么答|报个价)|(?:我(?:便|转而|又|就|当面|直接)?|当场)(?:问|询问|追问|打听)(?!自己|了自己)|我[^。！？；]{0,16}(?:喊住|叫住|向|找)[^。！？；]{1,10}(?:询问|问道|打听|追问|请教|问了)|(?:行不行|同不同意|答不答应|肯不肯|去不去)[，,。]?(?:今天|现在|当场)?(?:说定|给个|说清楚)/.test(
     action
   );
@@ -47,7 +55,7 @@ export function wantsReply(text: string) {
 export function localReplyIssue(s: Save, c: Command, action: string) {
   if (/^[她他它](?!们|的)/.test(action))
     return '独处时称玩家为「你」。若是现场的人在行动，先写出此人的称呼，不用代词起句。';
-  if (!wantsReply(c.text)) return '';
+  if (!wantsReply(c.text, s)) return '';
   const voice = /[“「『‘"']([^”」』’"'\n]{1,108})[”」』’"']/u.exec(action);
   if (
     !voice ||

@@ -80,6 +80,45 @@ export function clockIssue(period: number, action: string, setting?: { seed: See
   }
   return '';
 }
+
+/** Explicit author-supplied opening constraints are stronger than a generic
+ * clock tick for travel. Only match a complete place or an unambiguous
+ * facility class, not a similar street name or a character's suggestion. */
+export function closedRoute(seed: Seed, book: Book, place: string, period: number) {
+  const facility = /[桥站门港馆园街]$/u.exec(place)?.[0];
+  const generic = facility && book.places.filter((p) => p.endsWith(facility)).length === 1 ? facility : '';
+  const clocks: [RegExp, number[]][] = [
+    [/深夜|半夜|午夜/, [5]],
+    [/清晨|拂晓/, [0]],
+    [/上午|午前/, [1]],
+    [/中午|午后|下午/, [2]],
+    [/白天|日间/, [0, 1, 2]],
+    [/傍晚|薄暮|黄昏/, [3]],
+    [/晚上|夜晚|夜间|夜里|入夜|天黑后/, [4, 5]],
+  ];
+  for (const rule of new Set(
+    [seed.rules, book.law].flatMap((x) => x.split(/[，。！？,；;\n]/).map((v) => v.trim()))
+  )) {
+    if (
+      !rule ||
+      /不封|不再|取消|不是|如果|假如|可能|除非|有时|临时|才开放|结束封|解除|解封|之前|以前|直到|开放至|除了|可以通行/.test(
+        rule
+      )
+    )
+      continue;
+    const named =
+      rule.includes(place) &&
+      /封闭|关闭|封锁|关门|停运|不开放|禁止(?:进入|入内|通行)|不得(?:进入|入内|通行)/.test(rule);
+    const shorthand =
+      generic &&
+      (rule.endsWith('封' + generic) ||
+        rule.endsWith('禁止过' + generic) ||
+        rule.endsWith('禁止上' + generic)) &&
+      !book.places.some((other) => other !== place && rule.includes(other));
+    if (!named && !shorthand) continue;
+    if (clocks.some(([pattern, slots]) => slots.includes(period) && pattern.test(rule))) return rule;
+  }
+}
 export function scheduleIssue(seed: Seed, book: Book, period: number, draft: string[]) {
   for (const rule of windows(seed, book)) {
     if (rule.valid.includes(period)) continue;

@@ -1,5 +1,6 @@
 import type { Model } from './model.ts';
-import type { Command, Save, Scene } from './types.ts';
+import { timeOf, type Command, type Save, type Scene, type Turn } from './types.ts';
+import { sequence, reachedNow, sameAttempt } from './sequence.ts';
 import { decisionEvidence, settlement } from './continuity.ts';
 import { grams, isMuted, norm } from './memory.ts';
 import { generate } from './director.ts';
@@ -199,12 +200,27 @@ export function publicTransmission(goal: string, text: string) {
 /** A single shared word can refer to a component or merely to the end
  * of an event. For a proposed success only, ask a fresh reader to find
  * the observable effect, without showing the other two verdicts. */
+function earlierConditions(s: Save, scenes: Turn[]) {
+  if (!scenes.length) return;
+  return {
+    已发生的同一次尝试: scenes.map((t) => [
+      t.day,
+      timeOf(t.period),
+      t.location,
+      t.scene.action.slice(0, 170),
+      t.scene.line.slice(0, 110),
+    ]),
+    此刻: [s.day, timeOf(s.period), s.location],
+    限制: '前面的原文只能证明已经做过的前置步骤。核对同一人、日期、用途和前后顺序。地点只作定位，不能据此推断角色身在现场。新片段必须由本人实际做完最后一步，不能只是走向、打算、借用、提及、整理物品。只摘录新片段里的最终效果。',
+  };
+}
 async function resultSentence(
   model: Model,
   s: Save,
   passages: { 编号: string; 来源: string; 原文: string }[],
   basis: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  previous: Turn[] = []
 ) {
   const text = passages.map((t) => t.原文).join('\n');
   if (!paidExchange(s.goal, text) || !publicTransmission(s.goal, text)) return;
@@ -220,6 +236,7 @@ async function resultSentence(
         玩家: s.seed.player,
         愿望: s.goal,
         条件: s.criterion?.goal === s.goal ? s.criterion : undefined,
+        前置条件: earlierConditions(s, previous),
         正文: passages,
       },
       fields: {
@@ -242,11 +259,16 @@ async function resultSentence(
 // Judge independently from the narrator. No narrator-proposed status, private
 // plans or player testimony can convince this check that she did something.
 export async function checkWish(model: Model, s: Save, c: Command, p: Scene, signal?: AbortSignal) {
+  // Never trust supporting references supplied by a draft.
+  delete p.goalSources;
+  const seq = sequence(s);
+  const reached = !s.remote && reachedNow(s, p, seq);
   const reported = ['achieved', 'released', 'deferred'].includes(p.goalStatus || '');
   if (
     settlement(s) ||
     (c.kind !== 'resolve' &&
       !reported &&
+      !reached &&
       !mightBeDone(s, p) &&
       !/成了[，。！]|办到了|终于成功|成功了|终于好了|办妥了|已经[^\n]{0,10}(?:寄出|送出|修复|投进|交上)/.test(
         p.line
@@ -263,6 +285,7 @@ export async function checkWish(model: Model, s: Save, c: Command, p: Scene, sig
     }))
   );
   const passages = lines.map((line, i) => ({ 编号: String(i + 1), ...line }));
+  const previous = reached ? sameAttempt(s, seq) : [];
   const result = await model.ask<Finding>(
     {
       name: 'wish',
@@ -283,6 +306,7 @@ fulfilled 她本人已经达到全部条件。abandoned 她明确永久放弃。
           .filter((t) => !isMuted(s, t.id))
           .slice(-2)
           .map((t) => t.scene.cues),
+        前置条件: earlierConditions(s, previous),
         新片段: passages,
       },
       fields: {
@@ -296,10 +320,11 @@ fulfilled 她本人已经达到全部条件。abandoned 她明确永久放弃。
   const proof = passages.find((p) => p.编号 === result.basis)?.原文 || '';
   const exact = proof.length >= 3;
   if (exact && result.result === 'fulfilled') {
-    const sentence = await resultSentence(model, s, passages, result.basis, signal);
+    const sentence = await resultSentence(model, s, passages, result.basis, signal, previous);
     if (sentence) {
       p.goalStatus = 'achieved';
       p.goalProof = sentence;
+      if (previous.length) p.goalSources = previous.map((t) => t.id);
       return '';
     }
   }

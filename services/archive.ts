@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { recoverReceipts } from '../story/inventory.ts';
-import { dayOf, lastTurn, newId, references, type Save } from '../story/types.ts';
+import { dayOf, lastTurn, newId, references, weekOf, type Save } from '../story/types.ts';
+import { privateTurn } from '../story/memory.ts';
 import { builtInPortrait, paper } from './illustration.ts';
 
 export const ARCHIVE_LIMIT = 128 * 1024 * 1024;
@@ -78,6 +79,7 @@ const scene = z.object({
   anchors: tags.optional(),
   goalStatus: z.enum(['open', 'advanced', 'achieved', 'released', 'deferred']).optional(),
   goalProof: text.optional(),
+  goalSources: z.array(id).max(5).optional(),
   pivot: z.object({ kind: z.enum(['step', 'setback', 'choice']), quote: label }).optional(),
   observation: z
     .object({
@@ -223,7 +225,7 @@ export function restoreArchive(raw: string): Save {
   const result = archive.safeParse(value);
   if (!result.success) throw invalid();
   const s: Save = { ...result.data, id: newId(), parent: result.data.id, revision: 0, updated: Date.now() };
-  const seen = new Set<string>();
+  const seen = new Map<string, number>();
   let date = 1,
     closed = false,
     n = 0;
@@ -238,7 +240,25 @@ export function restoreArchive(raw: string): Save {
       if (dayOf(date) !== 7 || s.chapters[n]?.week !== n + 1) throw invalid();
       n++;
     }
-    seen.add(t.id);
+    const supporting = t.scene.goalSources;
+    if (
+      supporting &&
+      (t.scene.goalStatus !== 'achieved' ||
+        !t.scene.goalProof ||
+        privateTurn(t) ||
+        ![t.scene.line, t.scene.action].some((x) => x.includes(t.scene.goalProof!)) ||
+        supporting.some((source, j) => {
+          const at = seen.get(source);
+          return (
+            at === undefined ||
+            (j > 0 && at <= seen.get(supporting[j - 1])!) ||
+            weekOf(s.turns[at].day) !== weekOf(t.day) ||
+            privateTurn(s.turns[at])
+          );
+        }))
+    )
+      throw invalid();
+    seen.set(t.id, i);
   }
   const last = lastTurn(s);
   if (

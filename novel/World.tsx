@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { turningPoints } from '../story/arc.ts';
+import { wishHistory } from '../story/arc.ts';
 import { effects } from '../story/effects.ts';
 import { carried } from '../story/inventory.ts';
 import { lastVisits, original } from '../story/memory.ts';
@@ -53,6 +53,7 @@ export function World({ s, tab, close, send, amend, sketch }: Props) {
   const b = s.book;
   const last = lastTurn(s);
   const decided = settlement(s);
+  const story = React.useMemo(() => (page === 'profile' ? wishHistory(s) : []), [s, page]);
   const change = (t: Thread, state: Thread['state']) =>
     run('更新约定…', (signal) => {
       const changed = { ...t };
@@ -234,13 +235,26 @@ export function World({ s, tab, close, send, amend, sketch }: Props) {
           <dl className="profile">
             {Object.entries({
               本章愿望: s.goal,
-              已经发生: turningPoints(s)
-                .filter((x) => ['step', 'choice', 'setback'].includes(x.kind || ''))
-                .slice(-4)
-                .map((t) => '第 ' + t.day + ' 日 · ' + t.quote)
-                .join('\n'),
-              愿望的去向:
-                decided?.scene.goalProof && '第 ' + decided.day + ' 日 · ' + decided.scene.goalProof,
+              已经发生: story.length > 0 && (
+                <div aria-label="愿望相关原文" role="group">
+                  {story.map(({ turn, quote }) => (
+                    <details key={turn.id} className="visit">
+                      <summary>
+                        第 {turn.day} 日　{quote}
+                      </summary>
+                      <p>{original(turn)}</p>
+                    </details>
+                  ))}
+                </div>
+              ),
+              愿望的去向: decided?.scene.goalProof && (
+                <details className="visit">
+                  <summary>
+                    第 {decided.day} 日　{decided.scene.goalProof}
+                  </summary>
+                  <p>{original(decided)}</p>
+                </details>
+              ),
               身份: b.identity,
               个性: b.voice,
               工作以外的生活: s.seed.interests,

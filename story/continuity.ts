@@ -1,5 +1,4 @@
-import { grams, norm, isMuted, visibleTurns } from './memory.ts';
-import { weekOf } from './types.ts';
+import { grams, norm, isMuted, visibleTurns, settlement } from './memory.ts';
 import { phaseShift, timeIssue } from './timeline.ts';
 import { solo } from './commands.ts';
 import { clockIssue } from './calendar.ts';
@@ -84,14 +83,7 @@ export const repeatFocus = (turns: Pick<Turn, 'scene'>[], s?: Save) => {
   const keys = tail[0].scene.cues.filter((k) => !s || (k !== s.location && !isAddress(s, k)));
   return [...new Set(keys.filter((k) => tail.every((t) => t.scene.cues.includes(k))))];
 };
-export function settlement(s: Save) {
-  return s.turns.find(
-    (t) =>
-      !isMuted(s, t.id) &&
-      weekOf(s.day) === weekOf(t.day) &&
-      ['achieved', 'released', 'deferred'].includes(t.scene.goalStatus || '')
-  );
-}
+export { settlement };
 /** Check the cited sentence, not an unrelated time or gesture elsewhere
  * in the scene. A postponement without a date leaves this week playable. */
 export function decisionEvidence(status: Scene['goalStatus'], proof: string) {
@@ -126,11 +118,13 @@ export function groundGoal(s: Save, c: Command, scene: Scene) {
   const status = scene.goalStatus;
   if (!['achieved', 'released', 'deferred'].includes(status || '')) {
     scene.goalProof = '';
+    delete scene.goalSources;
     return;
   }
   const exact = proof.length >= 3 && [scene.action, scene.line].some((x) => x.includes(proof));
   if (settlement(s) || !exact || !decisionEvidence(status, proof)) {
     scene.goalProof = '';
+    delete scene.goalSources;
     scene.goalStatus = 'open';
   }
 }

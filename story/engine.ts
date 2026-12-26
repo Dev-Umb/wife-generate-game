@@ -2,8 +2,10 @@ import { list, FormatError, type Model, type Task } from './model.ts';
 import { inVoice } from './reference.ts';
 import { observeDraft } from './context.ts';
 import { opensAt, todaysMeeting, meetingContext } from './meetings.ts';
+import { closedRoute } from './calendar.ts';
 import { addressedGuest, guestScene } from './cast.ts';
 import { soloHistory, wantsReply, localReplyIssue } from './solitude.ts';
+import { sequence, sequenceIssue, progressContext } from './sequence.ts';
 import {
   grams,
   availableMemories,
@@ -12,6 +14,7 @@ import {
   onReturn,
   rememberTurn,
   dayTurns,
+  mappedPlace,
   original,
   isMuted,
   visibleTurns,
@@ -53,6 +56,7 @@ import {
   elapsedDirection,
   expressedPeriod,
   knownPlace,
+  redundantDiscovery,
   skipsTime,
   timeIssue,
   receipts,
@@ -428,12 +432,16 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
   const cut = exit && !skipsTime(c.text) && c.kind !== 'resolve';
   const jumping = skipsTime(c.text) && c.kind === 'talk';
   const done = settlement(s);
-  const afterChoice = c.kind === 'resolve' && !!done;
+  const arrival = sequence(s)?.visit;
+  // The narrator may have evidenced a visit but not every precondition.
+  // Let the character respond to a new personal invitation on its own
+  // terms, without granting or replaying the earlier goal to do so.
+  const afterChoice = c.kind === 'resolve' && (!!done || (!!arrival && closingOffer(c)));
   const window = finalWindow(s, c);
   const invite = closingOffer(c);
   const performance = stageRequest(s, c) && !cut;
   const leisure = freeDay(s, c);
-  const recentChange = leisure ? (done ?? changedCircumstance(s, c)) : undefined;
+  const recentChange = leisure ? (done ?? arrival?.t ?? changedCircumstance(s, c)) : undefined;
   const memories =
     exit ||
     jumping ||
@@ -650,6 +658,7 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
     memories.length = 0;
   }
   if (leisure) {
+    if (arrival && !done) memories.length = 0;
     task.data = {
       ...leisure,
       本轮行动: directions[c.kind],
@@ -674,7 +683,11 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
       关系: s.book.relation,
       近期相处给她的感受只作参考: impressions,
       边界: [s.seed.limits, prior.明确不可公开, prior.仍有效的玩家约定或限制],
-      本章已经落定: [done.scene.goalStatus, done.scene.goalProof],
+      本章已经落定: done ? [done.scene.goalStatus, done.scene.goalProof] : undefined,
+      之前的行动:
+        !done && arrival
+          ? [arrival.t.day, arrival.quote, '只回应玩家眼前的问题。不能由这次经历推断此前已经达成所有条件。']
+          : undefined,
       刚才两人说过: recent.slice(-2).map((t) => [t.text, t.scene.action, t.scene.line]),
       现在的生活: currentInterests(s),
       落点: '愿望所涉及的事已经结束。用她的方式接住对方的心意，给出一个能真实改变两人相处方式的具体回答。不能接着工作、重启旧目标或只用工作打比方。',
@@ -847,7 +860,7 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
 async function writeSolo(model: Model, s: Save, c: Command, signal?: AbortSignal) {
   let issue = '';
   const here = soloHistory(s, c);
-  const request = wantsReply(c.text);
+  const request = wantsReply(c.text, s);
   for (let attempt = 1; attempt <= 3; attempt++) {
     const shot = await generate<Pick<Scene, 'title' | 'action' | 'options' | 'discovery' | 'cues'>>(
       model,
@@ -863,7 +876,7 @@ async function writeSolo(model: Model, s: Save, c: Command, signal?: AbortSignal
           prerequisite,
         data: {
           玩家: [s.seed.player, s.seed.playerRole],
-          世界: [s.book.world, s.book.law, s.seed.limits],
+          世界: [s.book.world, s.book.law, s.seed.rules, s.seed.limits],
           不在场: s.book.name,
           此刻: [s.location, timeOf(s.period)],
           使用: c.itemId ? s.items.find((x) => x.id === c.itemId)?.label : undefined,
@@ -1000,6 +1013,7 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
       const ids = event?.ids ??
         gap?.ids ?? [
           facts.quotes[0].turn,
+          ...(facts.clarifiedBy ? [facts.clarifiedBy] : []),
           ...(facts.contextTurn ? [facts.contextTurn] : []),
           ...(facts.attendance ? [facts.attendance.offerId] : []),
         ];
@@ -1210,6 +1224,12 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
   }
   const offsite = fixtures(s, c);
   const freelyActing = decisive && ['act', 'advance', 'continue'].includes(c.kind);
+  const seq = settlement(s) ? undefined : sequence(s);
+  if (seq && !afterChoice && !leisure && !personalHelp && !page && !asking) {
+    task.data = { ...(task.data as object), 已经发生的进展以此为准: progressContext(seq) };
+    task.instruction +=
+      '\n尊重真实进展。“明天想做”不是“今天已经做了”。已答复的事不得重新申请。必须由本人经历的关键行动留在读者眼前，不准在换日时直接跳过。';
+  }
   // The full wish is always used in adjudication. Avoid priming the
   // writer with a fixed object in every single reference to that wish.
   const focusWish = offsite.reduce(
@@ -1305,8 +1325,21 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
     signal?.throwIfAborted();
     if (attempt > 1) progress('换一个推进方向…');
     try {
-      const reframed =
-        leisure && issue && !personalHelp && !page
+      const changeAngle = !!leisure && attempt === 3 && !page && !personalHelp;
+      const reframed = changeAngle
+        ? {
+            角色: [s.book.name, s.book.voice, s.seed.race],
+            只有本人能决定的事:
+              '用一个不借助物件的小动作和一句话改变相处方式。只演出现在，严禁复述昨天或昨天的工作。让玩家能接话，不能替玩家发言或移动玩家。',
+            另一人: s.seed.player,
+            关系: s.book.relation,
+            当前场合: [s.remote ? '只能传讯' : s.location, timeOf(s.period)],
+            世界与约束: [s.book.world, s.book.law, s.seed.rules, s.seed.limits],
+            边界: leisure.约定和界限,
+            配角的界限: leisure.第三人表态,
+            玩家输入: c.text,
+          }
+        : leisure && issue && !personalHelp && !page
           ? {
               ...leisure,
               本人最近说过: undefined,
@@ -1446,10 +1479,13 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
                         line: '她亲口说出自己的选择、原因或损失，口语一句。别拿玩笑搪塞。',
                       }
                     : task.fields,
-                instruction: renewed
-                  ? '你是中文小说家。跳过准备与过程，直接写选择带来的结果。用一个完整句子写清角色本人为了愿望，亲眼见到或亲身做了什么，以及这给她造成的真实后果。结果可以是拒绝、权衡、失败或代价。让读者明白事情从此哪里不一样了。没有理由就不要毁掉、抛弃或弄坏东西。对白让她自己说一句心里话，给前文一个落点，勿用假设、计划、反问、玩笑代替。严守当前地点、时间、世界和约定。不能替玩家做事。' +
-                    (s.remote ? '分开时只发消息，不写动作。' : '')
-                  : task.instruction + (issue ? '\n删掉旧描写，不再观察、发现或解释。直接写结果。' : ''),
+                instruction: changeAngle
+                  ? '你是中文视觉小说作家。写眼前这次相遇。先让角色主动做一件和平时不一样的事，配一句短台词。不解释，没有道具，不提昨天的计划或工作。不许转场。' +
+                    (s.remote ? '远程联系，不写动作。' : '')
+                  : renewed
+                    ? '你是中文小说家。跳过准备与过程，直接写选择带来的结果。用一个完整句子写清角色本人为了愿望，亲眼见到或亲身做了什么，以及这给她造成的真实后果。结果可以是拒绝、权衡、失败或代价。让读者明白事情从此哪里不一样了。没有理由就不要毁掉、抛弃或弄坏东西。对白让她自己说一句心里话，给前文一个落点，勿用假设、计划、反问、玩笑代替。严守当前地点、时间、世界和约定。不能替玩家做事。' +
+                      (s.remote ? '分开时只发消息，不写动作。' : '')
+                    : task.instruction + (issue ? '\n删掉旧描写，不再观察、发现或解释。直接写结果。' : ''),
                 temperature: focused
                   ? 0.42
                   : decisive
@@ -1488,6 +1524,7 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
       verifyAnchors(s, c.text, proposal);
       groundChange(proposal);
       issue = continuityIssue(proposal, s, c);
+      if (!issue && seq) issue = sequenceIssue(s, c, proposal, seq);
       if (!issue) issue = effectIssue(s, c, proposal.action, proposal.line);
       if (!issue) issue = payoffIssue(s, c, proposal);
       if (!issue) issue = page ? reactionIssue(page, proposal.line) : textDue(c, proposal);
@@ -1587,13 +1624,16 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
         if (!reduce && !renewed && !personalHelp && asking)
           for (const q of witness.quotes) recalled.add('scene:' + q.turn);
         if (record) for (const id of record.ids) recalled.add(id);
-        const ids = guest
+        const selectedIds = guest
           ? []
           : pending
             ? ['scene:' + pending.last.id]
             : correction
               ? ['scene:' + correction.receipt.id]
               : [...recalled];
+        const ids = [
+          ...new Set([...selectedIds, ...(proposal.goalSources ?? []).map((id) => 'scene:' + id)]),
+        ];
         return {
           proposal,
           recalled: ids,
@@ -1671,8 +1711,13 @@ async function morning(s: Save, c: Command, model: Model, progress: Progress, si
   s.plan = { intent: day.intent, friction: day.friction, pressure: day.pressure };
   if (c.kind === 'advance') {
     if (c.destination) s.location = c.destination;
-    else if (choose) s.location = meeting?.place || day.nextPlace || s.location;
+    else if (choose) s.location = meeting?.place || day.nextPlace || mappedPlace(s, s.location);
     if (choose && !meeting) s.period = Math.max(s.period, opensAt(s, s.location) ?? 0);
+    if (choose && !meeting && closedRoute(s.seed, s.book, s.location, s.period)) {
+      const earliest = opensAt(s, s.location) ?? 0;
+      const open = times.findIndex((_, i) => i >= earliest && !closedRoute(s.seed, s.book, s.location, i));
+      if (open >= 0) s.period = open;
+    }
   }
   if (c.kind === 'continue') {
     s.goal = s.chapters.at(-1)!.nextGoal;
@@ -1688,7 +1733,7 @@ function recordChanges(s: Save, t: Turn, proposal: Proposal) {
     discovery &&
     discovery.length <= 25 &&
     visible.includes(discovery) &&
-    !knownPlace(s.places, discovery)
+    !redundantDiscovery(s.places, discovery)
   ) {
     s.places.push(discovery);
   } else t.scene.discovery = '';
@@ -1779,6 +1824,25 @@ export async function play(
     const target =
       knownPlace(next.places, arrival || c.destination || '') || arrival || c.destination?.trim();
     if (!target || target.length > 64) throw new Error('请写下一个简短的目的地');
+    if (target !== s.location) {
+      const locked = closedRoute(s.seed, s.book, target, next.period);
+      if (locked) {
+        // A player who explicitly acts before closing can spend the
+        // current slot. Never move the clock back after an actual closure.
+        if (
+          next.day === s.day &&
+          next.period === s.period + 1 &&
+          expressedPeriod(c.text) === undefined &&
+          /趁|现在|赶在|还没(?:有)?[关闭封]/.test(c.text.replace(/[“「『"][^”」』"]+[”」』"]/gu, '')) &&
+          !closedRoute(s.seed, s.book, target, s.period)
+        )
+          next.period = s.period;
+        else
+          throw new Error(
+            '此时不能前往「' + target + '」。世界设定写着「' + locked + '」。可换个地点或时段。'
+          );
+      }
+    }
     if (!next.places.includes(target)) {
       progress('寻找前往新地点的路…');
       const access = await generate<{ access: 'yes' | 'no'; reason: string }>(

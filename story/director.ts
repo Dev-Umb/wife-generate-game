@@ -1,9 +1,20 @@
 import { list, FormatError, type Model, type Task } from './model.ts';
 import { estimateTokens } from './context.ts';
 import { inVoice } from './reference.ts';
-import { dayTurns, grams, isMuted, norm, original, formerChapters, availableMemories } from './memory.ts';
+import {
+  dayTurns,
+  grams,
+  isMuted,
+  norm,
+  original,
+  formerChapters,
+  availableMemories,
+  knownToCharacter,
+  mappedPlace,
+} from './memory.ts';
 import { settlement, similarity } from './continuity.ts';
 import { turningPoints } from './arc.ts';
+import { sequence, progressContext } from './sequence.ts';
 import { effectContext } from './effects.ts';
 import {
   agreements,
@@ -211,6 +222,7 @@ export function canon(s: Save, resting: string[] = []) {
     初始关系: b.relation,
     配角: b.cast,
     本章目标: s.goal,
+    分步进展: !done ? progressContext(sequence(s)) : undefined,
     达成标志: s.turns.length && !done && s.criterion?.goal === s.goal ? s.criterion.necessary : undefined,
     内在冲突: s.day <= 7 && !done ? b.conflict : undefined,
     已知地点: knownToCharacter(s).slice(-16),
@@ -238,20 +250,7 @@ export function canon(s: Save, resting: string[] = []) {
   };
 }
 
-export function knownToCharacter(s: Save) {
-  return s.places.filter(
-    (p) =>
-      s.book.places.includes(p) ||
-      s.turns.some(
-        (t) =>
-          !isMuted(s, t.id) &&
-          ((!t.remote && t.location === p) ||
-            t.text.includes(p) ||
-            t.scene.line.includes(p) ||
-            t.scene.action.includes(p))
-      )
-  );
-}
+export { knownToCharacter };
 export function history(s: Save) {
   return availableMemories(s, 'shared')
     .entries.filter((e) => e.id.startsWith('day:') && e.owner === 'shared')
@@ -423,12 +422,13 @@ export function diaryResolves(goal: string, diary: string) {
 export function morningPlaces(s: Save) {
   if (s.remote) return;
   const known = knownToCharacter(s);
-  if (known.length < 2 || !known.includes(s.location)) return;
+  const here = mappedPlace(s, s.location);
+  if (known.length < 2 || !known.includes(here)) return;
   const visible = s.turns.filter((t) => !t.remote && !isMuted(s, t.id)).slice(-24);
-  const recent = [...new Set(visible.reverse().map((t) => t.location))].slice(0, 4);
+  const recent = [...new Set(visible.reverse().map((t) => mappedPlace(s, t.location)))].slice(0, 4);
   const busy = new Set<number>();
   for (const t of visible) {
-    if (t.location !== s.location) break;
+    if (mappedPlace(s, t.location) !== here) break;
     busy.add(t.day);
   }
   const agreed = s.threads
@@ -440,7 +440,18 @@ export function morningPlaces(s: Save) {
     agreed.some((line) => line.includes(p) && !/不去|离开|别去|不了|取消|不见了/.test(line))
   );
   // A commitment remains a commitment, not proof of attendance.
-  const eligible = due.length ? due : [...new Set([s.location, ...known.slice(-12), ...known.slice(0, 4)])];
+  const seq = sequence(s);
+  // Keep the first arrival on camera. An explicit appointment or the
+  // player's own instructions still take priority over the director.
+  const underway = seq && !seq.visit && !settlement(s);
+  const pending =
+    seq?.approval && (seq.gate?.status !== 'granted' || (seq.gate.forDay && seq.gate.forDay !== s.day + 1));
+  const beyond = underway ? [seq.endpoint, ...(pending ? seq.path : [])] : [];
+  const eligible = due.length
+    ? due
+    : [...new Set([here, ...known.slice(-12), ...known.slice(0, 4)])].filter(
+        (p) => p === here || !beyond.includes(p)
+      );
   return {
     candidates: eligible,
     context: {
@@ -462,6 +473,7 @@ export async function reflect(
   const own = availableMemories(s, 'diary').entries.slice(-6);
   const result = settlement(s);
   const now = canon(s);
+  const path = sequence(s);
   const privateItems = s.turns
     .filter(
       (t) =>
@@ -482,7 +494,11 @@ export async function reflect(
   // Diary writing gets no list of props, past diary titles, or the shop
   // where the two met. Those lists tend to turn into a repeated itinerary.
   const goal =
-    s.chapters.length === weekOf(s.day) ? s.chapters.at(-1)?.nextGoal : result ? undefined : s.goal;
+    s.chapters.length === weekOf(s.day)
+      ? s.chapters.at(-1)?.nextGoal
+      : result || path?.visit
+        ? undefined
+        : s.goal;
   const daysOff = !goal;
   const route = follow ? morningPlaces(s) : undefined;
   const sameWish = goal && s.chapters.length < weekOf(s.day);
@@ -516,6 +532,7 @@ export async function reflect(
     第几日: s.day,
     当前界限: now.明确不可公开,
     明天的目标: goal,
+    当前阶段及依据: sameWish ? progressContext(path) : undefined,
     已尝试过的行动不要照搬: choices.length ? choices.map((t) => [t.day, t.quote]) : undefined,
     曾得到的答复注意适用范围: sameWish ? now.第三人表态仅限当时明确同意的范围 : undefined,
     尚未解决的原因: goal && s.day <= 7 ? s.book.conflict : undefined,

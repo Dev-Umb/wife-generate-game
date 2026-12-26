@@ -130,6 +130,16 @@ const future =
   /如果|要是|假如|明天|明晚|后天|昨天|上次|以后|改天|等会|待会|下回|打算|有空|本来|本想|希望|要不|想去|准备去|要去|(?:不|别|没)去/;
 const sceneTime =
   /^(?:(?:(?:[一二两三四五六七八九十百\d]{1,4}(?:分钟|小时|刻钟)|半小时|一会儿|片刻)(?:之|过)?后|今天|当天|天亮(?:后|时)?|天刚亮|日出(?:前|后|时)?|一大早|一早|早上|今晨|今早|清早|清晨|早晨|天黑后|吃过早饭|午前|上午|中午|午后|下午|傍晚|薄暮|晚上|今晚|夜里|夜晚|深夜|此刻|现在|这会儿|一觉醒来)[，,\s]*){1,2}/;
+// A narrator can place a meeting on the clock. The prefix has no effect
+// on future, quoted, conditional, or cancelled appointments.
+const atTime = (v: string) =>
+  v
+    .trim()
+    .replace(sceneTime, '')
+    .replace(
+      /^(?:[一二两三四五六七八九十零\d]{1,3}点(?:半|[一二三四五六七八九十零\d]{1,3}分)?|\d{1,2}[:：]\d{2})(?:整|钟)?[，,\s]*/u,
+      ''
+    );
 const reunion = /^(?:碰头|碰面|见面|会合|汇合|重逢|见了面|碰了头)/;
 function meets(s: Save, words: string) {
   return companion(s).some((p) =>
@@ -155,7 +165,7 @@ export function meetsHere(s: Save, c: Command, place?: string) {
       /[?？]|[吧吗]$|(?:碰头|碰面|见面|会合|汇合)(?:之前|以前|的话|未遂|失败|没成功)/.test(line.trim())
     )
       continue;
-    if (!/^(?:我(?!们?的)|来到|到达|抵达)/.test(line.trim().replace(sceneTime, ''))) continue;
+    if (!/^(?:我(?!们?的)|来到|到达|抵达)/.test(atTime(line))) continue;
     if (
       meets(s, line) &&
       ((place && line.includes(place)) ||
@@ -237,7 +247,7 @@ export function privateArrival(s: Save, c: Command, place?: string) {
     !/(?:我们|一起|一块|跟我|[带和][你她他它])[^，。]{0,10}回(?:到)?(?:我|自己)?(?:的)?家/.test(narration)
   )
     return true;
-  const fragments = narration.split(/[，。！？；,\n]/).map((x) => x.trim().replace(sceneTime, ''));
+  const fragments = narration.split(/[，。！？；,\n]/).map(atTime);
   return fragments.some((fragment) => {
     const part =
       /^(?:我)?(?:全程|悄悄|故意|也|并|事先)?(?:(?:没有|没|未|不曾)(?:事先|提前|特意)?(?:告诉|通知|告知|跟|和|对|让)|瞒着)(.+)$/.exec(
@@ -272,7 +282,7 @@ export function travelInProse(s: Save, c: Command, pending?: Purpose[]) {
     let playerSubject = false;
     for (const fragment of clause.split(/[，,]/)) {
       if (future.test(fragment) || /[?？]|[吗呢吧]$/.test(fragment.trim())) break;
-      let spoken = fragment.trim().replace(sceneTime, '');
+      let spoken = atTime(fragment);
       // Compound subjects convey the player's movement. They cannot
       // silently end a separation, or turn quoted speech into a trip.
       if (!s.remote) {
@@ -295,6 +305,10 @@ export function travelInProse(s: Save, c: Command, pending?: Purpose[]) {
         playerSubject = false;
       const movement = spoken
         .replace(/^(?:头一次|第一次)/, '')
+        .replace(
+          /^(我们?)沿着?(?![^，。？?]{0,16}(?:准备|打算|想|要|不|没|可能|如果|是否|看到|看着|见|望着|盯着|听说|目送|他|她|你))[^，。？?]{1,16}?(?=走到|走进|抵达|回到|赶到|来到)/u,
+          '$1'
+        )
         .replace(
           /^(我(?:们)?(?:又|已经|就|正)?)(?:(?:扛|拎|背|拿|提|带|拉|领|推|抱|捧|骑|开|撑|揣|牵)着|(?:带|拿|背|扛|拎|揣|骑|提)上)(?![^，。？?]*(?:想|要|打算|希望|本该|准备|不|没))[^，。？?]{1,12}?(?=前往|走进|走到|来到|抵达|回到|赶到|去了)/u,
           '$1'
@@ -404,8 +418,27 @@ export function playerInput(s: Save, text: string): Command {
   const line = text.trim();
   const phrase = line.replace(/[！。!.]+$/u, '');
   if (soloPrefix.test(line)) return { ...command('quiet', line.replace(soloPrefix, '')), alone: true };
-  const travel = phrase.match(/^\/(?:去|go)\s+(.+)$/i);
-  if (travel) return { ...command('move'), destination: travel[1].trim() };
+  const travel = line.match(/^[\/／](?:去|go)[\s：:]+([\s\S]+)$/i);
+  if (travel) {
+    const body = travel[1].trim();
+    // A known name may itself contain spaces or start with a shorter
+    // place name. Keep the rest as player speech, never as map metadata.
+    const exact = body.replace(/[！。!.]+$/u, '');
+    if (s.places.includes(exact)) return { ...command('move'), destination: exact };
+    const divider = body.search(/[|｜\r\n]/u);
+    if (divider > 0)
+      return {
+        ...command('move', body.slice(divider + 1).trim()),
+        destination: body.slice(0, divider).trim(),
+      };
+    const known = s.places
+      .filter((p) => p && body.startsWith(p) && /^[\s，。；、：:|｜]/u.test(body.slice(p.length)))
+      .sort((a, b) => b.length - a.length)[0];
+    const split = body.search(/[，。；]/u);
+    const name = known || (split > 0 ? body.slice(0, split) : exact);
+    const action = body.slice(name.length).replace(/^[\s，。；、：:|｜]+/u, '');
+    return { ...command('move', known || split > 0 ? action : ''), destination: name.trim() };
+  }
   for (const p of s.places) {
     if (
       p !== s.location &&

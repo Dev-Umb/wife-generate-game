@@ -9,7 +9,22 @@ const key = (s: string) =>
       /^(?:拥挤|繁忙|喧闹|繁华|狭小|狭窄|空旷|宁静|幽静|安静|寂静|热闹|熙攘|嘈杂|熟悉|昏暗|明亮|灯火通明)/,
       ''
     );
-export const knownPlace = (places: string[], text: string) => places.find((p) => key(p) === key(text));
+export const knownPlace = (places: string[], text: string) =>
+  places.includes(text) ? text : places.find((p) => key(p) === key(text));
+// Only collapse automatic discoveries. Named destinations entered by the
+// player retain their own identity, even when another room sounds similar.
+export function redundantDiscovery(places: string[], text: string) {
+  if (knownPlace(places, text)) return true;
+  const canonical = (p: string) => key(p).replace(/^(.{2,})办公室$/u, '$1室');
+  const name = canonical(text);
+  const match = places.filter((p) => {
+    const existing = canonical(p);
+    return (
+      existing === name || (name.length >= 2 && existing.endsWith(name) && existing.length > name.length)
+    );
+  });
+  return match.length === 1;
+}
 export function mergePlaces(authored: string[], generated: string[]) {
   const all = [...new Set(authored.map((x) => x.trim()).filter(Boolean))];
   for (const name of generated.map((p) => p.trim()).filter(Boolean)) {
@@ -193,7 +208,7 @@ export function changes(s: Save) {
     .filter((t) => !isMuted(s, t.id))
     .flatMap((t) => {
       const quote =
-        t.scene.goalProof ||
+        (!t.scene.goalSources?.some((id) => isMuted(s, id)) && t.scene.goalProof) ||
         t.scene.line.split(/[。！]/).find((x) => changed.test(x) && !/[?？]|能否/.test(x)) ||
         t.scene.action.split(/[。！]/).find((x) => changed.test(x));
       if (!quote) return [];
@@ -221,7 +236,12 @@ export function passedWindow(text: string) {
 }
 export function skipsTime(text: string) {
   if (passedWindow(text)) return true;
-  return (text.replace(/《[^》\n]+》/gu, ' ').match(/[^。!?！？\n]+[。!?！？]?/g) || []).some(
+  // Crossing the last few steps to someone is a present interaction.
+  // The end of a screening, a work shift or an explicit time cut isn't.
+  const prose = text
+    .replace(/《[^》\n]+》/gu, ' ')
+    .replace(/走完(?=(?:余下|剩下|最后|这|那|前面)?的?[几一二三四五六七八九十两\d]+步)/gu, '走近');
+  return (prose.match(/[^。!?！？\n]+[。!?！？]?/g) || []).some(
     (sentence) =>
       !/[?？]$|如果|假如|要是|还没|还未|不想|不等|不用等|别等|想不想|要不要|能不能|什么时候|不许|不要快进|先别|等不到/.test(
         sentence

@@ -4,7 +4,7 @@ import type { Save, Turn } from './types.ts';
 // Only an explicit date, a time and an affirmative answer make a meeting.
 // Store none of this twice: read the actual exchange in the current branch.
 const clock =
-  /(凌晨|清晨|早上|早晨|早|上午|中午|下午|傍晚|晚上|夜里|晚|深夜)?[，、\s]*([一二两三四五六七八九十零\d]{1,3})(点(?:半|[一二三四五六七八九十零\d]{1,3}分)?|[:：]\d\d)/;
+  /(凌晨|清晨|早上|早晨|早|上午|午前|中午|下午|午后|薄暮|傍晚|黄昏|晚上|夜晚|夜里|晚|深夜)?[，、\s]*([一二两三四五六七八九十零\d]{1,3})(点(?:半|[一二三四五六七八九十零\d]{1,3}分)?|[:：]\d\d)/;
 const proposal = new RegExp('(?:明天|明日|明儿|明(?=[早晚晨]))' + clock.source);
 const change =
   /改约|改成|改到|改时间|改天|取消|另约|算了|不见了|不用等|别等|先不约|不去|去不了|不来了|不约了|没法去|没空|不行|说不准|再说吧|再考虑/;
