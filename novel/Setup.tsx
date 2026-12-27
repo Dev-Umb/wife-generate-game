@@ -1,3 +1,4 @@
+import { placeFrames, placeKey } from '../services/backdrop.ts';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Dice5, Feather, Palette, RotateCw, Sparkle } from 'lucide-react';
 import { JOBS_MAP, PERSONALITY_MAP, RACES_MAP, WORLD_OPTIONS } from '../story/presets.ts';
@@ -340,13 +341,9 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
         ? { ...fromLegacy(legacy, ready), seed: actual, portrait, background: ground }
         : newSave(actual, ready, portrait, ground);
       state.faces = faces;
-      if (placeArt)
-        for (const p of state.places) {
-          const key = 'place:' + p;
-          if (places[key]) state.frames[key] = places[key];
-        }
+      if (placeArt) Object.assign(state.frames, placeFrames(places, state.places));
       if (openingOnly && ground) {
-        state.frames['place:' + state.location] = ground;
+        state.frames[placeKey(state.location, state.period)] = ground;
         state.background = '';
       }
       const { play } = await import('../story/engine.ts');
@@ -517,10 +514,20 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
           remember={remember}
           faces={faces}
           background={ground}
-          opening={{ place: book?.places[0] || seed.start, only: openingOnly, set: limitBackground }}
+          opening={{
+            place: [book?.places[0] || seed.start, book?.startTime || seed.startTime || times[0]]
+              .filter(Boolean)
+              .join(' · '),
+            only: openingOnly,
+            set: limitBackground,
+          }}
           look={book?.look || seed.appearance || [seed.name, seed.race, seed.job].join(' ')}
           style={seed.style}
-          stage={book ? [book.world, book.places[0]].join(' ') : seed.world + ' ' + seed.start}
+          stage={[
+            book?.world ?? seed.world,
+            book?.places[0] ?? seed.start,
+            book?.startTime || seed.startTime || times[0],
+          ].join(' ')}
           close={() => draw(false)}
           apply={async (kind, img, _, face) =>
             face ? pose({ ...faces, [face]: img }) : kind === 'portrait' ? show(img) : setGround(img)

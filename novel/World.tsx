@@ -1,3 +1,4 @@
+import { backdrop } from '../services/backdrop.ts';
 import React, { useState } from 'react';
 import { wishHistory } from '../story/arc.ts';
 import { effects } from '../story/effects.ts';
@@ -99,7 +100,7 @@ export function World({ s, tab, close, send, amend, sketch }: Props) {
           <div className="location-list">
             {s.places.map((p, i) => {
               const visit = visits.get(p);
-              const picture = s.frames['place:' + p];
+              const picture = backdrop({ frames: s.frames, background: '' }, p, s.period).image;
               return (
                 <div key={p} className={p === s.location ? 'here' : ''}>
                   <button className="place" onClick={() => go(p)} disabled={p === s.location || locked}>

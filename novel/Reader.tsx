@@ -1,3 +1,4 @@
+import { backdrop, placeKey } from '../services/backdrop.ts';
 import { Voices } from './Voices.tsx';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -221,7 +222,7 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
   const foreground = s.frames[turn.id];
   const away = leftScene(s, turn);
   const portrait = stagePortrait(s, s.day, scene.mood);
-  const background = s.frames['place:' + s.location] || s.background;
+  const background = backdrop(s, s.location, turn.period);
   const item = s.items.find((i) => i.id === sketch);
   const send = (c: Command, consumeInput = false) => {
     const models = turnModels(text);
@@ -290,7 +291,8 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
     <main className={'page reader' + (artOnly ? ' art-only' : '')}>
       <Stage
         portrait={foreground ? '' : portrait}
-        background={foreground || background}
+        background={foreground || background.image}
+        brightness={foreground ? undefined : background.brightness}
         illustration={!!foreground}
         name={s.book.name}
         mood={scene.mood}
@@ -644,7 +646,18 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
           outfit={dayLook(s, s.day)}
           faces={s.faces}
           mood={scene.mood}
-          background={background}
+          background={background.source === 'exact' || background.source === 'legacy' ? background.image : ''}
+          backgroundNote={
+            s.location +
+            ' · ' +
+            timeOf(turn.period) +
+            '。新画只用于此地的这个时段。' +
+            (background.source === 'borrowed'
+              ? '目前借用' + timeOf(background.period!) + '的画。'
+              : background.source === 'legacy'
+                ? '预览为此地点的旧画，移除会影响沿用它的时段。'
+                : '')
+          }
           look={s.book.look}
           style={s.seed.style}
           stage={[s.book.world, s.location, timeOf(s.period)].join(' ')}
@@ -662,7 +675,10 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
             else if (kind === 'portrait') next.portrait = image;
             else if (kind === 'item') next.items.find((i) => i.id === sketch)!.image = image;
             else {
-              const key = kind === 'scene' ? turn.id : 'place:' + s.location;
+              const key =
+                kind === 'scene'
+                  ? turn.id
+                  : placeKey(s.location, !image && background.source === 'legacy' ? undefined : turn.period);
               if (image) next.frames[key] = image;
               else delete next.frames[key];
             }

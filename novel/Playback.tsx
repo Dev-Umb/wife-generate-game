@@ -1,3 +1,4 @@
+import { backdrop } from '../services/backdrop.ts';
 import { Voices } from './Voices.tsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Feather, X } from 'lucide-react';
@@ -32,7 +33,7 @@ export function Playback({
   const days = [...new Set(s.turns.map((v) => v.day))];
   const last = s.turns.length - 1;
   const cg = s.frames[t.id];
-  const place = s.frames['place:' + t.location] || s.background;
+  const place = backdrop(s, t.location, t.period);
   const back = () => seek((i) => Math.max(i - 1, 0));
   const forward = () => seek((i) => Math.min(i + 1, last));
   useEffect(() => {
@@ -66,7 +67,8 @@ export function Playback({
     >
       <main className="page reader replay">
         <Stage
-          background={cg || place}
+          background={cg || place.image}
+          brightness={cg ? undefined : place.brightness}
           illustration={!!cg}
           portrait={cg ? '' : stagePortrait(s, t.day, p.mood)}
           name={s.book.name}

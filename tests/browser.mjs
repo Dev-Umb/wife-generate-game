@@ -449,7 +449,10 @@ try {
   assert.ok(loadedStoryModules.has('engine'));
   assert.equal(firstBook.seed.reference, '她');
   assert.equal(firstBook.background, '');
-  assert.equal(firstBook.frames['place:' + firstBook.location], '/art/twilight.png');
+  assert.equal(
+    firstBook.frames['place:' + firstBook.location + '@' + firstBook.book.startTime],
+    '/art/twilight.png'
+  );
   assert.ok(['老礼堂', '东侧门厅', '斜坡上的菜场'].every((place) => firstBook.places.includes(place)));
   assert.ok(!firstBook.places.some((place) => place.includes('老礼堂 东侧门厅')));
   await click('故事菜单');

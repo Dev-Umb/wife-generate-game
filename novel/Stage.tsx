@@ -59,6 +59,7 @@ export function useCutout(src: string) {
 }
 interface Props {
   background?: string;
+  brightness?: number;
   illustration?: boolean;
   portrait?: string;
   name?: string;
@@ -71,6 +72,7 @@ interface Props {
 }
 export function Stage({
   background,
+  brightness,
   illustration,
   portrait = '',
   name,
@@ -140,7 +142,13 @@ export function Stage({
         motion ? 'moving' : '',
       ].join(' ')}
     >
-      <img className="land" key={background || paper} alt="" src={background || paper} />
+      <img
+        className="land"
+        style={brightness ? { filter: 'brightness(' + brightness + ')' } : undefined}
+        key={background || paper}
+        alt=""
+        src={background || paper}
+      />
       <div className="light" />
       {portrait && !remote && (
         <div className={'hero ' + (cutout ? 'cutout' : 'cameo')}>

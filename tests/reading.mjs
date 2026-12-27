@@ -63,6 +63,27 @@ export async function readingChecks({ page, origin, click, free, screenshot, dia
       assert.ok(composer.y >= 0 && composer.y + composer.height <= height);
     }
   }
+  // Exercise a shelf with legacy and time-specific paintings for the same place.
+  novel.frames['place:夜市@清晨'] = '/art/twilight.png';
+  novel.frames['place:夜市@夜晚'] = novel.frames['place:夜市'];
+  for (const [width, height] of tests) {
+    await page.setViewportSize({ width, height });
+    for (const n of [22, 24]) {
+      await page.goto(origin + '/?read=cinema&scene=' + n);
+      await dialog('逐幕回看').waitFor();
+      await page
+        .locator('.replay .hero img')
+        .first()
+        .evaluate((img) => img.decode());
+      const land = page.locator('.replay .land');
+      await land.evaluate((img) => img.decode());
+      assert.deepEqual(
+        await land.evaluate((img) => [img.src.endsWith('twilight.png'), getComputedStyle(img).filter]),
+        [n === 24, 'none']
+      );
+      await screenshot('place-' + width + '-' + n);
+    }
+  }
   sample.text = '林姐，你同意我把照片放在这里吗？';
   sample.scene.action = '林姐收起照相机。';
   sample.scene.guest = { name: '林姐', line: '我同意。只摆在糖水摊，别往外传。' };

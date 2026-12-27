@@ -1,3 +1,4 @@
+import { placeFrames } from './backdrop.ts';
 import type { Save, Seed, Book } from '../story/types.ts';
 import { emptySeed, newId, newSave, weekOf } from '../story/types.ts';
 import { recoverReceipts } from '../story/inventory.ts';
@@ -202,12 +203,13 @@ export function forkAt(s: Save, id: string): Save {
   }
   const visited = new Set(out.turns.map((t) => t.location));
   const days = new Set(out.turns.map((t) => String(t.day)));
+  const backgrounds = placeFrames(out.frames, visited);
   out.frames = Object.fromEntries(
     Object.entries(out.frames).filter(
       ([key]) =>
         ids.has(key) ||
         kept.has(key) ||
-        (key.startsWith('place:') && visited.has(key.slice(6))) ||
+        Object.hasOwn(backgrounds, key) ||
         (key.startsWith('outfit:') && days.has(key.split(':')[1]))
     )
   );

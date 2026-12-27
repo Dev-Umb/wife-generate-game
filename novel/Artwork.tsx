@@ -19,6 +19,7 @@ import { Field, Panel, SettingsButton, Tabs, useGame } from './ui.tsx';
 export interface ArtworkProps {
   portrait: string;
   background: string;
+  backgroundNote?: string;
   opening?: { place: string; only: boolean; set: (only: boolean) => void };
   look: string;
   style: string;
@@ -133,7 +134,13 @@ export function Artwork(props: ArtworkProps) {
       foot={
         <>
           <SettingsButton label="绘图设置" />
-          <button className="primary" onClick={apply} disabled={newOutfit}>
+          <button
+            className="primary"
+            onClick={apply}
+            disabled={
+              newOutfit || (kind === 'background' && !!props.backgroundNote && !props.background && !current)
+            }
+          >
             {todayOnly
               ? (current || newOutfit ? '采用' : '移除') +
                 '当日' +
@@ -214,6 +221,7 @@ export function Artwork(props: ArtworkProps) {
             </label>
           )}
           <Field label="发给绘图模型的全部描述" value={prompt} set={setPrompt} rows={7} max={3000} />
+          {kind === 'background' && props.backgroundNote && <p className="hint">{props.backgroundNote}</p>}
           {kind === 'background' && props.opening && (
             <label className="option-line">
               <input
