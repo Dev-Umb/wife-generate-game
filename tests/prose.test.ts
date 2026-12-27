@@ -69,3 +69,27 @@ test('a new encounter after a wish has its own referent and does not replay the 
   assert.match(String(plan.instruction), /另一次|另一件/);
   assert.doesNotMatch(JSON.stringify(plan.data), /跟林姐换了天学车假/);
 });
+test('a spontaneous remote greeting can share a small detail without reciting the whole day', () => {
+  const s = fresh();
+  append(s, command('begin'), proposal({ item: '' }));
+  s.day = 2;
+  s.remote = true;
+  const c = command('advance');
+  const message =
+    '昨晚没碰上，先翻篇。今早去西堤赢了老孔，照样请她吃早点，先笑出声才认了惦记她。新规矩定下了，往后轮流请，不下棋也能同桌闲聊。';
+  const check = (line: string, phrase = '') => {
+    const notes = new DraftChecks();
+    continuityIssue(
+      proposal({ line, action: '', change: '轮流请客', item: '', goalStatus: 'open' }),
+      s,
+      { ...c, text: phrase },
+      false,
+      notes
+    );
+    return notes.findings.filter((x) => x.rule === 'digest').map((x) => x.level);
+  };
+  assert.deepEqual(check(message), ['soft']);
+  assert.deepEqual(check('昨晚没见着，汽水我自己喝啦。你那瓶还冰着。'), []);
+  assert.deepEqual(check(message, '昨天怎么样，你和她今天又定了什么规矩？'), []);
+  assert.match(String(sceneTask(s, c).task.fields.line), /挑一件|只挑一处/);
+});

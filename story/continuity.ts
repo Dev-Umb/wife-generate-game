@@ -574,6 +574,21 @@ export function continuityIssue(
   const review = checks ?? new DraftChecks();
   const conflict = checkContinuity(scene, s, c, quoting, review);
   if (conflict) return review.reject('continuity', conflict);
+  if (
+    checks &&
+    !quoting &&
+    s.remote &&
+    c.kind === 'advance' &&
+    !c.text.trim() &&
+    scene.goalStatus === 'open' &&
+    Array.from(scene.line).length > 45 &&
+    scene.line.split(/[。？！?!]/u).filter((x) => x.trim()).length > 2
+  ) {
+    checks.suggest(
+      'digest',
+      '只挑一件想发给对方的小事，让另一头的人接得上。昨天的事最多点到为止，不发一整篇日记。'
+    );
+  }
   // One-shot callers (e.g. a memory quotation) still receive a single reason.
   return checks ? '' : (review.findings[0]?.issue ?? '');
 }
