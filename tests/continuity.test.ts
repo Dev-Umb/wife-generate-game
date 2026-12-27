@@ -6,7 +6,7 @@ import { recall, rememberTurn, rememberPlayer } from '../story/memory.ts';
 import { recordAgreement } from '../story/commitments.ts';
 import { missingAnswer, testimony } from '../story/testimony.ts';
 import { sceneTask } from '../story/engine.ts';
-import { continuityIssue, groundGoal } from '../story/continuity.ts';
+import { changesSubject, continuityIssue, groundGoal } from '../story/continuity.ts';
 import { agreements, changes, herPlans, mergePlaces, skipsTime } from '../story/timeline.ts';
 import { checkWish, coversDuration, paidExchange } from '../story/wish.ts';
 
@@ -105,6 +105,32 @@ test('place names preserve all distinct authored destinations and avoid descript
     ['汽水铺的小窗', '渡轮码头', '放映室', '新放映室', '夜市']
   );
 });
+test('remembering promises, changing routes and asking for no more apologies still require context', () => {
+  const ordinary = [
+    '你昨天说过了要教我骑车，现在就走吧',
+    '别再提醒我了，我记得',
+    '我们换条路走吧，海边那条风大',
+    '不要再说对不起了，我没生气',
+    '刚才说过了，明天在码头等我。',
+    '你以前跟我说过了？',
+  ];
+  assert.deepEqual(
+    ordinary.filter((text) => changesSubject(command('talk', text))),
+    []
+  );
+  for (const text of [
+    '换个话题吧',
+    '这个说过了。',
+    '别再提这件事',
+    '别再解释了，走吧。',
+    '不要再说这个了',
+    '这件事你已经说过了！',
+  ]) {
+    assert.ok(changesSubject(command('talk', text)), text);
+  }
+  assert.ok(changesSubject(command('divert')));
+});
+
 test('a request to change topic overrides reminder words and repeated responses', () => {
   const s = fresh();
   const old = proposal({ action: '她调了一次游丝。', line: '别催，游丝刚理顺，再急也变不回原来的直。' });

@@ -368,11 +368,22 @@ function playerAgency(s: Save, c: Command, a: string) {
     return '不能用第二人称替玩家完成行动。主角做事时用她的名字或“她”。';
   return '';
 }
-export const changesSubject = (c: Command) =>
-  c.kind === 'divert' ||
-  /别再解释|不要再解释|别重复|说过了|说点别的|换个话题|换条路|不想聊这个|翻篇|不要再说|别再提|跳出这|换一个话题/.test(
-    c.text
+export function changesSubject(c: Command) {
+  if (c.kind === 'divert') return true;
+  const text = c.text.trim().replace(/[”」』"'\s]+$/u, '');
+  if (
+    /别再解释|不要再解释|别重复|说点别的|换(?:一)?个话题|不想聊这个|翻篇|跳出这|别再提(?!醒)|不要再说(?:这个|这件事|了|[，。！；,!]|$)/.test(
+      text
+    )
+  )
+    return true;
+  // A bare complaint can end a topic. A recalled promise, question or
+  // destination in the same turn still needs the original conversation.
+  if (/换条路/.test(text) && !/[走去开骑绕风近远]|海边|路口|明天|回家|出发/.test(text)) return true;
+  return /^[“「『]?(?:这个|这件事|这话|这事|刚才|上次)?[，, ]?(?:你|我|咱们|我们)?(?:刚才|上次|已经|早就|都|反复)*说过了[！!。.…]*$/.test(
+    text
   );
+}
 export function stepsBack(c: Command) {
   if (
     c.kind === 'talk' &&
