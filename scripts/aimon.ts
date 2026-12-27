@@ -119,6 +119,10 @@ export function gameRequest(body: Record<string, unknown>) {
 export function localOrigin(host: string, origin: string, peer: string) {
   return loopback.has(peer) && hostPattern.test(host) && origin === 'http://' + host;
 }
+export function hitOutputLimit(data: { choices?: { finish_reason?: unknown }[] } | null) {
+  const reason = data?.choices?.[0]?.finish_reason;
+  return typeof reason === 'string' && /^(?:length|max_tokens)$/i.test(reason);
+}
 export function aimon(): Plugin {
   const mount = (server: { middlewares: Connect.Server }) => {
     server.middlewares.use('/__after-seven/aimon', async (req, res) => {
@@ -196,6 +200,8 @@ export function aimon(): Plugin {
             : [];
           return end({ models });
         }
+        if (!image && hitOutputLimit(data))
+          return end({ error: '模型达到输出上限，未收到完整内容。当前进度已保留。' });
         const result = image ? data?.data?.[0]?.b64_json : data?.choices?.[0]?.message?.content;
         if (typeof result !== 'string' || result.includes(key))
           return end({ error: '上游未返回可用内容，请检查所选模型和接口。' });

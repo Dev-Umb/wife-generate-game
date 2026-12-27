@@ -34,15 +34,27 @@ test('task budgets reach both Aimon aliases, zero is a valid temperature, attemp
   assert.deepEqual(
     sent.map((x) => [x.model, x.temperature, x.max_tokens]),
     [
-      [director, 0, 256],
-      [writer, 0.82, 256],
-      [writer, 0.98, 256],
+      [director, 0, 256 + 1024],
+      [writer, 0.82, 256 + 2048],
+      [writer, 0.98, 256 + 2048],
     ]
   );
   assert.deepEqual(
     sent.map((x) => x.reasoning_effort),
     [undefined, 'low', 'low']
   );
+});
+test('Neon keeps a visible scene budget while reserving space for reasoning inside the relay bound', async () => {
+  const sent: number[] = [],
+    visible: number[] = [];
+  const model = createModel(together, async (body) => {
+    sent.push((body as typeof payload).maxTokens);
+    return { result: '{"word":"早"}' };
+  });
+  for (const maxTokens of [420, 1250, 3600, 4096])
+    await model.ask({ ...options, maxTokens, onContext: (r) => visible.push(r.reserved) });
+  assert.deepEqual(visible, [420, 1250, 3600, 4096]);
+  assert.deepEqual(sent, [2468, 3298, 4096, 4096]);
 });
 test('relay rejects unbounded sampling and ignores arbitrary upstream option objects', () => {
   for (const maxTokens of [0, 1.5, -1, 50000, '500', NaN, null, Infinity])
@@ -136,4 +148,14 @@ test('a relay fallback drops only the rejected parameter, respects abort and nev
     { name: 'AbortError' }
   );
   assert.equal(sent.length, 3);
+});
+test('the relay distinguishes an exhausted completion from a safety stop or empty success', async () => {
+  const { hitOutputLimit } = await import('../scripts/aimon.ts');
+  for (const finish_reason of ['length', 'max_tokens', 'MAX_TOKENS']) {
+    assert.equal(hitOutputLimit({ choices: [{ finish_reason }] }), true);
+  }
+  for (const finish_reason of ['stop', 'content_filter', 'refusal', null]) {
+    assert.equal(hitOutputLimit({ choices: [{ finish_reason }] }), false);
+  }
+  assert.equal(hitOutputLimit({}), false);
 });

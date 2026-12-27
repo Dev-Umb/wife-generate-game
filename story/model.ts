@@ -1,6 +1,6 @@
 import type { TextConfig, ArtConfig } from './types.ts';
 import { packContext, type ContextRead } from './context.ts';
-import { assignedModel, together, writingTeam } from './collaboration.ts';
+import { assignedModel, director, together, writer, writingTeam } from './collaboration.ts';
 import { chatRequest } from './sampling.ts';
 
 export const localDefaults: TextConfig = {
@@ -321,11 +321,18 @@ export function createModel(config: TextConfig, relay = askAimon): Model {
           ? '所有字段必填。enum 必须从可选字符串中原样取一个值，编号也用字符串。array 必须是字符串数组。返回符合如下 JSON Schema 的实例，不能返回定义本身：' +
             JSON.stringify(spec)
           : '字段说明：' + JSON.stringify(task.fields));
+      // The task budgets visible JSON. On Aimon, Neon exhausted 420 tokens
+      // before returning a single scene field even at low reasoning effort.
+      // The director also hit the cap during review. Reserve extra room
+      // once, inside both the window and the relay cap.
+      const output = task.maxTokens ?? 1250;
+      const allowance = model === writer ? 2048 : model === director ? 1024 : 0;
+      const extra = provider === 'aimon' ? Math.max(0, Math.min(allowance, 4096 - output)) : 0;
       const { prompt, receipt } = packContext(task.data, {
         system,
         declaration: provider === 'gemini' || provider === 'llama' ? JSON.stringify(spec) : undefined,
-        output: task.maxTokens ?? 1250,
-        capacity: provider === 'llama' ? 16384 : 65536,
+        output,
+        capacity: provider === 'llama' ? 16384 : 65536 - extra,
       });
       task.onContext?.(receipt);
       const temperature = task.temperature ?? 0.85;
@@ -338,7 +345,7 @@ export function createModel(config: TextConfig, relay = askAimon): Model {
             ? system + '\n上一次返回格式有误。请遵循以上取值范围，逐个填写所有字段，不用 Markdown。'
             : system;
           const reply = await relay(
-            { kind: 'text', model, prompt, instruction, temperature, maxTokens: task.maxTokens ?? 1250 },
+            { kind: 'text', model, prompt, instruction, temperature, maxTokens: output + extra },
             signal
           ).catch((err: unknown) => {
             if (signal?.aborted || !writingTeam(config) || !(err instanceof Error)) throw err;
