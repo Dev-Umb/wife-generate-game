@@ -1,5 +1,6 @@
 import { DraftChecks } from './revision.ts';
 import { grams, norm, isMuted, visibleTurns, settlement } from './memory.ts';
+import { renewedWish } from './resumption.ts';
 import { phaseShift, timeIssue } from './timeline.ts';
 import { solo } from './commands.ts';
 import { clockIssue } from './calendar.ts';
@@ -115,6 +116,19 @@ export function decisionEvidence(status: Scene['goalStatus'], proof: string) {
 /** A change of topic or someone's guess doesn't close the character's goal.
  * Keep a verbatim receipt for every lasting decision in the chapter. */
 export function groundGoal(s: Save, c: Command, scene: Scene) {
+  delete scene.resumed;
+  delete scene.resumeProof;
+  delete scene.resumeFrom;
+  const decision = settlement(s);
+  if (decision && decision.scene.goalStatus !== 'achieved' && !c.alone && !changesSubject(c)) {
+    const words = renewedWish(s.goal, c.text, scene.line);
+    if (words) {
+      scene.resumed = true;
+      scene.resumeProof = words;
+      scene.resumeFrom = decision.id;
+      scene.goalStatus = 'open';
+    }
+  }
   const proof = scene.goalProof?.trim() || '';
   const status = scene.goalStatus;
   if (!['achieved', 'released', 'deferred'].includes(status || '')) {
@@ -123,7 +137,7 @@ export function groundGoal(s: Save, c: Command, scene: Scene) {
     return;
   }
   const exact = proof.length >= 3 && [scene.action, scene.line].some((x) => x.includes(proof));
-  if (settlement(s) || !exact || !decisionEvidence(status, proof)) {
+  if (decision || !exact || !decisionEvidence(status, proof)) {
     scene.goalProof = '';
     delete scene.goalSources;
     scene.goalStatus = 'open';

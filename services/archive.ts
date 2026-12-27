@@ -3,6 +3,7 @@ import { recoverReceipts } from '../story/inventory.ts';
 import { dayOf, lastTurn, newId, references, weekOf, type Save } from '../story/types.ts';
 import { privateTurn, validInspiration } from '../story/memory.ts';
 import { readBond } from '../story/relationship.ts';
+import { confirmsReturn } from '../story/resumption.ts';
 import { builtInPortrait, paper } from './illustration.ts';
 
 export const ARCHIVE_LIMIT = 128 * 1024 * 1024;
@@ -80,6 +81,9 @@ const scene = z.object({
   anchors: tags.optional(),
   goalStatus: z.enum(['open', 'advanced', 'achieved', 'released', 'deferred']).optional(),
   goalProof: text.optional(),
+  resumed: z.literal(true).optional(),
+  resumeProof: label.optional(),
+  resumeFrom: id.optional(),
   goalSources: z.array(id).max(5).optional(),
   meeting: z
     .object({
@@ -257,6 +261,21 @@ export function restoreArchive(raw: string): Save {
       n++;
     }
     const supporting = t.scene.goalSources;
+    if (t.scene.resumed || t.scene.resumeFrom || t.scene.resumeProof) {
+      const week = weekOf(t.day);
+      const prior = s.turns[seen.get(t.scene.resumeFrom ?? '') ?? -1];
+      const goal = week === 1 ? s.book.goal : s.chapters[week - 2]?.nextGoal;
+      if (
+        !goal ||
+        !prior ||
+        privateTurn(prior) ||
+        privateTurn(t) ||
+        weekOf(prior.day) !== week ||
+        t.scene.goalStatus !== 'open' ||
+        !confirmsReturn(goal, prior, t)
+      )
+        throw invalid();
+    }
     if (
       supporting &&
       (t.scene.goalStatus !== 'achieved' ||

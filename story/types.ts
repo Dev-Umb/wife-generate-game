@@ -98,6 +98,9 @@ export interface Scene {
   anchors?: string[];
   goalStatus?: GoalStatus;
   goalProof?: string;
+  resumed?: true;
+  resumeProof?: string;
+  resumeFrom?: string;
   /** Earlier visible scenes supporting this attempt. The proof itself
    * still has to be a verbatim sentence from the final action. */
   goalSources?: string[];

@@ -258,7 +258,9 @@ export function canon(s: Save, resting: string[] = []) {
           done.scene.goalStatus,
           done.scene.action,
           done.scene.line,
-          '目标已落定。不得再做同一件事，写它带来的生活变化。',
+          done.scene.goalStatus === 'achieved'
+            ? '目标已落定。不得再做同一件事，写它带来的生活变化。'
+            : '她此前决定放下或推迟。尊重她当时的决定，玩家劝说不代表她已同意。如果新经历真的让她改主意，由她亲口说出自己这周决定重新做什么。只作决定不算成功。',
         ]
       : undefined,
     上章余波: formerChapters(s),

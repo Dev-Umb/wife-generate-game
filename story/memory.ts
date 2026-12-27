@@ -13,6 +13,7 @@ import { soloPrefix } from './commands.ts';
 import { exchangeFor } from './exchanges.ts';
 import { questionFocus } from './questions.ts';
 import { readBond } from './relationship.ts';
+import { confirmsReturn } from './resumption.ts';
 
 import { grams, norm, stop, statements, countedObjects } from './words.ts';
 export { grams, norm, statements, countedObjects, alternatePast } from './words.ts';
@@ -143,13 +144,19 @@ export function visibleTurns(s: Save) {
 /** The transcript survives a withdrawal. A conclusion that depended on a
  * withdrawn scene must stop steering the planner, reader and actor alike. */
 export function settlement(s: Save, hidden = hiddenSources(s)) {
-  return s.turns.find(
-    (t) =>
-      weekOf(t.day) === weekOf(s.day) &&
-      ['achieved', 'released', 'deferred'].includes(t.scene.goalStatus || '') &&
-      !hidden.has(t.id) &&
-      !t.scene.goalSources?.some((id) => hidden.has(id))
-  );
+  let result: Turn | undefined;
+  const week = weekOf(s.day);
+  for (const t of s.turns) {
+    if (weekOf(t.day) !== week || hidden.has(t.id) || t.scene.goalSources?.some((id) => hidden.has(id)))
+      continue;
+    if (result) {
+      if (confirmsReturn(s.goal, result, t)) result = undefined;
+      continue;
+    }
+    if (t.scene.goalStatus === 'achieved') return t;
+    if (t.scene.goalStatus === 'released' || t.scene.goalStatus === 'deferred') result = t;
+  }
+  return result;
 }
 
 export interface Recalled {
