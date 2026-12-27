@@ -295,7 +295,10 @@ export function Artwork(props: ArtworkProps) {
                   {guideLabel}
                   {kind === 'scene' ? ' · 有助保持角色一致' : ''}
                 </strong>
-                <small>勾选并生成会把这张图和上方描述一同发往 Aimon。网关会保留图片，请避开隐私内容。</small>
+                <small>
+                  勾选后，每次生成都会将这张图和描述发送给
+                  Aimon。关闭画室前会保留勾选状态，可随时取消。网关会保留图片，请避开隐私内容。
+                </small>
               </span>
               <input
                 type="checkbox"

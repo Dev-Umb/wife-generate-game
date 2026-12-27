@@ -73,6 +73,7 @@ export async function artworkChecks({ page, origin, click, free, idle, dialog, s
   await appear.check();
   assert.match(await prompt.inputValue(), /左耳银圈/);
   assert.equal(await page.getByLabel('这次参考常驻立绘').isChecked(), false);
+  assert.match(await dialog('画室').innerText(), /关闭画室前.*勾选状态/);
   await appear.uncheck();
   assert.doesNotMatch(await prompt.inputValue(), /左耳银圈/);
   assert.match(await prompt.inputValue(), /保留我画的门/);
@@ -126,13 +127,11 @@ export async function artworkChecks({ page, origin, click, free, idle, dialog, s
   const original = JSON.parse(readFileSync('docs/playthrough/monster.afterseven.json', 'utf8')).portrait;
   const upload = async (src) => {
     const mimeType = src.split(';')[0].slice(5);
-    await page
-      .getByLabel('本地图片')
-      .setInputFiles({
-        name: 'portrait.' + mimeType.split('/')[1],
-        mimeType,
-        buffer: Buffer.from(src.split(',')[1], 'base64'),
-      });
+    await page.getByLabel('本地图片').setInputFiles({
+      name: 'portrait.' + mimeType.split('/')[1],
+      mimeType,
+      buffer: Buffer.from(src.split(',')[1], 'base64'),
+    });
   };
   await upload(original);
   const masked = page.getByAltText('去底预览');
