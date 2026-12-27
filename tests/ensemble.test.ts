@@ -41,7 +41,7 @@ test('only a direct, onstage question can hand the microphone to another member 
   s.remote = true;
   assert.equal(addressedGuest(s, talk('小郑，你准备好了吗？')), undefined);
 });
-test('a guest speaks in the witnessed action, never as the lead or with secret knowledge', async () => {
+test('a named guest speaks in person, never as the lead or with secret knowledge', async () => {
   const s = await play(fresh(), command('begin'), fake());
   const model = fake((t) =>
     t.name === 'cast'
@@ -62,7 +62,8 @@ test('a guest speaks in the witnessed action, never as the lead or with secret k
   const req = model.requests.find((t) => t.name === 'cast')!;
   assert.ok(req);
   assert.ok(!JSON.stringify(req).includes(s.book.secret));
-  assert.equal(lastTurn(after).scene.action, '小郑按下开关：“灯要灭两次才算正式开演。”');
+  assert.equal(lastTurn(after).scene.action, '小郑按下开关。');
+  assert.deepEqual(lastTurn(after).scene.guest, { name: '小郑', line: '灯要灭两次才算正式开演。' });
   assert.equal(lastTurn(after).scene.line, '看来我赶上了。');
   assert.ok(lastTurn(after).scene.cues.includes('小郑'));
 });

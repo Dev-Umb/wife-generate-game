@@ -1,3 +1,4 @@
+import { Voices } from './Voices.tsx';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -93,7 +94,7 @@ function Prose({ s }: { s: Save }) {
   const t = lastTurn(s),
     { motion } = useGame();
   const { action, line } = t.scene;
-  const words = Array.from(action + line);
+  const words = Array.from(action + (t.scene.guest?.line ?? '') + line);
   const [n, set] = useState(
     motion && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : words.length
   );
@@ -115,8 +116,7 @@ function Prose({ s }: { s: Save }) {
       window.removeEventListener('keydown', shortcut);
     };
   }, [full, words.length]);
-  const a = Array.from(action),
-    l = Array.from(line);
+  const a = Array.from(action);
   return (
     <div className="prose" onClick={showAll}>
       {t.text && <PlayerWords>{(s.seed.player || '我') + '　' + playerView(s, t)}</PlayerWords>}
@@ -126,14 +126,7 @@ function Prose({ s }: { s: Save }) {
           <span className="unread">{a.slice(n)}</span>
         </p>
       )}
-      {line && (
-        <p className="spoken">
-          {n >= a.length ? '「' : ''}
-          {l.slice(0, Math.max(n - a.length, 0))}
-          <span className="unread">{l.slice(Math.max(n - a.length, 0))}</span>
-          {full ? '」' : ''}
-        </p>
-      )}
+      <Voices scene={t.scene} lead={s.book.name} count={n - a.length} />
     </div>
   );
 }
@@ -357,7 +350,7 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
         <section className="reading" aria-label="当前场景">
           <header className="scene-label">
             <button onClick={() => world('profile')} className="speaker">
-              {s.remote && !scene.line ? s.seed.player || '独行' : s.book.name}
+              {scene.guest ? '人物' : s.remote && !scene.line ? s.seed.player || '独行' : s.book.name}
             </button>
             <span className="hairline" />
             <h2>{scene.title}</h2>

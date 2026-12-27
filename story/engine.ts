@@ -1,3 +1,4 @@
+import { visibleParts } from './voices.ts';
 import { chooseDraft, type DraftObserver } from './revision.ts';
 import { list, type Model, type Task } from './model.ts';
 import { inVoice } from './reference.ts';
@@ -688,7 +689,7 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
         !done && arrival
           ? [arrival.t.day, arrival.quote, '只回应玩家眼前的问题。不能由这次经历推断此前已经达成所有条件。']
           : undefined,
-      刚才两人说过: recent.slice(-2).map((t) => [t.text, t.scene.action, t.scene.line]),
+      刚才两人说过: recent.slice(-2).map((t) => [t.text, ...visibleParts(t.scene)]),
       现在的生活: currentInterests(s),
       落点: '愿望所涉及的事已经结束。用她的方式接住对方的心意，给出一个能真实改变两人相处方式的具体回答。不能接着工作、重启旧目标或只用工作打比方。',
       本次确实问到的旧事: asking ? witness.quotes : undefined,
@@ -798,7 +799,7 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
         世界规则: facts.不可改写,
         行动边界: [facts.仍有效的玩家约定或限制, facts.明确不可公开],
         地点与时段: [s.remote ? '分开传讯' : s.location, timeOf(s.period)],
-        刚刚: recent.slice(-1).map((t) => [t.scene.action, t.scene.line]),
+        刚刚: recent.slice(-1).map((t) => visibleParts(t.scene)),
         相关记录: record.context,
         玩家本轮输入: c.text,
       };
@@ -1125,7 +1126,7 @@ async function writeScene(
         .map((t) =>
           (help.kind === 'question' && !('recipient' in help)) || help.kind === 'repair'
             ? [t.text, t.scene.line]
-            : [t.text, t.scene.action, t.scene.line]
+            : [t.text, ...visibleParts(t.scene)]
         ),
       你的听众: [s.seed.player, s.seed.playerRole],
       玩家刚说: c.text,
@@ -1581,7 +1582,7 @@ async function writeScene(
       if (!issue) issue = checks.reject('payoffIssue', payoffIssue(s, c, proposal));
       if (!issue)
         issue = checks.reject('document', page ? reactionIssue(page, proposal.line) : textDue(c, proposal));
-      if (!issue) issue = checks.reject('violation', violation(s, proposal.action + '。' + proposal.line));
+      if (!issue) issue = checks.reject('violation', violation(s, visibleParts(proposal).join('。')));
       if (!issue && records.owed)
         issue = checks.reject('obligationIssue', obligationIssue(records.owed, proposal));
       if (!issue && records.entrusted)
@@ -1595,15 +1596,16 @@ async function writeScene(
       if (!issue) issue = checks.reject('unsupportedClaim', unsupportedClaim(s, c, proposal.line));
       if (!issue) issue = checks.reject('repeatedDelivery', repeatedDelivery(s, c.text, proposal));
       if (!issue && !c.text)
-        issue = checks.reject(
-          'repeatsResolution',
-          repeatsResolution(s, proposal.action + '。' + proposal.line)
-        );
-      if (!issue && replaysDiary(proposal.action, memories))
+        issue = checks.reject('repeatsResolution', repeatsResolution(s, visibleParts(proposal).join('。')));
+      if (
+        !issue &&
+        (replaysDiary(proposal.action, memories) ||
+          (proposal.guest && replaysDiary(proposal.guest.line, memories)))
+      )
         issue = '把发生在别处的私事原样搬到了这里。这件事只作回忆，不能在现场重复或转移物件。';
       // Private anecdotes stay protected. An ordinary recurring prop may
       // earn its place in a genuine decision, otherwise ask for variety.
-      const used = !page && hasRetiredTopic(proposal.action + proposal.line, retired);
+      const used = !page && hasRetiredTopic(visibleParts(proposal).join(' '), retired);
       const overused = used
         ? '又绕回了已经用过多次的细节「' + used + '」。暂时避开它，回应玩家此刻的意思。'
         : '';
@@ -1627,8 +1629,7 @@ async function writeScene(
       if (!issue) {
         // Rules inspect immutable visible text. Goal adjudication must precede
         // continuity review, but that pair doesn't depend on the rules reader.
-        const rules = () =>
-          limitsIssue(model, s.seed, s.book, [proposal.action, proposal.line], signal, s, c);
+        const rules = () => limitsIssue(model, s.seed, s.book, visibleParts(proposal), signal, s, c);
         const story = async () => {
           const wish = cut ? '' : await checkWish(model, s, c, proposal, signal);
           if (wish) return wish;

@@ -1,3 +1,4 @@
+import { onStage } from './voices.ts';
 import { grams, norm, isMuted, visibleTurns, availableMemories, settlement } from './memory.ts';
 import { weekOf, type Save, type Command } from './types.ts';
 import { currentConflict } from './nextChapter.ts';
@@ -50,12 +51,12 @@ export function restingTopics(s: Save, input = '') {
       .flatMap((e) => e.cues),
     ...s.threads.filter((t) => t.state === 'open' && !isMuted(s, t.source)).map((t) => t.text),
   ].join(' ');
-  const scenes = recent.map((t) => norm(t.scene.action + t.scene.line));
+  const scenes = recent.map((t) => norm(onStage(t.scene) + t.scene.line));
   // The opening incident can still be in a character's backstory and
   // scene summaries long after it stopped being the player's concern.
   // Count its actual uses across the chapter, not mentions in the plan.
   const opening = norm(s.seed.premise || s.book.premise);
-  const earlier = visible.slice(0, -8).map((t) => norm(t.scene.action + t.scene.line));
+  const earlier = visible.slice(0, -8).map((t) => norm(onStage(t.scene) + t.scene.line));
   const keys = new Set(
     visible
       .flatMap((t) => t.scene.cues)

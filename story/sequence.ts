@@ -1,3 +1,4 @@
+import { onStage } from './voices.ts';
 import { hiddenSources, norm, grams, knownToCharacter } from './memory.ts';
 import { dueDay } from './timeline.ts';
 import { timeOf, weekOf, type Command, type Save, type Scene, type Turn } from './types.ts';
@@ -170,7 +171,8 @@ export function sequence(s: Save): Sequence | undefined {
   let gate: Milestone | undefined, visit: Milestone | undefined, petition: Milestone | undefined;
   for (const t of s.turns) {
     if (weekOf(t.day) !== weekOf(s.day) || t.day > s.day || hidden.has(t.id)) continue;
-    const { action, line } = t.scene;
+    const { line } = t.scene;
+    const action = onStage(t.scene);
     const body = t.remote ? line : action + '。' + line;
     const relevant =
       terms.some((g) => body.includes(g)) ||
@@ -179,7 +181,9 @@ export function sequence(s: Save): Sequence | undefined {
       (/假/.test(s.goal) && /请假|假条|批了?假|准假|休假/.test(body));
     if (approval && relevant) {
       const speaker =
-        !t.remote && action.includes('：“') ? people.find((p) => action.startsWith(p)) : undefined;
+        !t.remote && action.includes('：“')
+          ? (t.scene.guest?.name ?? people.find((p) => action.startsWith(p)))
+          : undefined;
       for (const quote of body
         .split(/[。！\n]/)
         .map((q) => q.trim())
@@ -324,7 +328,7 @@ export function reopensPermission(s: Save, words: string) {
 export function sequenceIssue(s: Save, c: Command, scene: Scene, seq = sequence(s)) {
   if (!seq || !seq.approval || c.kind === 'continue') return '';
   const { gate, visit, endpoint } = seq;
-  const now = scene.action + '。' + scene.line;
+  const now = onStage(scene) + '。' + scene.line;
   const prior = gate?.quote ?? '';
   if (visit && !c.text && reopensPermission(s, now)) return nextStep(seq)!;
   const repeatedGrant =
@@ -354,7 +358,7 @@ export function sequenceIssue(s: Save, c: Command, scene: Scene, seq = sequence(
     !c.text &&
     c.kind === 'advance' &&
     (leadDid(s, scene, endpoint, s.location, s.remote) || /刚批了假|已经获准|获批后/.test(now)) &&
-    !(request.test(scene.action) && grant.test(scene.action))
+    !(request.test(scene.action) && grant.test(onStage(scene)))
   )
     return nextStep(seq)!;
   return '';

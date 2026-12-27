@@ -90,6 +90,8 @@ export type MeetingProof = {
 export interface Scene {
   title: string;
   action: string;
+  /** Only a present, directly addressed cast member can speak here. */
+  guest?: { name: string; line: string };
   line: string;
   change: string;
   mood: Emotion;

@@ -1,3 +1,4 @@
+import { visibleParts } from './voices.ts';
 import { DraftChecks } from './revision.ts';
 import { grams, norm, isMuted, visibleTurns, settlement } from './memory.ts';
 import { renewedWish } from './resumption.ts';
@@ -68,8 +69,12 @@ export function groundChange(scene: Scene) {
     scene.change = scene.goalProof;
     return;
   }
-  const shown = scene.action + '。' + scene.line;
+  const shown = visibleParts(scene).join('。');
   if (norm(scene.change).length > 4 && norm(shown).includes(norm(scene.change))) return;
+  if (scene.guest) {
+    scene.change = (scene.guest.name + '：' + scene.guest.line).slice(0, 96);
+    return;
+  }
   const sentences = scene.action
     .split(/[。？！；\n]+/)
     .map((x) => x.trim())
@@ -574,7 +579,7 @@ export function continuityIssue(
 }
 
 function checkContinuity(scene: Scene, s: Save, c: Command, quoting: boolean, checks: DraftChecks) {
-  const prose = scene.action + ' ' + scene.line;
+  const prose = visibleParts(scene).join(' ');
   if (
     /(?:心愿|愿望|目标|任务)(?:已达成|已完成|未竟|进度|完成度)|本章(?:目标|结局|终幕|到此结束)|未竟结局/.test(
       prose
@@ -844,6 +849,22 @@ function checkContinuity(scene: Scene, s: Save, c: Command, quoting: boolean, ch
     })
   )
     checks.suggest('phrase', '前几天说过整句完全相同的话。别在旧句后面加个问题，直接回答玩家眼前的事情。');
+  const guest = scene.guest;
+  if (
+    guest &&
+    norm(guest.line).length >= 9 &&
+    !playerWords.includes(norm(guest.line)) &&
+    s.turns
+      .slice(-30)
+      .some(
+        (t) =>
+          !isMuted(s, t.id) &&
+          (t.scene.guest
+            ? t.scene.guest.name === guest.name && norm(t.scene.guest.line) === norm(guest.line)
+            : t.scene.action.startsWith(guest.name) && t.scene.action.includes('：“' + guest.line + '”'))
+      )
+  )
+    return '这句配角原话已经说过。请回应眼前的问题或明确谢绝，不重演同一场对话。';
   const repeatedLines = s.turns
     .slice(-30)
     .some(
@@ -858,7 +879,7 @@ function checkContinuity(scene: Scene, s: Save, c: Command, quoting: boolean, ch
     return '重复观察或解读。直接给出一个不可撤回的选择或结果';
   for (const t of tail) {
     const old = t.scene;
-    const prev = old.action + old.line;
+    const prev = visibleParts(old).join(' ');
     if (norm(scene.change) === norm(old.change) && norm(prose) === norm(prev))
       return '同一进展已经发生过。写出它的后果或另一条线的进展';
     if (similarity(scene.change, old.change) > 0.68)

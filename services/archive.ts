@@ -4,6 +4,7 @@ import { dayOf, lastTurn, newId, references, weekOf, type Save } from '../story/
 import { privateTurn, validInspiration } from '../story/memory.ts';
 import { readBond } from '../story/relationship.ts';
 import { confirmsReturn } from '../story/resumption.ts';
+import { localGuest } from '../story/cast.ts';
 import { builtInPortrait, paper } from './illustration.ts';
 
 export const ARCHIVE_LIMIT = 128 * 1024 * 1024;
@@ -73,6 +74,7 @@ const book = z.object({
 const scene = z.object({
   title: label,
   action: text,
+  guest: z.object({ name: z.string().min(1).max(15), line: z.string().trim().min(1).max(85) }).optional(),
   line: text,
   change: label,
   mood: z.enum(['calm', 'glad', 'pensive', 'surprised', 'firm', 'shy']),
@@ -255,6 +257,11 @@ export function restoreArchive(raw: string): Save {
     if (t.kind === 'advance' && dayOf(date) === 7) throw invalid();
     if (t.kind === 'advance' || t.kind === 'continue') date++;
     if (t.day !== date || !s.places.includes(t.location)) throw invalid();
+    if (
+      t.scene.guest &&
+      (t.remote || t.kind !== 'talk' || localGuest(s, t.text)?.name !== t.scene.guest.name)
+    )
+      throw invalid();
     closed = t.kind === 'resolve';
     if (closed) {
       if (dayOf(date) !== 7 || s.chapters[n]?.week !== n + 1) throw invalid();

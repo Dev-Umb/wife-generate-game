@@ -1,3 +1,4 @@
+import { Voices } from './Voices.tsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Feather, X } from 'lucide-react';
 import { stagePortrait } from '../services/illustration.ts';
@@ -102,7 +103,9 @@ export function Playback({
         </span>
         <section className="reading" aria-label="回看原文" aria-live="polite">
           <header className="scene-label">
-            <span className="speaker">{privateTurn(t) ? s.seed.player || '我' : s.book.name}</span>
+            <span className="speaker">
+              {p.guest ? '同场' : privateTurn(t) ? s.seed.player || '我' : s.book.name}
+            </span>
             <span className="hairline" />
             <h2>{chapter?.title || p.title}</h2>
             <small>
@@ -116,7 +119,7 @@ export function Playback({
               </p>
             )}
             {p.action && <p className="action">{p.action}</p>}
-            {p.line && <p className="spoken">「{p.line}」</p>}
+            <Voices scene={p} lead={s.book.name} />
             {coda?.bond && <p className="epilogue">我们之间　{coda.bond.text}</p>}
             {coda?.echo && <p className="epilogue">本章完　·　{coda.echo}</p>}
           </div>

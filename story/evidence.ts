@@ -1,3 +1,4 @@
+import { visibleParts } from './voices.ts';
 import {
   grams,
   isMuted,
@@ -520,6 +521,7 @@ export async function readBack(
     t.text,
     '现场',
     t.scene.action,
+    ...(t.scene.guest ? [t.scene.guest.name + '的发言', t.scene.guest.line] : []),
     s.book.name + '的发言',
     t.scene.line,
   ]);
@@ -674,7 +676,7 @@ export async function readBack(
     !!check.effect &&
     !!scene.goalProof &&
     norm(check.effect) === norm(scene.goalProof);
-  if (check.verdict === 'pass' || (!stillInProgress && !contains([scene.action, scene.line], check.draft)))
+  if (check.verdict === 'pass' || (!stillInProgress && !contains(visibleParts(scene), check.draft)))
     return missed;
   if (check.verdict === 'early') {
     const source = ahead?.尚未到时的安排.find((p) => contains([p.原话], check.past));

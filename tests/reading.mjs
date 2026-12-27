@@ -63,6 +63,37 @@ export async function readingChecks({ page, origin, click, free, screenshot, dia
       assert.ok(composer.y >= 0 && composer.y + composer.height <= height);
     }
   }
+  sample.text = '林姐，你同意我把照片放在这里吗？';
+  sample.scene.action = '林姐收起照相机。';
+  sample.scene.guest = { name: '林姐', line: '我同意。只摆在糖水摊，别往外传。' };
+  sample.scene.line = '那我去拿个相框。';
+  for (const [width, height] of tests) {
+    await page.setViewportSize({ width, height });
+    await page.goto(origin + '/?read=cinema&scene=20');
+    await dialog('逐幕回看').waitFor();
+    const names = page.locator('.reading .prose .voice-name');
+    assert.deepEqual(await names.allTextContents(), ['林姐', '许汐']);
+    await click('从这里续写');
+    await free().waitFor();
+    await page.locator('.reading .prose').click();
+    assert.deepEqual(await names.allTextContents(), ['林姐', '许汐']);
+    const story = page.locator('.reading .prose');
+    assert.match(
+      (await story.textContent()).replace(/\s+/g, ''),
+      /林姐收起照相机。林姐「我同意。只摆在糖水摊，别往外传。」许汐「那我去拿个相框。」/
+    );
+    await page
+      .locator('.reader .hero img')
+      .first()
+      .evaluate((img) => img.decode());
+    await screenshot('voices-' + width);
+    await click('手账');
+    await page.locator('.log').filter({ hasText: '林姐收起照相机' }).waitFor();
+    const download = page.waitForEvent('download');
+    await click('导出正文');
+    const text = readFileSync(await (await download).path(), 'utf8');
+    assert.match(text, /林姐收起照相机。\n林姐：我同意。只摆在糖水摊，别往外传。\n角色：那我去拿个相框。/);
+  }
   await page.unroute(url);
   const original = JSON.parse(readFileSync('docs/playthrough/cinema.afterseven.json', 'utf8'));
   const pair = [original.turns[1], original.turns[28]];

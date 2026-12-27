@@ -24,6 +24,7 @@ export function original(t: Turn) {
       (t.remote && t.scene.line ? '传讯' : t.location + (t.remote ? '（独行）' : '')),
     t.text && '玩家原话或动作：' + t.text,
     t.scene.action,
+    t.scene.guest && t.scene.guest.name + '：' + t.scene.guest.line,
     t.scene.line && '角色：' + t.scene.line,
   ]
     .filter(Boolean)

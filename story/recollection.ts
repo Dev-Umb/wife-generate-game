@@ -1,3 +1,4 @@
+import { onStage } from './voices.ts';
 import {
   alternatePast,
   availableMemories,
@@ -120,7 +121,7 @@ function parts(t: Turn, speaker?: string) {
   return {
     当时你告诉我的事: speaker === '你' ? '' : playerAsAddressed(declarativeText(t.text)),
     你提出而我当场接受的建议: speaker === '你' ? '' : playerAsAddressed(acceptedProposal(t)),
-    现场: speaker ? '' : t.scene.action,
+    现场: speaker ? '' : onStage(t.scene),
     角色: speaker === '我' ? '' : t.scene.line,
   };
 }
@@ -229,7 +230,7 @@ function together(pools: Turn[][]) {
     for (const pool of pools) {
       const t = pool[i];
       if (!t || chosen.has(t) || chosen.size >= 9) continue;
-      const cost = t.text.length + t.scene.action.length + t.scene.line.length;
+      const cost = t.text.length + onStage(t.scene).length + t.scene.line.length;
       if (cost > budget) continue;
       budget -= cost;
       chosen.add(t);
@@ -407,7 +408,7 @@ async function resolvesAmbiguity(
       ? { 玩家原话: declarativeText(t.text) }
       : speaker === '你'
         ? { 角色原话: t.scene.line }
-        : { 玩家原话: declarativeText(t.text), 现场: t.scene.action, 角色原话: t.scene.line };
+        : { 玩家原话: declarativeText(t.text), 现场: onStage(t.scene), 角色原话: t.scene.line };
   const result = await model.ask<{ evidence: string; relation: 'answers' | 'unrelated' | 'unclear' }>(
     {
       name: 'verify_memory',
@@ -522,9 +523,9 @@ async function recallRoleName(model: Model, s: Save, c: Command, subject: string
   const rows = pool.map(({ t, lead }, i) => ({
     编号: String(i + 1),
     日期: t.day,
-    上一幕仅用于分辨对象: lead ? [lead.text, lead.scene.action, lead.scene.line] : undefined,
+    上一幕仅用于分辨对象: lead ? [lead.text, onStage(lead.scene), lead.scene.line] : undefined,
     玩家原话和动作: t.text,
-    现场: t.scene.action,
+    现场: onStage(t.scene),
     角色原话: t.scene.line,
   }));
   const choice = await model.ask<{ source: string; name: string }>(

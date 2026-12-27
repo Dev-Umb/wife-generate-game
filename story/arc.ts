@@ -195,10 +195,16 @@ export function arrivalBeat(s: Save, c: Command) {
 }
 
 export function slices(scene: Scene) {
-  return [scene.action, scene.line]
-    .flatMap((v, i) =>
+  const guest = scene.guest;
+  const lines = [
+    ['现场', scene.action],
+    ...(guest ? [['配角·' + guest.name, guest.line]] : []),
+    ['角色本人', scene.line],
+  ];
+  return lines
+    .flatMap(([speaker, v]) =>
       (v.match(/[^。！？\n]+[。！？]?/g) || []).map((t) => ({
-        speaker: i ? '角色本人' : '现场',
+        speaker,
         text: t.trim(),
       }))
     )
@@ -234,6 +240,7 @@ export function applyReading(s: Save, c: Command, p: Scene, movement?: Movement,
   if (
     movement !== 'aside' &&
     proof &&
+    !proof.speaker.startsWith('配角·') &&
     !onlyAtmosphere(proof.text) &&
     !incidental(s, p, movement, proof.text)
   ) {

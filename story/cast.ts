@@ -1,5 +1,6 @@
 import { isMuted } from './memory.ts';
 import { calledGuest } from './reference.ts';
+import { onStage, visibleParts } from './voices.ts';
 import { timeOf, type Save, type Command } from './types.ts';
 import { FormatError, type Model, type Task } from './model.ts';
 
@@ -71,7 +72,9 @@ export async function guestScene<T extends { line: string; action: string; cues:
 ) {
   const { name, bio } = guest;
   const visible = s.turns.filter((t) => !t.remote && !isMuted(s, t.id) && t.location === s.location);
-  const prior = visible.filter((t) => t.scene.action.startsWith(name)).slice(-3);
+  const prior = visible
+    .filter((t) => (t.scene.guest ? t.scene.guest.name === name : t.scene.action.startsWith(name)))
+    .slice(-3);
   const { answer, ...scene } = await model.ask<T & { answer: string }>(
     {
       name: 'cast',
@@ -84,8 +87,8 @@ export async function guestScene<T extends { line: string; action: string; cues:
         也在场的主角: [s.book.name, s.book.identity, s.book.voice],
         玩家: s.seed.player,
         玩家表示由自己完成: c.text.match(/(?:我来|让我来|我负责|这次我来)[^？！。！”」\n]{1,38}/u)?.[0],
-        配角先前在此参与的事: prior.map((t) => [t.day, t.scene.action, t.scene.line]),
-        上一幕: visible.at(-1)?.day === s.day ? visible.at(-1)?.scene.action : undefined,
+        配角先前在此参与的事: prior.map((t) => [t.day, ...visibleParts(t.scene)]),
+        上一幕: visible.at(-1)?.day === s.day ? onStage(visible.at(-1)!.scene) : undefined,
         刚刚玩家说: c.text,
         必须修正: issue || undefined,
       },
@@ -130,7 +133,7 @@ export async function guestScene<T extends { line: string; action: string; cues:
   const gesture = scene.action.replace(/[，。；：:,\s]+$/u, '');
   if (gesture && (!gesture.startsWith(name) || /[“”「」"：:]/.test(gesture)))
     throw new FormatError('旁白必须以配角姓名开头，不写台词或其他人的动作。');
-  scene.action = (gesture || name) + '：“' + words + '”';
+  scene.action = gesture && gesture !== name ? gesture + '。' : '';
   scene.cues = [name, ...scene.cues.filter((x) => x !== name)].slice(0, 5);
-  return scene;
+  return { ...scene, guest: { name, line: words } };
 }

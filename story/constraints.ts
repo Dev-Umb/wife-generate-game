@@ -29,20 +29,18 @@ export function witnesses(s: Save) {
   const result = [];
   for (let i = s.turns.length - 1; i >= 0 && (result.length < 4 || relevant.size); i--) {
     const t = s.turns[i];
-    const { action, line } = t.scene;
+    const { action, guest, line } = t.scene;
     const pinned = relevant.delete(t.id);
-    if (
-      !pinned &&
-      (result.length >= 4 ||
-        (!testimony.test(action + ' ' + line) && !conditionalOffer.test(action + ' ' + line)))
-    )
+    const words = [action, guest?.line, line].filter(Boolean).join('。');
+    if (!pinned && (result.length >= 4 || (!testimony.test(words) && !conditionalOffer.test(words))))
       continue;
     if (isMuted(s, t.id)) continue;
-    const conditions = sentences(action + '。' + line).filter((v) => conditionalOffer.test(v));
+    const conditions = sentences(words).filter((v) => conditionalOffer.test(v));
     result.unshift({
       日: t.day,
       时段: timeOf(t.period),
       当时的动作: action.slice(0, 230),
+      ...(guest ? { 配角原话: guest } : {}),
       主角原话: line.slice(0, 120),
       ...(conditions.length
         ? { 尚需满足的条件不能视为已经批准: conditions.map((x) => x.slice(0, 120)) }

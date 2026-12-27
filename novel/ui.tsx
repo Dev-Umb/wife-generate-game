@@ -218,6 +218,11 @@ function Recap({ s }: { s: Save }) {
               </p>
             )}
             {t.scene.action && <p>{t.scene.action}</p>}
+            {t.scene.guest && (
+              <p className="recap-quote">
+                {t.scene.guest.name}　「{t.scene.guest.line}」
+              </p>
+            )}
             {t.scene.line && (
               <p className="recap-quote">
                 {s.book.name}「{t.scene.line}」

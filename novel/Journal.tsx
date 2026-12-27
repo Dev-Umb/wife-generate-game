@@ -274,6 +274,11 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
                       </p>
                     )}
                     <p>{t.scene.action}</p>
+                    {t.scene.guest && (
+                      <p className="quote">
+                        {t.scene.guest.name}　「{t.scene.guest.line}」
+                      </p>
+                    )}
                     {t.scene.line && (
                       <p className="quote">
                         {s.book.name}　「{t.scene.line}」
