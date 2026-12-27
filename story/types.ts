@@ -140,6 +140,7 @@ export interface Chapter {
   nextTitle: string;
   nextConflict?: string;
   conflictSource?: { id: string; quote: string };
+  bond?: { text: string; source: string[] };
 }
 
 export interface Turn {

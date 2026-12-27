@@ -445,35 +445,48 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
       )}
       {ending && chapter && (
         <section className="coda">
-          <small className="eyebrow">CHAPTER　{pad(week)}　/　FIN</small>
-          <h1>{chapter.title}</h1>
-          {scene.action && <p>{scene.action}</p>}
-          {scene.line && <p className="spoken">「{scene.line}」</p>}
-          <p className="echo">
-            {
-              { achieved: '如愿', deferred: '留待以后', released: '放下', open: '未竟', advanced: '未竟' }[
-                decided?.scene.goalStatus || 'open'
-              ]
-            }
-            　·　{s.goal}
-          </p>
-          {decided && decided.id !== turn.id && decided.scene.goalProof && (
-            <blockquote>
-              <small>第 {pad(decided.day)} 日</small>
-              <br />
-              {decided.scene.goalProof}
-            </blockquote>
-          )}
-          {coda?.source && (
-            <blockquote>
-              <small>
-                那时 · 第 {pad(coda.source.day)} 日　{coda.source.scene.title}
-              </small>
-              <br />
-              {coda.source.scene.line.includes(chapter.after) ? '「' + chapter.after + '」' : chapter.after}
-            </blockquote>
-          )}
-          {coda?.echo && <p className="echo">留下的记忆　{coda.echo}</p>}
+          <div className="coda-story" role="region" aria-label="本章尾声" tabIndex={0}>
+            <small className="eyebrow">CHAPTER　{pad(week)}　/　FIN</small>
+            <h1>{chapter.title}</h1>
+            {scene.action && <p>{scene.action}</p>}
+            {scene.line && <p className="spoken">「{scene.line}」</p>}
+            <p className="echo">
+              {
+                { achieved: '如愿', deferred: '留待以后', released: '放下', open: '未竟', advanced: '未竟' }[
+                  decided?.scene.goalStatus || 'open'
+                ]
+              }
+              　·　{s.goal}
+            </p>
+            {coda?.bond && (
+              <aside className="bond" aria-label="我们之间">
+                <small>
+                  我们之间　·　
+                  {coda.bond.source
+                    .map((id) => '第 ' + pad(s.turns.find((t) => t.id === id)!.day) + ' 日')
+                    .join(' → ')}
+                </small>
+                <p>{coda.bond.text}</p>
+              </aside>
+            )}
+            {decided && decided.id !== turn.id && decided.scene.goalProof && (
+              <blockquote>
+                <small>第 {pad(decided.day)} 日</small>
+                <br />
+                {decided.scene.goalProof}
+              </blockquote>
+            )}
+            {coda?.source && !coda.bond?.source.includes(coda.source.id) && (
+              <blockquote>
+                <small>
+                  那时 · 第 {pad(coda.source.day)} 日　{coda.source.scene.title}
+                </small>
+                <br />
+                {coda.source.scene.line.includes(chapter.after) ? '「' + chapter.after + '」' : chapter.after}
+              </blockquote>
+            )}
+            {coda?.echo && <p className="echo">留下的记忆　{coda.echo}</p>}
+          </div>
           <label className="next-place">
             新章起点
             <select value={startPlace || s.location} onChange={(e) => chooseStart(e.target.value)}>

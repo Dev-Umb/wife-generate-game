@@ -53,4 +53,37 @@ export async function readingChecks({ page, origin, click, free, screenshot, dia
     }
   }
   await page.unroute(url);
+  const original = JSON.parse(readFileSync('docs/playthrough/cinema.afterseven.json', 'utf8'));
+  const pair = [original.turns[1], original.turns[28]];
+  original.chapters[0].bond = {
+    text: '从「' + pair[0].scene.line + '」到「' + pair[1].scene.line + '」',
+    source: pair.map((t) => t.id),
+  };
+  await page.route(url, (route) => route.fulfill({ json: original }));
+  for (const [width, height] of tests) {
+    await page.setViewportSize({ width, height });
+    await page.goto(origin + '/?read=cinema&scene=30');
+    await dialog('逐幕回看').waitFor();
+    await page.locator('.replay .epilogue').filter({ hasText: '我们之间' }).waitFor();
+    await click('从这里续写');
+    await page.locator('.coda .bond').waitFor();
+    await page
+      .locator('.reader .hero img')
+      .first()
+      .evaluate((img) => img.decode());
+    await page.evaluate(() => document.fonts.ready);
+    assert.match(await page.locator('.coda .bond').innerText(), /票你出.*走回去/s);
+    assert.ok(await page.locator('.coda').evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+    await screenshot('coda-' + width);
+    const next = page.getByRole('button', { name: '开启下一章' });
+    const bounds = await next.boundingBox();
+    assert.ok(bounds.y + bounds.height <= height);
+    await page.getByRole('region', { name: '本章尾声' }).press('End');
+    await page.locator('.coda-story').evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await screenshot('coda-end-' + width);
+    assert.deepEqual(await next.boundingBox(), bounds);
+  }
+  await page.unroute(url);
 }

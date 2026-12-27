@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { recoverReceipts } from '../story/inventory.ts';
 import { dayOf, lastTurn, newId, references, weekOf, type Save } from '../story/types.ts';
 import { privateTurn, validInspiration } from '../story/memory.ts';
+import { readBond } from '../story/relationship.ts';
 import { builtInPortrait, paper } from './illustration.ts';
 
 export const ARCHIVE_LIMIT = 128 * 1024 * 1024;
@@ -175,6 +176,7 @@ const chapter = z.object({
   nextTitle: text,
   nextConflict: label.optional(),
   conflictSource: z.object({ id, quote: label }).optional(),
+  bond: z.object({ text: label, source: z.array(id).min(1).max(2) }).optional(),
 });
 const thread = z.object({
   id,
@@ -291,6 +293,14 @@ export function restoreArchive(raw: string): Save {
   if (
     indexes.size !== s.episodes.length ||
     s.chapters.some((ch) => {
+      if (
+        ch.bond &&
+        !readBond(
+          s.turns.filter((t) => weekOf(t.day) === ch.week && !privateTurn(t)),
+          ch.bond
+        )
+      )
+        return true;
       if (!ch.conflictSource) return false;
       const { id, quote } = ch.conflictSource;
       const t = s.turns[seen.get(id) ?? -1];

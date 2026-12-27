@@ -551,19 +551,38 @@ dialog.playback {
   color: white;
 }
 .reader .coda {
+  display: flex;
+  flex-direction: column;
   background: linear-gradient(135deg, #132744ee, #0e2235e6);
   border: 1px solid #f2d7a059;
   box-shadow: 0 20px 90px #0616314d;
   backdrop-filter: blur(20px);
   margin: auto;
   width: min(650px, 92vw);
-  padding: clamp(24px, 4.2vw, 60px);
+  padding: clamp(24px, 3vw, 40px);
   border-radius: 10px;
-  overflow: auto;
-  max-height: 74vh;
+  max-height: min(79dvh, calc(100dvh - 150px));
   font-family: var(--mincho);
   font-size: 18px;
   line-height: 1.9;
+}
+.coda-story {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #bddbe079 transparent;
+  overflow-wrap: anywhere;
+  padding: 0 8px 19px 0;
+  mask-image: linear-gradient(to top, transparent, black 18px);
+  margin-right: -8px;
+  min-height: 0;
+}
+.coda .actions,
+.coda .next-place {
+  flex-shrink: 0;
+}
+.coda-story > p:not(.echo) {
+  text-wrap: balance;
 }
 .coda .eyebrow,
 .coda h1 {
@@ -585,13 +604,32 @@ dialog.playback {
   margin-top: 18px;
   color: #bedddd;
 }
+.coda .bond {
+  text-align: left;
+  margin-block: 18px 12px;
+  padding-block: 12px 2px;
+  border-top: 1px solid #b6e0e137;
+}
+.coda .bond small {
+  display: block;
+  color: var(--aqua);
+  font: 13px/1.6 var(--sans);
+  letter-spacing: 0.03em;
+}
+.coda .bond p {
+  color: #f3f5fb;
+  font-size: 0.94em;
+  line-height: 1.8;
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
 .next-place {
   display: flex;
   align-items: center;
   gap: 16px;
   color: #e6eaf9;
   font: 14px/1.6 var(--sans);
-  margin-top: 20px;
+  margin-top: 6px;
   border-top: 1px solid #ffffff29;
   padding-top: 16px;
 }
@@ -638,7 +676,7 @@ dialog.playback {
     margin-inline: auto max(6vw, calc(28vw - 297px));
     width: min(46vw, 648px);
     margin-block: auto;
-    padding: clamp(26px, 3.25vw, 55px);
+    padding: clamp(26px, 2.5vw, 40px);
   }
 }
 @media (max-width: 760px) {
@@ -779,16 +817,24 @@ dialog.playback {
   }
   .reader .coda {
     font-size: 16px;
-    max-height: 62dvh;
+    max-height: min(65.5dvh, calc(100dvh - 112px));
     margin-bottom: max(20px, env(safe-area-inset-bottom));
     padding: 20px;
   }
   .coda .actions {
-    margin-top: 18px;
+    margin-top: 12px;
     gap: 9px;
   }
   .coda h1 {
     margin: 5px 0 10px;
+  }
+  .coda .next-place {
+    margin-top: 4px;
+    padding-top: 10px;
+  }
+  .coda .bond {
+    margin: 12px 0 8px;
+    padding-top: 9px;
   }
   .coda .echo {
     margin-top: 10px;

@@ -41,7 +41,8 @@ export function publicTranscript(s: Save, includeSolo = false) {
       const ch = s.chapters.find((c) => c.week === Math.ceil(t.day / 7));
       if (ch) {
         body.push('本章完 · ' + ch.title);
-        const { source } = chapterSources(s, ch);
+        const { source, bond } = chapterSources(s, ch);
+        if (bond) body.push('我们之间　' + bond.text);
         if (source) body.push('那时 · 第' + source.day + '日　' + source.scene.title, ch.after);
         body.push('');
       }

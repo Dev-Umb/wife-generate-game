@@ -12,6 +12,7 @@ import { list, type Model } from './model.ts';
 import { soloPrefix } from './commands.ts';
 import { exchangeFor } from './exchanges.ts';
 import { questionFocus } from './questions.ts';
+import { readBond } from './relationship.ts';
 
 /** Partial cues reactivate whole episodes. Private player notes never participate in retrieval. */
 export const norm = (s: string) =>
@@ -405,17 +406,23 @@ export function chapterSources(s: Save, chapter: Chapter) {
     chapter.after && !(final && says(final, chapter.after))
       ? visible.find((t) => says(t, chapter.after))
       : undefined;
-  return { final, source, echo: visible.some((t) => says(t, chapter.echo)) ? chapter.echo : '' };
+  return {
+    final,
+    source,
+    bond: readBond(visible, chapter.bond),
+    echo: visible.some((t) => says(t, chapter.echo)) ? chapter.echo : '',
+  };
 }
 export function formerChapters(s: Save) {
   return s.chapters.slice(-2).flatMap((ch) => {
-    const { final, source, echo } = chapterSources(s, ch);
+    const { final, source, echo, bond } = chapterSources(s, ch);
     if (!final) return [];
     return [
       {
         早前回忆并非最新决定: source ? [source.day, source.scene.title, ch.after] : undefined,
         当周最后一幕以此为准: [final.day, final.text, final.scene.action, final.scene.line],
         留下的印象: echo || undefined,
+        两人相处的变化: bond?.text,
       },
     ];
   });

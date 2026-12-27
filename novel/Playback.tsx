@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Feather, X } from 'lucide-react';
 import { stagePortrait } from '../services/illustration.ts';
 import { forkAt } from '../services/novelStore.ts';
-import { privateTurn, playerView } from '../story/memory.ts';
+import { privateTurn, playerView, chapterSources } from '../story/memory.ts';
 import { leftScene } from '../story/commands.ts';
 import { timeOf, weekOf, type Save } from '../story/types.ts';
 import { pad, useGame, type Amend } from './ui.tsx';
@@ -27,6 +27,7 @@ export function Playback({
   const t = s.turns[index];
   const p = t.scene;
   const chapter = t.kind === 'resolve' ? s.chapters[weekOf(t.day) - 1] : undefined;
+  const coda = chapter && chapterSources(s, chapter);
   const days = [...new Set(s.turns.map((v) => v.day))];
   const last = s.turns.length - 1;
   const cg = s.frames[t.id];
@@ -116,7 +117,8 @@ export function Playback({
             )}
             {p.action && <p className="action">{p.action}</p>}
             {p.line && <p className="spoken">「{p.line}」</p>}
-            {chapter?.echo && <p className="epilogue">本章完　·　{chapter.echo}</p>}
+            {coda?.bond && <p className="epilogue">我们之间　{coda.bond.text}</p>}
+            {coda?.echo && <p className="epilogue">本章完　·　{coda.echo}</p>}
           </div>
           <div className="replay-turn">
             <button className="glass" onClick={back} disabled={index === 0}>

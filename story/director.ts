@@ -21,6 +21,7 @@ import { sequence, progressContext, unverifiedGrant } from './sequence.ts';
 import { effectContext } from './effects.ts';
 import { repeatedGoal, currentConflict } from './nextChapter.ts';
 import { absenceContext } from './meetings.ts';
+import { chooseBond, relationshipChoices, relationshipData } from './relationship.ts';
 import {
   agreements,
   dueDay,
@@ -1027,7 +1028,8 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
   const final = turns.at(-1)!.scene;
   const earlier = callbacks(s, turns);
   const week = history(s);
-  type Ending = Omit<Chapter, 'week' | keyof Sequel>;
+  const moments = relationshipChoices(turns);
+  type Ending = Omit<Chapter, 'week' | 'bond' | keyof Sequel> & { bond?: { first: string; last: string } };
   const close =
     '为刚刚真实发生的这一章写尾声。按证据总结她的目标落在何处，允许失败、折中、放下，绝不虚构圆满、共同出席或玩家承诺。给余韵，不做预告片。';
   const section: Task<Ending> = {
@@ -1038,6 +1040,7 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
       这一周: week,
       最后一天: dayTurns(s).map(original).slice(-10),
       片尾回忆: earlier,
+      两人相处的原文按编号和日期排列: relationshipData(moments),
       选择回忆:
         'after 选一条能让读者看懂最后决定从何而来的原句编号。仅共享物件、回答问题或已推翻的计划都不选。没有呼应就选0，让结尾停在当下。',
     },
@@ -1046,6 +1049,14 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
       outcome: '从最后一幕原样摘录演出结果的完整原句',
       after: { one: ['0', ...earlier.map((x) => x.id)] },
       echo: '原样摘录能代表两人经历的一个物件、习惯或约定，15字内',
+      bond: {
+        description:
+          '让两句原话或两个动作并读，就能看出关系的变化。选择称呼、依赖、亲近或界限上互相呼应的两个不同瞬间，和愿望成败无关。拒绝也可以是信任。不猜测玩家的感情，确实没有变化才填 null。',
+        optionalRecord: {
+          first: '相处原文的早期编号。若后一幕单独就能说明变化，可填0',
+          last: '后来的编号，必须大于first',
+        },
+      },
     },
   };
   const { next, context, plan } = proposeWeek(s, final, week);
@@ -1111,7 +1122,16 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
           .flatMap((t) => t.scene.cues),
       ].find(emblem) || '';
   const { title, outcome, after, echo } = finale;
-  return { title, outcome, after, echo, ...directionFor(s, finale), week: weekOf(s.day) };
+  const bond = chooseBond(moments, finale.bond);
+  return {
+    title,
+    outcome,
+    after,
+    echo,
+    ...(bond ? { bond } : {}),
+    ...directionFor(s, finale),
+    week: weekOf(s.day),
+  };
 }
 
 export function wrongProtagonist(s: Save, goal: string) {

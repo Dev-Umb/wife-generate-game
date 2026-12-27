@@ -20,7 +20,7 @@ test('in a writing team only the director plans the next goal and a revision kee
   let attempts = 0;
   const team = fake((task) => {
     if (task.name === 'chapter') {
-      assert.deepEqual(Object.keys(task.fields).sort(), ['after', 'echo', 'outcome', 'title']);
+      assert.deepEqual(Object.keys(task.fields).sort(), ['after', 'bond', 'echo', 'outcome', 'title']);
       assert.ok(!JSON.stringify(task.data).includes('下一章的方向'));
       return { ...chapter, nextGoal: '我想溜出城去。' };
     }

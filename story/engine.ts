@@ -19,6 +19,7 @@ import { soloHistory, wantsReply, localReplyIssue } from './solitude.ts';
 import { sequence, sequenceIssue, progressContext, reopensPermission } from './sequence.ts';
 import {
   grams,
+  formerChapters,
   availableMemories,
   reopen,
   recall,
@@ -268,6 +269,7 @@ async function shortScene(
       物件去向: leaveProps ? undefined : current.物件去向,
       现场已经改变: leaveProps ? undefined : effectContext(s, c),
       今天的会面: openDay ? meetingContext(s) : undefined,
+      我们之间: c.kind === 'continue' ? formerChapters(s).at(-1)?.两人相处的变化 : undefined,
       昨日约定的结果: ['advance', 'continue'].includes(c.kind) ? absenceContext(s, '昨天') : undefined,
       今天稍后: laterToday(s, c),
       今天打算: openDay ? s.plan.intent : undefined,
@@ -1490,6 +1492,8 @@ async function writeScene(
                     ? {
                         换日: '这是隔夜后的第一幕。上一次对话已经结束。一起经历过的事可以影响今天的决定，但不能假定人们仍然待在那里或手中还拿着昨天的东西。演出新发生的事。',
                         今天的会面: !s.remote ? meetingContext(s) : undefined,
+                        我们之间:
+                          c.kind === 'continue' ? formerChapters(s).at(-1)?.两人相处的变化 : undefined,
                         昨日约定的结果: absenceContext(s, '昨天'),
                       }
                     : {}),

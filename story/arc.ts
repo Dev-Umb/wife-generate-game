@@ -306,6 +306,7 @@ export function agencyContext(s: Save, c: Command) {
   const closed = !!departures(c.text).length;
   const latest = visibleTurns(s).at(-1);
   const origin = availableMemories(s, 'diary').entries.find((e) => e.id === 'origin');
+  const prior = c.kind === 'continue' ? formerChapters(s).at(-1) : undefined;
   const last = pivots.at(-1);
   const missed = s.day - (last?.day ?? s.day - dayOf(s.day) + 1);
   return {
@@ -322,7 +323,8 @@ export function agencyContext(s: Save, c: Command) {
     本次达成与否: stepsBack(c)
       ? '玩家在旁观她尝试。请把最重要的一次尝试写到结果。让人看清在什么条件下做到，或栽在了哪一步。不能用一句报喜或散场后的状态代替过程。'
       : undefined,
-    上一周的结局: c.kind === 'continue' ? formerChapters(s).at(-1)?.当周最后一幕以此为准 : undefined,
+    上一周的结局: prior?.当周最后一幕以此为准,
+    两人相处的变化: prior?.两人相处的变化,
     工作之外: s.book.interests || undefined,
     今日打算尚未发生:
       c.kind !== 'continue' && last?.day !== s.day && !closed ? activePlan(s, resting) : undefined,
