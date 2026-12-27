@@ -64,3 +64,50 @@ test('legacy quotes stay in the narration, and permissions still retain the orig
   assert.equal(lastTurn(reloaded).scene.action, t.scene.action);
   assert.equal(witnesses(reloaded)?.at(-1)?.当时的动作, t.scene.action);
 });
+const crew = '退休女船长老孔，会把自己的跳棋挪到对面，装作不知道。';
+const question = '我把小凳拉到石桌边坐下。“老孔，刚才秦澄卡在哪一步？能不能也教教我？”';
+test('a custom bio may put an occupation before a nickname; keep the raw bio and attribute the two replies', async () => {
+  const s = await play(fresh(), command('begin'), fake());
+  s.book.cast = [crew];
+  s.book.name = '秦澄';
+  const m = fake((t) =>
+    t.name === 'cast'
+      ? {
+          ...proposal({ action: '老孔往后退了一枚棋子。', line: '这回算我欠你一顿。', item: '' }),
+          answer: '留个空眼，省得回来没地儿落脚。',
+        }
+      : undefined
+  );
+  const next = await play(s, command('talk', question), m);
+  assert.equal(lastTurn(next).scene.guest?.name, '老孔');
+  assert.equal(next.book.cast[0], crew);
+  assert.equal(
+    (m.requests.find((r) => r.name === 'cast')!.data as { 回答问题的人: string }).回答问题的人,
+    crew
+  );
+  assert.match(original(lastTurn(restoreArchive(archiveText(next)))), /老孔：留个空眼/);
+});
+test('an occupation, an aside, a homonym, a remote interaction or an ambiguous nickname cannot choose a guest', async () => {
+  const { addressedGuest } = await import('../story/cast.ts');
+  const { calledGuest, isAddress } = await import('../story/reference.ts');
+  const s = fresh();
+  s.book.cast = [crew];
+  const ask = (v: string) => addressedGuest(s, command('talk', v))?.name;
+  assert.equal(ask('我转头问老孔：“这步怎么走？”'), '老孔');
+  assert.equal(calledGuest(s, '老孔，教我走一步？'), '老孔');
+  assert.equal(isAddress(s, '老孔'), true);
+  for (const phrase of ['船长，你也来吗？', '“你昨天也见过老孔吧？”', '我明天去问老孔，好吗？'])
+    assert.equal(ask(phrase), undefined);
+  s.remote = true;
+  assert.equal(ask(question), undefined);
+  s.remote = false;
+  s.book.cast.push('老孔，杂货铺老板');
+  assert.equal(ask(question), undefined);
+  assert.equal(ask('我转头问老孔：“这步怎么走？”'), undefined);
+  s.book.cast = [crew];
+  s.seed.player = '老孔';
+  assert.equal(ask(question), undefined);
+  s.book.cast = ['邻居，原来是老孔的同学。'];
+  s.seed.player = '小朱';
+  assert.equal(ask(question), undefined);
+});

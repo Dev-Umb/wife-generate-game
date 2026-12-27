@@ -1,4 +1,4 @@
-import { onStage } from './voices.ts';
+import { castName, onStage } from './voices.ts';
 import { hiddenSources, norm, grams, knownToCharacter } from './memory.ts';
 import { dueDay } from './timeline.ts';
 import { timeOf, weekOf, type Command, type Save, type Scene, type Turn } from './types.ts';
@@ -35,7 +35,7 @@ function placeAtEnd(s: Save, places: string[]) {
       );
     });
 }
-const castNames = (s: Save) => s.book.cast.map((p) => p.split(/[,，：:（(、\s]/)[0]).filter(Boolean);
+const castNames = (s: Save) => s.book.cast.map(castName).filter(Boolean);
 
 // In a cast scene the quoted “我” in the action belongs to the guest.
 // Mentioning the correct authority is not proof of who received a permit.
@@ -153,8 +153,9 @@ export function sequence(s: Save): Sequence | undefined {
     : [];
   const people = castNames(s);
   const authority = s.book.cast.flatMap((entry) => {
-    const [name, ...info] = entry.trim().split(/[，,：:（(。；、\s]/);
-    if (!name || !s.goal.includes(name)) return [];
+    const [, ...info] = entry.trim().split(/[，,：:（(。；、\s]/);
+    const name = castName(entry);
+    if (!name || !s.goal.includes(name) || people.indexOf(name) !== people.lastIndexOf(name)) return [];
     return [
       name,
       ...info.filter(

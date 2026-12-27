@@ -1,4 +1,5 @@
 import { grams, hiddenSources, statements } from './memory.ts';
+import { castName } from './voices.ts';
 import { dueDay } from './timeline.ts';
 import type { Command, Save, Scene, Turn } from './types.ts';
 
@@ -90,7 +91,7 @@ function appointment(s: Save, turns: Turn[], query: string): Obligation | undefi
   if (!wanted.length || !/[?？]|要不|请你|和我|跟我|陪我|给我|一起|让我|邀/.test(query)) return;
   const when = dueDay(query, s.day) ?? s.day;
   const actors = s.book.cast
-    .map((x) => x.trim().split(/[，,：:（(\s、—]/)[0])
+    .map(castName)
     .filter((n) => n.length >= 2 && n !== s.seed.player && n !== s.book.name);
   for (let i = turns.length - 1; i >= 0; i--) {
     const t = turns[i];

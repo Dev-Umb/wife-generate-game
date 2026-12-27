@@ -1,6 +1,6 @@
 import { isMuted } from './memory.ts';
 import { calledGuest } from './reference.ts';
-import { onStage, visibleParts } from './voices.ts';
+import { castName, onStage, visibleParts } from './voices.ts';
 import { timeOf, type Save, type Command } from './types.ts';
 import { FormatError, type Model, type Task } from './model.ts';
 
@@ -32,9 +32,16 @@ export function localGuest(s: Save, text: string): Guest | undefined {
     )
   )
     return;
-  for (const bio of s.book.cast) {
-    const name = bio.trim().split(/[，,：:（(。；、\s]/)[0];
-    if (!name || name.length > 15 || [s.book.name, s.seed.player].includes(name)) continue;
+  const names = s.book.cast.map(castName);
+  for (const [i, bio] of s.book.cast.entries()) {
+    const name = names[i];
+    if (
+      !name ||
+      name.length > 15 ||
+      [s.book.name, s.seed.player].includes(name) ||
+      names.indexOf(name) !== names.lastIndexOf(name)
+    )
+      continue;
     const at = stage.indexOf(name);
     const lead = stage.slice(0, at),
       follow = stage.slice(at + name.length);

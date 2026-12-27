@@ -1,4 +1,5 @@
 import type { Model, Task } from './model.ts';
+import { castName } from './voices.ts';
 import { isMuted, privateTurn } from './memory.ts';
 import { references, type Save, type Seed, type Command } from './types.ts';
 
@@ -9,16 +10,13 @@ const title =
 export function calledGuest(s: Save, part: string) {
   const head = part.trim().match(/^([^，,！!、：: ]+)[，,！!、：: ]/)?.[1];
   if (!head) return;
-  const people = [
-    s.seed.player,
-    s.book.name,
-    ...s.book.cast.map((b) => b.trim().split(/[，,：:（(。；、\s]/)[0]),
-  ].filter(Boolean);
+  const people = [s.seed.player, s.book.name, ...s.book.cast.map(castName)].filter(Boolean);
   const direct = people.filter((name) => name === head);
   // A custom world may give a character an occupation not in the list of
   // everyday titles. Accept only their full name and an explicit cast field.
   const named = s.book.cast.flatMap((entry) => {
-    const [name, ...fields] = entry.trim().split(/[，,：:（(。；、\s]/);
+    const [, ...fields] = entry.trim().split(/[，,：:（(。；、\s]/);
+    const name = castName(entry);
     const role = head.slice(name.length);
     return name && head.startsWith(name) && role.length >= 2 && role.length <= 6 && fields.includes(role)
       ? [name]
@@ -40,15 +38,13 @@ export function calledGuest(s: Save, part: string) {
 // whole cue, so “陈老师的猫” can still yield a recurring object.
 export function isAddress(s: Save, word: string) {
   if (!word || title.test(word)) return true;
-  return [s.seed.player, s.book.name, ...s.book.cast.map((b) => b.split(/[，,：:（(。；、\s]/)[0])].some(
-    (name) => {
-      if (!name) return false;
-      if (name === word) return true;
-      return [name, name.slice(0, 1), name.slice(0, 2)].some(
-        (stem) => word.startsWith(stem) && title.test(word.slice(stem.length))
-      );
-    }
-  );
+  return [s.seed.player, s.book.name, ...s.book.cast.map(castName)].some((name) => {
+    if (!name) return false;
+    if (name === word) return true;
+    return [name, name.slice(0, 1), name.slice(0, 2)].some(
+      (stem) => word.startsWith(stem) && title.test(word.slice(stem.length))
+    );
+  });
 }
 
 // Pass the preference as a writing constraint. Never rewrite player text,
@@ -88,7 +84,7 @@ export function referenceIssue(s: Save, c: Command, action: string) {
     c.text + ' ' + (recent && !privateTurn(recent) && !isMuted(s, recent.id) ? recent.scene.action : '');
   if (
     s.book.cast.some((x) => {
-      const who = x.split(/[，,：:（(\s]/)[0];
+      const who = castName(x);
       return who && (action + context).includes(who);
     }) ||
     /路人|来客|朋友|同学|同事|家人|母亲|父亲|哥哥|姐姐|弟弟|妹妹|男人|女人|客人|小孩|老太太|老板|店员|乘客|司机/.test(

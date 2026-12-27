@@ -1,4 +1,5 @@
 import { windows } from './calendar.ts';
+import { castName } from './voices.ts';
 import { referenceIssue } from './reference.ts';
 import { atDoor, leftScene } from './commands.ts';
 import { effectContext } from './effects.ts';
@@ -363,7 +364,7 @@ function appearanceIssue(s: Save, c: Command, action: string) {
       action
     ) ||
     (s.seed.player && action.includes(s.seed.player)) ||
-    s.book.cast.some((x) => action.includes(x.split(/[，,：:\s（(]/)[0]))
+    s.book.cast.some((x) => action.includes(castName(x)))
   )
     return '';
   const current = hairColour(s.book.look);
