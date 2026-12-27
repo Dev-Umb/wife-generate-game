@@ -20,7 +20,8 @@ export async function readingChecks({ page, origin, click, free, screenshot, dia
       sample.scene.line =
         count === 20
           ? '有点想你了。'
-          : '我明明已经下班，还在想最后那卷该怎么接。回去路上看见有人坐在路边吃冰，才发现我也可以停下来，坐在这里和你一起吃完这碗红豆沙。';
+          : '我明明已经下班，还在想最后那卷该怎么接。回去路上看见有人坐在路边吃冰，才发现我也可以停下来，坐在这里和你一起吃完这碗红豆沙。这回算我请客吧。';
+      if (count > 20) assert.equal(sample.scene.line.length, 70);
       sample.scene.options = [];
       await page.goto(origin + '/?read=cinema&scene=20');
       await dialog('逐幕回看').waitFor();
@@ -37,6 +38,16 @@ export async function readingChecks({ page, origin, click, free, screenshot, dia
       const p = page.locator('.reading .utterance');
       await p.filter({ hasText: /到了/ }).waitFor();
       await page.evaluate(() => document.fonts.ready);
+      const spoken = page.locator('.reading .spoken').first();
+      assert.ok((await spoken.textContent()).includes(sample.scene.line));
+      await spoken.scrollIntoViewIfNeeded();
+      const box = await spoken.boundingBox();
+      assert.ok(box.y >= 0 && box.y + box.height <= height);
+      assert.ok(
+        await spoken.evaluate(
+          (e) => e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1
+        )
+      );
       await screenshot('reading-' + width + '-' + count);
       const metrics = await p.evaluate((e) => [e.clientWidth, e.scrollWidth, e.clientHeight, e.scrollHeight]);
       const more = page.getByRole('button', { name: '展开我的话' });

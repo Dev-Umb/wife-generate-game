@@ -174,13 +174,18 @@ const directions: Record<Command['kind'], string> = {
   continue:
     '新章的第一幕，已进入下一周。从前一周真实留下的变化开场，以新的具体行动追求她的新目标。避免重复初遇。',
 };
+const answerRoom = '可以分两三句，最多70字。简短说清就停。';
+const smallTalk = '闲聊约8至30字，重要决定' + answerRoom;
+const rhythm =
+  '一句话只推进一件事。先接住眼前的话或做一个决定，其他话头留到下一幕。不要为凑字数添加停顿或摆弄手边物件。';
+
 // The writer never speaks for the player. Only the final, accepted surface
 // text can be sent to the separate reader who suggests the next choices.
 const fields: Task<Draft>['fields'] = {
   title: '这幕的独特短标题，最多8字',
-  line: '主角对玩家说的一句口语，直接回答问题。不带名字、旁白或外层引号。最多38字，静默或未联系才留空',
+  line: '主角用自己的口气直接回应。不带名字、旁白或外层引号。静默或未联系才留空。',
   action:
-    '镜头能看到的现场细节。留一个具体后果就收笔。1至2句共20至45字，不写对白、心理、手指和外貌。主语用角色名或她，不代演玩家。禁止解释这件事对情节的意义。',
+    '镜头能看到的现场细节。留一个具体后果就收笔。一两句，最多45字，不写对白、心理、手指和外貌。主语用角色名或她，不代演玩家。禁止解释这件事对情节的意义。',
   mood: { one: ['calm', 'glad', 'pensive', 'surprised', 'firm', 'shy'] },
   change: { one: [''] },
   goalStatus: { one: ['open', 'advanced', 'achieved', 'released', 'deferred'] },
@@ -468,7 +473,7 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
   const focus = s.remote
     ? '双方分开。只发给玩家「' +
       s.seed.player +
-      '」的一条私人消息，收件人是玩家本人，绝不把玩家叫成配角或自己的亲属。用角色本人的口吻，至多两小句。不描写设备、渠道、打字过程或异地画面。不能看到或听到对面的现场，不能现场递东西或替玩家说话。' +
+      '」的一条私人消息，收件人是玩家本人，绝不把玩家叫成配角或自己的亲属。用角色本人的口吻，短句为主。不描写设备、渠道、打字过程或异地画面。不能看到或听到对面的现场，不能现场递东西或替玩家说话。' +
       (/你猜|猜猜|猜一次/.test(c.text)
         ? '玩家让你猜，亲自给出一个猜想。你没有看到答案，不能反过来裁判对方猜错。'
         : '')
@@ -478,6 +483,13 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
       (atDoor(s, c) ? '玩家还在门外。先回应敲门，玩家自己决定进不进。' : '');
   const lastDays = dayOf(s.day) >= 6;
   const dialogue = c.kind === 'talk' && !beat.转换 && !s.remote;
+  const room =
+    asking ||
+    directOffer(c) ||
+    ['resolve', 'act'].includes(c.kind) ||
+    /[?？]|(?:吗|呢|么|如何|怎么办|几点|去哪|哪儿)[。！…」”\s]*$/u.test(c.text)
+      ? answerRoom
+      : smallTalk;
   const task: Task<Draft> = {
     name: 'scene',
     instruction:
@@ -491,15 +503,18 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
       ? {
           ...fields,
           action: { one: [''] },
-          line: '本人发给不在场的玩家的消息。只说近况、直接回应或约时间。不能当面递物，不叫对方接过或品尝眼前的东西。15至38字。',
+          line:
+            '本人发给不在场的玩家的消息。只说近况、直接回应或约时间。不能当面递物，不叫对方接过或品尝眼前的东西。' +
+            room,
           item: { one: [''] },
         }
-      : dialogue
-        ? {
-            ...fields,
-            action: '闲聊可以只说话，action 留空。只有发生实质动作才写一两句。不要为接话而反复摆弄物件。',
-          }
-        : fields,
+      : {
+          ...fields,
+          line: fields.line + room,
+          action: dialogue
+            ? '闲聊可以只说话，action 留空。只有发生实质动作才写一两句。不要为接话而反复摆弄物件。'
+            : fields.action,
+        },
     maxTokens: 980,
     data: jumping
       ? { ...aftermath(s, c), 场面约束: focus }
@@ -682,7 +697,9 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
     };
     task.fields = {
       ...task.fields,
-      line: '她自己说的最后一句话。若玩家作出邀约或承诺，让她亲口接受、修改或拒绝，说得具体一点。要回应人，不评论物品。注意玩家和她的身份，不提问，不催促，35字以内。',
+      line:
+        '她自己说的最后一句话。若玩家作出邀约或承诺，让她亲口接受、修改或拒绝，说得具体一点。要回应人，不评论物品。注意玩家和她的身份，不提问，不催促。' +
+        answerRoom,
       action: s.remote
         ? { one: [''] }
         : '她当下在这里的一个具体动作，无需任何道具，不要转场或创造新的事件。30字内。',
@@ -733,7 +750,7 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
         s.book.name +
         '。对方追问刚才一件事的结果。事情已经发生过了。根据前文进行一次简短而准确的答复，直接说清楚对方最在意的细节，分清亲眼所见和未能确认的部分。问输赢就按双方原来的约定回答。不复述上一句，不回到等待，不补演一遍，不拿玩笑、猜测或未来安排代替结果。没有把握的事可以坦白说没看清。只写你亲口说的话，不代替对方说话。';
       task.fields = {
-        line: '你亲口作出的新答复。若有两个问题，一并简短回答，40字以内，不反问。',
+        line: '你亲口作出的新答复。若有两个问题，一并简短回答，不反问。' + answerRoom,
         action: { one: [''] },
         ...rest,
         next: { one: [''] },
@@ -743,7 +760,9 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
         '写一段中文视觉小说的结尾。让她按这几天的相处来决定如何回应。若玩家借邀请表达真心，先接住这份心意，再答应、拒绝或改约，可以坦白还不确定。保留说不的权利。别把具体的时间、地点说错。写一个有余味的动作。不引入旁人，不回顾旧事，不替玩家决定。愿望可以没实现，不要为收尾突然实现目标。' +
         focus;
       task.fields = {
-        line: '自然地答应、拒绝或改约。记得玩家问的是什么，回复可以具体到一个时刻或一件事。不能反问，35字以内。',
+        line:
+          '自然地答应、拒绝或改约。记得玩家问的是什么，回复可以具体到一个时刻或一件事。不能反问。' +
+          answerRoom,
         action: s.remote ? { one: [''] } : '以她身上一个小动作收尾。30字内，不解释。',
         ...rest,
         next: { one: [''] },
@@ -759,7 +778,7 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
         action: s.remote
           ? { one: [''] }
           : '结果和当下留给她的新处境。具体交代玩家在意的那件事，写清楚对象。地点、人物不可跳变。60字以内。',
-        line: '她回应玩家。一句完整的回答，40字内，不能反问。',
+        line: '她回应玩家。完整回答，不能反问。' + answerRoom,
         ...rest,
         next: { one: [''] },
       };
@@ -792,7 +811,8 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
       task.fields.goalProof = { one: [''] };
     } else task.data = { ...(task.data as object), 相关记录: record.context };
     task.fields.line =
-      '用平时和这个人说话的口气。直接回答具体问题，若玩家也提供帮助，明确接受或谢绝。不要凭空添细节、误解善意或用挖苦代替亲近。55字内。';
+      '用平时和这个人说话的口气。直接回答具体问题，若玩家也提供帮助，明确接受或谢绝。不要凭空添细节、误解善意或用挖苦代替亲近。' +
+      answerRoom;
     if (!s.remote)
       task.fields.action =
         focused && !owed?.participant && !entrusted
@@ -806,7 +826,8 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
         line:
           '第一句中说出“' +
           entrusted.thing +
-          '”，回答它现在怎么样。不能用含糊的代词或绰号代替名字。确实不知就承认不知道。40字内。',
+          '”，回答它现在怎么样。不能用含糊的代词或绰号代替名字。确实不知就承认不知道。' +
+          answerRoom,
         ...rest,
       };
       task.instruction =
@@ -818,6 +839,7 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
         (s.remote ? '只能远程说话。' : '可用一个当下动作回应。不要替玩家做事。');
     }
   }
+  task.instruction += '\n' + rhythm;
   return {
     task,
     memories: focused ? [] : memories,
@@ -1226,7 +1248,7 @@ async function writeScene(
       const { action: _, line: __, ...rest } = task.fields;
       task.fields = {
         action: '以主角本人为主语写她亲手做的事和可见的结果。禁止预告、心理、动作分解和解释。50字内。',
-        line: '主角自然说出的一句话，回应玩家，像老练的小说人物，35字内。不要重复昨天的话和动作。',
+        line: '主角自然回应玩家。不要重复昨天的话和动作。' + answerRoom,
         ...rest,
       };
     }

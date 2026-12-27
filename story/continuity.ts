@@ -544,6 +544,20 @@ function handoffByMessage(line: string) {
   });
 }
 
+// Keep recurring beats independent of the object being handled. A bus
+// stopping at its stop or a gesture explicitly denied is not a hesitation.
+function hesitation(action: string) {
+  return action
+    .split(/[，。！？；\n]/u)
+    .some(
+      (clause) =>
+        !/(?:车|船|雨|风|钟|机器|电梯|转盘|唱片)(?![上下的])|(?:没[有能]?|不|未|不曾)(?:再)?[停顿]/u.test(
+          clause
+        ) &&
+        /(?:停住|停下脚步|停顿|[停顿]了(?:有)?(?:顿|停|一?下|半晌|片刻|[一二两三四五几0-9]+秒))/u.test(clause)
+    );
+}
+
 /** Guardrail over visible prose AND the state delta. No literal plot beats here. */
 export function continuityIssue(
   scene: Scene,
@@ -743,6 +757,8 @@ function checkContinuity(scene: Scene, s: Save, c: Command, quoting: boolean, ch
   const recent = tail.slice(-3);
   if (pullsTwice(recent.at(-1), s, c, scene.action))
     return '上一幕已取出同一物件。此刻它不在包或口袋里。略去这个动作，直接回应玩家。';
+  if (hesitation(scene.action) && tail.slice(-6).some((t) => hesitation(t.scene.action)))
+    checks.suggest('pause', '近几幕写过停顿。让她径直做完一件事，或把犹豫留给说出口的话。');
   const repeatedGesture = scene.action.match(
     /(?:塞回|塞进|丢回|丢进|贴回|挂回|放回|锁好|叠好|踹了|踢了|擦干|关上|合上|收起|翻开|低头看|撕开|折成|展开|修好|嵌入|推回|抱着|捏着|摩挲|抚摸|摆弄|掏出|压低|攥着|指尖|拍在|伏在)[\p{Script=Han}]{2}/gu
   );
