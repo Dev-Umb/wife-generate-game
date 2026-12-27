@@ -86,11 +86,10 @@ export function artPrompt(kind: CanvasKind, look: string, scene: string, style: 
     item: '单件物品的概念插画，主体居中，方形构图，简洁背景。',
   };
   return [
-    '原创日系视觉小说，手绘动画电影质感，细腻赛璐璐，通透光影。',
+    style.trim() || '原创日系视觉小说，手绘动画电影质感，细腻赛璐璐，通透光影。',
     composition[kind],
     (kind === 'portrait' || kind === 'scene') && look && '成年角色外貌及衣装：' + look,
     kind !== 'portrait' && scene,
-    style,
     extra,
     '所有出场者均为虚构的衣着完整的成年人，非写实。无文字、无水印、无界面、无边框。',
   ]
