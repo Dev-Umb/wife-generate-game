@@ -15,6 +15,7 @@ function say(s: Save, text: string, line: string) {
 function invited(text = offer, line = '好啊，你带伞吗？') {
   const s = fresh();
   s.places.push(beach);
+  s.book.places.push(beach);
   say(s, text, line);
   return s;
 }

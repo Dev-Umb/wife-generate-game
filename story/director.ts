@@ -20,6 +20,7 @@ import { turningPoints } from './arc.ts';
 import { sequence, progressContext, unverifiedGrant } from './sequence.ts';
 import { effectContext } from './effects.ts';
 import { repeatedGoal } from './nextChapter.ts';
+import { absenceContext } from './meetings.ts';
 import {
   agreements,
   dueDay,
@@ -545,6 +546,7 @@ export async function reflect(
     : [];
   const thread = own.filter((e) => e.day > 0 && e.day < s.day - 1 && e.body && unrelated(e.body)).at(-1);
   const said = model.splitDirection ? diaryVoice(s, unrelated) : undefined;
+  const absence = absenceContext(s, '今天');
   const profile = {
     世界: [s.book.world, s.book.law, s.seed.rules, s.seed.limits],
     你自己: [
@@ -574,6 +576,7 @@ export async function reflect(
     曾得到的答复注意适用范围: sameWish ? now.第三人表态仅限当时明确同意的范围 : undefined,
     尚未解决的原因: goal && s.day <= 7 ? s.book.conflict : undefined,
     明日要尊重的约定: now.仍有效的玩家约定或限制.filter(unrelated),
+    今日约定的结果: absence,
     明天仍分开: s.remote,
     相处上的小变化: index.stance && unrelated(index.stance) ? index.stance : undefined,
     已经办完: now.已经发生不可再次交付或收费.filter((x) => unrelated(String(x[2]))).slice(-2),
@@ -657,6 +660,7 @@ export async function reflect(
                   种族: s.seed.race,
                   平时的性子和口吻: freshTraits(s, own),
                   今天我说过的原话: voice?.scene.line,
+                  只影响心情不写进日记: absence ? [absence.事实, absence.分寸] : undefined,
                   只供写日记的往事若有后续只写新变化: earlier ? [earlier.day, earlier.body] : undefined,
                   基调: s.seed.tone,
                   世界: [s.seed.world || s.book.world, s.book.law, s.seed.rules, s.seed.limits],

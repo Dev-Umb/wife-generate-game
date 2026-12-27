@@ -1,4 +1,11 @@
-import { hiddenSources, norm, smallNumber } from './memory.ts';
+import {
+  hiddenSources,
+  norm,
+  privateTurn,
+  smallNumber,
+  knownToCharacter,
+  recollectionDay,
+} from './memory.ts';
 import { dueDay, skipsTime } from './timeline.ts';
 import { timeOf, type Command, type Save, type Turn, type Thread } from './types.ts';
 
@@ -189,6 +196,7 @@ function accepted(s: Save, turn: Turn, reply: Turn, day: number) {
   const places = new Set([...namedPlaces(s.places, invitation), ...namedPlaces(s.places, answer)]);
   if (places.size !== 1) return;
   const [place] = places;
+  if (!s.book.places.includes(place) && !knownToCharacter(s).includes(place)) return;
   if (calledOff(invitation, turn.day, day, place) || calledOff(answer, reply.day, day, place)) return;
   const part = invitation.match(/(?:一起|陪我|跟我|咱们|我们)([^。，,！？?!”」]{2,32})$/u)?.[1];
   const activity = part
@@ -234,6 +242,53 @@ export function meetingOn(s: Save, day: number, at?: string) {
 }
 export function todaysMeeting(s: Save, at?: string) {
   return meetingOn(s, s.day, at);
+}
+
+/** Evaluate at day-close or later, not when deciding whether to route a
+ * new morning. Absence is negative evidence: a withheld shared turn could
+ * have changed the plan, so err on the side of saying nothing. */
+export function missedMeeting(s: Save, day: number) {
+  if (day < 1 || day > s.day) return;
+  const met = meetingOn(s, day);
+  if (!met) return;
+  const hidden = hiddenSources(s);
+  for (const t of s.turns.slice(s.turns.indexOf(met.reply) + 1)) {
+    if (t.day > day) break;
+    if (privateTurn(t)) continue;
+    if (hidden.has(t.id)) return;
+    if (t.day !== day) continue;
+    if (t.remote) {
+      if (t.text.trim()) return;
+    } else if (t.location !== met.place || met.slot === undefined || t.period >= met.slot - 1) {
+      return;
+    }
+  }
+  return { place: met.place, time: met.time, activity: met.activity, source: met.turn.id };
+}
+
+export function askedAbsence(s: Save, words: string) {
+  if (
+    !/约会|约好|失约|爽约|放.{0,3}鸽子|赴约|见到|见面|碰上|等我|没来/.test(words) ||
+    !/[?？]|记得|还记不记得|有没有/.test(words)
+  )
+    return;
+  const day = recollectionDay(s, words);
+  if (day && day < s.day) return absenceContext(s, day);
+}
+export function absenceContext(s: Save, when: '今天' | '昨天' | number) {
+  const outcome = missedMeeting(s, typeof when === 'number' ? when : s.day - Number(when === '昨天'));
+  if (!outcome) return;
+  const time =
+    typeof when === 'number'
+      ? '第' + when + '天' + outcome.time.replace(/^今天?/, '')
+      : when === '昨天'
+        ? outcome.time.replace(/^今/, '昨')
+        : outcome.time;
+  return {
+    已过期的会面: [time, outcome.place, outcome.activity].filter(Boolean),
+    事实: '约好的时候两人没碰上，角色也没收到留言。约定已经过去，不能当作还要赴约。',
+    分寸: '不知道对方去了哪里。不编造缺席理由、等候经历或谁该负责。按自己的性格反应，可以不在意、调侃、失望或直接问，不要指责或用内疚施压。继续过自己的日子。',
+  };
 }
 
 /** Only regular opening hours can guide a blank morning. A player's

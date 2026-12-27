@@ -3,7 +3,14 @@ import { list, type Model, type Task } from './model.ts';
 import { inVoice } from './reference.ts';
 import { observeDraft } from './context.ts';
 import { composeScene, type Proposal, type Draft } from './composition.ts';
-import { opensAt, todaysMeeting, meetingContext, laterToday } from './meetings.ts';
+import {
+  opensAt,
+  todaysMeeting,
+  meetingContext,
+  laterToday,
+  absenceContext,
+  askedAbsence,
+} from './meetings.ts';
 import { closedRoute } from './calendar.ts';
 import { addressedGuest, guestScene } from './cast.ts';
 import { soloHistory, wantsReply, localReplyIssue } from './solitude.ts';
@@ -259,6 +266,7 @@ async function shortScene(
       物件去向: leaveProps ? undefined : current.物件去向,
       现场已经改变: leaveProps ? undefined : effectContext(s, c),
       今天的会面: openDay ? meetingContext(s) : undefined,
+      昨日约定的结果: ['advance', 'continue'].includes(c.kind) ? absenceContext(s, '昨天') : undefined,
       今天稍后: laterToday(s, c),
       今天打算: openDay ? s.plan.intent : undefined,
       她的安排: current.她曾说过的安排只作意向.filter((x) => !containsTopic(resting, x.她的原话)),
@@ -504,6 +512,7 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
               ? '两人已分开，只能用世界内合理的远程渠道或写玩家一侧所见，不得有面对面动作'
               : '双方在同一场景',
             早前进展: exit ? undefined : past,
+            所问那天的约定: !exit && c.kind === 'talk' ? askedAbsence(s, c.text) : undefined,
             已改变愿望处境的原文: turningPoints(s)
               .slice(-3)
               .map((t) => [t.day, t.quote]),
@@ -1479,6 +1488,7 @@ async function writeScene(
                     ? {
                         换日: '这是隔夜后的第一幕。上一次对话已经结束。一起经历过的事可以影响今天的决定，但不能假定人们仍然待在那里或手中还拿着昨天的东西。演出新发生的事。',
                         今天的会面: !s.remote ? meetingContext(s) : undefined,
+                        昨日约定的结果: absenceContext(s, '昨天'),
                       }
                     : {}),
                 },
