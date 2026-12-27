@@ -61,3 +61,11 @@ test('the cinema stop-and-pause variants are the same soft note, including six s
   ])
     assert.deepEqual(gestures(20, action), []);
 });
+test('a new encounter after a wish has its own referent and does not replay the finished one', () => {
+  const { s, choice } = replay(12);
+  s.day++;
+  s.location = frame(12).location;
+  const plan = sceneTask(s, choice).task;
+  assert.match(String(plan.instruction), /另一次|另一件/);
+  assert.doesNotMatch(JSON.stringify(plan.data), /跟林姐换了天学车假/);
+});
