@@ -301,11 +301,27 @@ dialog.playback {
   flex-direction: column;
   gap: 14px;
 }
+/* The dialogue's own box follows its contents (including expansion and
+   suggestions). Keep the fixed gradient solely behind the top controls. */
+.reader:has(.reading) .story-stage .shade {
+  background: linear-gradient(#071b39bb, #071b3930 12%, transparent 23%);
+}
+.reader:has(.reading):not(.art-only) .stage.story-stage .cutout {
+  height: 92%;
+  mask-image: linear-gradient(black 89%, transparent 100%);
+}
 .reading::before {
   content: '';
   position: absolute;
-  inset: -15vh calc((100% - 100vw) / 2) 0;
-  background: linear-gradient(to bottom, transparent, #0615278f 35%, #071329cc 100%);
+  --fade: clamp(76px, 14dvh, 180px);
+  inset: calc(-1 * var(--fade)) calc((100% - 100vw) / 2) 0;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    #07162e50 calc(var(--fade) * 0.48),
+    #07162ecc var(--fade),
+    #071329f7 100%
+  );
   pointer-events: none;
   z-index: -1;
 }
@@ -738,6 +754,9 @@ dialog.playback {
     top: 10%;
     height: 82%;
     left: 50%;
+  }
+  .reader:has(.reading):not(.art-only) .stage.story-stage .cutout {
+    height: 78%;
   }
   .stage.story-stage .cameo {
     top: 11%;
