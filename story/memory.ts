@@ -370,7 +370,7 @@ export function chapterSources(s: Save, chapter: Chapter) {
   return {
     final,
     source,
-    bond: readBond(visible, chapter.bond),
+    bond: readBond(visible, chapter.bond, s),
     echo: visible.some((t) => says(t, chapter.echo)) ? chapter.echo : '',
   };
 }

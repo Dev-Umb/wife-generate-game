@@ -1057,7 +1057,7 @@ export async function conclude(model: Model, s: Save, signal?: AbortSignal): Pro
   const final = turns.at(-1)!.scene;
   const earlier = callbacks(s, turns);
   const week = history(s);
-  const moments = relationshipChoices(turns);
+  const moments = relationshipChoices(s, turns);
   type Ending = Omit<Chapter, 'week' | 'bond' | keyof Sequel> & { bond?: { first: string; last: string } };
   const close =
     '为刚刚真实发生的这一章写尾声。按证据总结她的目标落在何处，允许失败、折中、放下，绝不虚构圆满、共同出席或玩家承诺。给余韵，不做预告片。';

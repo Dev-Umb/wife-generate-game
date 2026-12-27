@@ -1,4 +1,6 @@
-import type { Chapter, Turn } from './types.ts';
+import { calledGuest } from './reference.ts';
+import { castName } from './voices.ts';
+import type { Chapter, Save, Turn } from './types.ts';
 
 /** A coda shows what changed through the character's own words or a
  * witnessed gesture. The model can select moments, never write a verdict
@@ -12,8 +14,20 @@ function moment(t: Turn) {
   return '';
 }
 
-export function relationshipChoices(turns: Turn[]) {
-  const choices = turns.filter((t) => moment(t));
+/** A line containing 你 may be addressed to someone else at the table.
+ * Keep mentions of a guest. Skip a clear vocative or an exchange staged
+ * solely between the speaker and a guest, without a player prompt. */
+function concernsPlayer(s: Save, t: Turn) {
+  const { action, line } = t.scene;
+  if (calledGuest(s, line)) return false;
+  if (t.remote || t.text || /你|您/.test(action)) return true;
+  const player = s.seed.player;
+  if (player && player !== '我' && (action.includes(player) || line.startsWith(player))) return true;
+  return !s.book.cast.map(castName).some((name) => name && name !== player && action.includes(name));
+}
+
+export function relationshipChoices(s: Save, turns: Turn[]) {
+  const choices = turns.filter((t) => moment(t) && concernsPlayer(s, t));
   return choices.length <= 24 ? choices : [...choices.slice(0, 5), ...choices.slice(-19)];
 }
 export const relationshipData = (choices: Turn[]) => choices.map((t, i) => [String(i + 1), t.day, moment(t)]);
@@ -36,9 +50,12 @@ export function chooseBond(choices: Turn[], selection?: { first: string; last: s
 
 /** The caption is not independent evidence. Rebuild it from the visible
  * sources, in order, to reject edits, omissions and cross-week references. */
-export function readBond(visible: Turn[], bond?: Chapter['bond']) {
+export function readBond(visible: Turn[], bond?: Chapter['bond'], s?: Save) {
   if (!bond) return;
   const turns = visible.filter((t) => bond.source.includes(t.id));
+  // Old archives keep their original sources. Reassess the addressee
+  // when displaying or recalling a caption, not during format validation.
+  if (s && !turns.every((t) => concernsPlayer(s, t))) return;
   const current = pair(turns);
   if (
     current &&

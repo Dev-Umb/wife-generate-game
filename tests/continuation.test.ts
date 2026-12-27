@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { archiveText, restoreArchive } from '../services/archive.ts';
 import { forkAt } from '../services/novelStore.ts';
-import { openingWish } from '../story/director.ts';
+import { openingWish, conclude } from '../story/director.ts';
+import { chapterSources } from '../story/memory.ts';
 import { fake } from './fixtures.ts';
 
 const story = readFileSync(
@@ -81,4 +82,25 @@ test('a repeated optional extension cannot invalidate an otherwise playable wish
   team.splitDirection = true;
   assert.equal((await openingWish(team, s)).nextGoal, s.chapters[0].nextGoal);
   assert.equal(team.requests.length, 2);
+});
+test('breakfast with a third person cannot appear as a change between the two protagonists', async () => {
+  const s = closed();
+  const original = s.chapters.pop()!;
+  const team = fake(({ name }) =>
+    name === 'chapter' ? { ...original, bond: { first: '1', last: '4' } } : undefined
+  );
+  const result = await conclude(team, s);
+  const data = team.requests.find((t) => t.name === 'chapter')!.data as {
+    两人相处的原文按编号和日期排列: string[][];
+  };
+  const moments = JSON.stringify(data.两人相处的原文按编号和日期排列);
+  assert.doesNotMatch(moments, /教我一手|学唱老歌/);
+  assert.match(moments, /直接坐我对面/);
+  assert.match(moments, /老孔刚走/);
+  assert.deepEqual(result.bond, original.bond);
+  const third = s.turns[13];
+  const stale = { ...original, bond: { text: '「' + third.scene.line + '」', source: [third.id] } };
+  s.chapters.push(stale);
+  const old = restoreArchive(archiveText(s));
+  assert.equal(chapterSources(old, old.chapters[0]).bond, undefined);
 });
