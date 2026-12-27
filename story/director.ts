@@ -155,8 +155,27 @@ playerRole 和大纲里的“我”指玩家，job、种族和愿望属于主角
       past: book.past,
       interests: book.interests || '',
     };
-    const issue = await limitsIssue(model, seed, book, Object.values(editable), signal);
-    if (!issue) break;
+    const check: { replacement?: string } | undefined = book.secret ? {} : undefined;
+    const issue = await limitsIssue(
+      model,
+      seed,
+      book,
+      Object.values(editable),
+      signal,
+      undefined,
+      undefined,
+      check
+    );
+    if (!issue) {
+      // The same editorial pass can suggest a private-history repair,
+      // never a rewrite of the player's premise. Check the replacement
+      // against world and consent constraints without recursing.
+      if (check?.replacement) {
+        const blocked = await limitsIssue(model, seed, book, [check.replacement], signal);
+        book.secret = blocked ? '' : check.replacement;
+      }
+      break;
+    }
     if (i === 2) throw new FormatError('初遇不符合世界设定，请重新生成。' + issue);
     const replacement = await generate<typeof editable>(
       model,

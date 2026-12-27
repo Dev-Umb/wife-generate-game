@@ -95,10 +95,13 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
   const match = (text: string) => norm(text).includes(norm(phrase));
   const current = lastTurn(s);
   const from = React.useMemo(() => replaySources(s), [s]);
-  const inspiration = React.useMemo(
-    () =>
-      new Map((unlocked && tab === 'character' ? availableMemories(s).entries : []).map((e) => [e.id, e])),
+  const memories = React.useMemo(
+    () => (unlocked && tab === 'character' ? availableMemories(s) : undefined),
     [s, unlocked, tab]
+  );
+  const inspiration = React.useMemo(
+    () => new Map((memories?.entries ?? []).map((e) => [e.id, e])),
+    [memories]
   );
   const read = current.context?.window;
   const used = new Set(current.recalled);
@@ -351,8 +354,13 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
                 </p>
               )}
               {entries.map((e) => {
+                const correction =
+                  e.id === 'origin' && memories?.originSupersededBy
+                    ? s.turns.find((t) => t.id === memories.originSupersededBy)
+                    : undefined;
                 const basis = e.inspiredBy ? inspiration.get(e.inspiredBy) : undefined;
                 const off =
+                  !!correction ||
                   e.suppressed ||
                   (!!e.inspiredBy && !basis) ||
                   !!e.supersededBy ||
@@ -371,7 +379,7 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
                         {e.day ? '第 ' + pad(e.day) + ' 日' : '相遇以前'}　
                         {e.id.startsWith('day:') ? '日记索引' : e.id.startsWith('scene:') ? '片段' : ''}
                         {used.has(e.id) && <b>本幕调取{path && ' · ' + paths[path]}</b>}
-                        {off && <b>{e.supersededBy ? '已更正' : '已停用'}</b>}
+                        {off && <b>{e.supersededBy || correction ? '已更正' : '已停用'}</b>}
                         {e.pinned && <Pin />}
                       </small>
                       <strong>{e.title}</strong>
@@ -380,6 +388,12 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
                     {e.id === active && (
                       <div className="original">
                         {turning && <small>影响后来的一幕　{turning.scene.title}</small>}
+                        {correction && (
+                          <small>
+                            第 {correction.day} 日的「{correction.scene.title}
+                            」已改变这件事。相遇前的原文只供回看。
+                          </small>
+                        )}
                         <p>{episodeText(s, e)}</p>
                         {basis && !off && (
                           <details>

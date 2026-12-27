@@ -14,45 +14,9 @@ import { exchangeFor } from './exchanges.ts';
 import { questionFocus } from './questions.ts';
 import { readBond } from './relationship.ts';
 
-/** Partial cues reactivate whole episodes. Private player notes never participate in retrieval. */
-export const norm = (s: string) =>
-  s
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, '');
-const stop = new Set(
-  '那个 这个 今天 昨天 明天 我们 你们 他们 还是 时候 知道 这里 一个 一下 什么 看着 想要 不是 好的 然后 现在 刚才 之前'.split(
-    ' '
-  )
-);
-/** "点盏灯" and "装一盏灯" share a concrete object even when the
- * verbs and the scene's index phrase are different. Specific classifiers
- * also link long compounds like 一枚胸针 without matching every “一个”. */
-export function countedObjects(text: string) {
-  const terms = text.matchAll(
-    /(?:[盏枚柄朵幢匹辆颗]|(?<=[一两二三四五六七八九十几那这每\d])[把张件只双支座盒串副碗块本段顶封条瓶杯片首幅架根场])[\p{Script=Han}]/gu
-  );
-  return new Set(
-    [...terms].map((m) => m[0]).filter((x) => !/[了是在那这的着给到你他她我人去下最大小时事样]$/.test(x))
-  );
-}
-export function grams(input: string, size = 2) {
-  const out = new Set<string>();
-  for (const w of input
-    .toLowerCase()
-    .normalize('NFKC')
-    .match(/[\p{Script=Han}]+|[\p{L}\p{N}]+/gu) ?? []) {
-    if (!/\p{Script=Han}/u.test(w)) {
-      if (w.length > 1) out.add(w);
-      continue;
-    }
-    for (let i = 0; i <= w.length - size; i++) {
-      const key = w.slice(i, i + size);
-      if (!stop.has(key)) out.add(key);
-    }
-  }
-  return out;
-}
+import { grams, norm, stop, statements, countedObjects } from './words.ts';
+export { grams, norm, statements, countedObjects, alternatePast } from './words.ts';
+import { originUpdate } from './origin.ts';
 export function original(t: Turn) {
   return [
     `第${t.day}日·${timeOf(t.period)} / ` +
@@ -71,26 +35,6 @@ export function episodeText(s: Save, ep: Episode) {
     .filter((t) => ids.has(t.id))
     .map(original)
     .join('\n\n');
-}
-// A past that could have happened is a subject of conversation, not
-// an event or a new biography. Leave real conditional plans intact.
-export function alternatePast(text: string) {
-  return /(?:^|[“「『"，,。！\n：: ])(?:[你我]说[，,]?|那|试想一下[，,]?)?(?:(?:要是|要不是|倘若|若是|假如|假设|如果|万一)(?:当时|那天|那年|那晚|那次|那时候|当初|当年|昨天|从前|那会儿|第[一二三四五六七八九十\d]+天)|(?:当时|当初|那年|那天|当年)(?:要是|假如|假设|如果|若是)|(?:做个白日梦|假设|想象一下|设想一下).{0,40}(?:当时|当初|当年|那年|[没过了]))/.test(
-    text
-  );
-}
-
-// Keep assertions from mixed utterances, e.g. "My brother named her X.
-// Have you ever ...?" A question by itself cannot add a fact or a promise.
-export function statements(text: string) {
-  return (text.match(/[^。！？?!\n]+[。！？?!\n]?/g) ?? [])
-    .map((t) => t.trim())
-    .filter(
-      (t) =>
-        t &&
-        !alternatePast(t) &&
-        !/[？?]$|(?:记得吗|叫什么|谁画|什么名字|行吗|好吗|对吗|是吗|可不可以|要不要)[。！]*$/.test(t)
-    );
 }
 /** Preserve the player's exact spacing and punctuation in contiguous statements.
  * Keep a line break between disjoint excerpts where a question was omitted. */
@@ -284,9 +228,15 @@ export function validInspiration(e: Episode, previous: ReadonlyMap<string, Episo
  * stale or partial list of references is not a shorter valid episode. */
 export function availableMemories(s: Save, purpose: 'actor' | 'shared' | 'diary' = 'actor') {
   const hidden = hiddenSources(s);
+  const origin = s.episodes.find(
+    (e) => e.id === 'origin' && e.owner === 'character' && !e.suppressed && !e.supersededBy
+  );
+  const { supersededBy, update } =
+    origin && purpose !== 'shared' ? originUpdate(s, hidden, origin.body ?? '') : {};
   const turns = new Map(s.turns.map((t, i) => [t.id, { t, i }]));
   const valid = new Map<string, Episode>();
   const allowed = (e: Episode): e is Readable => {
+    if (e.id === 'origin' && supersededBy) return false;
     if (e.owner === 'player' || e.suppressed || e.supersededBy || e.notedAt || e.day > s.day) return false;
     if (!validInspiration(e, valid)) return false;
     if (!e.source.length)
@@ -314,15 +264,18 @@ export function availableMemories(s: Save, purpose: 'actor' | 'shared' | 'diary'
   function resolve(id: string, via: Recalled['via'] = 'index'): Recalled | undefined {
     const ep = index.get(id);
     if (!ep) return;
+    const newer = ep.id === 'origin' ? update : undefined;
     return {
       id,
       via,
-      sources: [...ep.source],
+      sources: newer ? [newer.id] : [...ep.source],
       owner: ep.owner,
       day: ep.day,
       title: ep.title,
       cues: ep.cues,
-      original: ep.body ?? ep.source.map((k) => original(turns.get(k)!.t)).join('\n\n'),
+      original: newer
+        ? ep.body + '\n第' + newer.day + '日更新，以正文为准「' + newer.quote + '」'
+        : (ep.body ?? ep.source.map((k) => original(turns.get(k)!.t)).join('\n\n')),
     };
   }
   function impression(ep: Episode) {
@@ -338,7 +291,7 @@ export function availableMemories(s: Save, purpose: 'actor' | 'shared' | 'diary'
     )
       return idea;
   }
-  return { entries, hidden, resolve, impression };
+  return { entries, hidden, resolve, impression, originSupersededBy: supersededBy };
 }
 
 /** Only IDs survive a selection step. Never reuse selected text, even if
@@ -453,7 +406,7 @@ export function recall(
   budget = 3000,
   accept?: (ep: Episode, text: string) => boolean
 ): Recalled[] {
-  const { entries, hidden: banned } = availableMemories(s);
+  const { entries, hidden: banned, resolve } = availableMemories(s);
   const seen = new Set(recent.map((t) => t.id));
   const pool = entries.filter((e) => e.pinned || !e.source.length || !e.source.every((id) => seen.has(id)));
   if (!pool.length) return [];
@@ -474,13 +427,14 @@ export function recall(
   const pair = query ? exchangeFor(s, banned, query, requested) : undefined;
   const linked = (e: Episode) => (pair && e.id === 'scene:' + pair.disclosure.id ? pair : undefined);
   const sourceIds = (e: Episode) => {
+    if (e.id === 'origin') return resolve(e.id)?.sources ?? [];
     const relation = linked(e);
     return relation ? [relation.topic.id, ...e.source] : e.source;
   };
   const raw = new Map(s.turns.filter((t) => !banned.has(t.id)).map((t) => [t.id, original(t)]));
   const texts = pool.map(
     (e) =>
-      e.body ??
+      (e.id === 'origin' ? resolve(e.id)?.original : e.body) ??
       sourceIds(e)
         .map((id) => raw.get(id))
         .filter(Boolean)

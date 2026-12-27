@@ -1,3 +1,4 @@
+import { handback, unreal } from './origin.ts';
 import { grams, hiddenSources, norm, statements } from './memory.ts';
 import { carried } from './inventory.ts';
 import type { Model } from './model.ts';
@@ -7,8 +8,6 @@ import type { Save, Command, Scene, Turn } from './types.ts';
 // does not prove it was destroyed. The decision still needs two excerpts.
 const transfer =
   /(?:丢|扔|卖|毁|撕|烧|删|拆|摔)(?:掉|光|碎|毁|尽)|(?:寄|交|送|退|卖|还)(?:出|还|给|回)|还了(?!解)|(?:吃|喝|用|耗)(?:光|完|尽)|(?:扔|丢|抛|投入|投进|塞进|放进|倒进).{0,18}(?:垃圾|废纸|下水道|回收箱)|归还|退回|遗失|销毁|用尽|丢失|转赠|烧成灰|被.{0,6}(?:偷走|带走|收走|卷走|没收)/;
-const unreal =
-  /要是|如果|万一|假如|尚未|没有|还没|别再|别.{0,4}(?:交|送|还|吃|扔|喝|撕|丢|寄|删|卖)|不(?:能|该|要|会|许|准|可|想|肯|舍得|打算)|没能|没[交送还吃扔喝撕丢寄删卖]|想要|打算|等到|舍不得|差点|我会|要不|准备|会不会|明天|下次|记得|建议|之前/;
 const recovery =
   /捡回|找回|取回|拿回|赎回|归还|退回|送回|还给|还来|交还|失而复得|捞出|捡起|退还|补发|重买|新买|重新(?:拿|买|找|取|做|印)|从.{0,10}(?:拾起|捡出|翻出)/;
 const incidental =
@@ -20,38 +19,6 @@ function proposed(sentence: string, index: number) {
   return /(?:(?<![梦理幻感])想(?!了想|好|通|起|到|明白)|考虑|打算|恨不得|正要|不忍|舍不得|差一点)(?:要|过|过要)?(?:亲自|亲手|立刻|直接|偷偷|干脆)?(?:[把将][^，,；。！?？]{1,16})?$/.test(
     sentence.slice(0, index)
   );
-}
-
-// “钥匙还你。” can close a loan even if the item is set down
-// between the two of them. Pair the utterance with the visible action.
-// This is evidence for the writer, not an item spawned in the backpack.
-function handback(t: Turn) {
-  if (t.remote || !/还(?:给)?你/.test(t.scene.line)) return;
-  for (const words of statements(t.scene.line)) {
-    const name = words.match(/^([^。！？?，,]{1,18}?)还(?:给)?你(?:了)?[。！!]?$/u)?.[1];
-    if (
-      !name ||
-      unreal.test(words) ||
-      /明早|明晚|改天|回头|过会|晚点|迟点|以后|再还|先不|还没|等|想|能|会|[了再]就/.test(words)
-    )
-      continue;
-    const object = name.replace(/^(?:我|把|将|这|那|你的|借的|先|就)+/, '');
-    if (!object) continue;
-    const terms = grams(object);
-    // A colloquial noun can add 子 to the head of a longer compound.
-    // Only use that shorter stem inside this same witnessed gesture.
-    const stem = object.length === 2 && object.endsWith('子') ? object[0] : object;
-    const gesture = statements(t.scene.action)
-      .flatMap((v) => v.split(/[，,；;]/))
-      .find(
-        (x) =>
-          !unreal.test(x) &&
-          !/要把|收回|拿回|没接|没收|退回|别过|藏回/.test(x) &&
-          /[递交搁摆放顿塞推拍摊送还][了回在上到下给进入来向过]/.test(x) &&
-          (x.includes(stem) || [...terms].some((w) => x.includes(w)))
-      );
-    if (gesture) return { words, gesture, object, stem };
-  }
 }
 
 /** Keep dated evidence beside the starting relationship. Do not delete

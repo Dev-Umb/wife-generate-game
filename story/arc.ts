@@ -305,7 +305,7 @@ export function agencyContext(s: Save, c: Command) {
   const pivots = turningPoints(s);
   const closed = !!departures(c.text).length;
   const latest = visibleTurns(s).at(-1);
-  const origin = availableMemories(s, 'diary').entries.find((e) => e.id === 'origin');
+  const origin = availableMemories(s, 'diary').resolve('origin');
   const prior = c.kind === 'continue' ? formerChapters(s).at(-1) : undefined;
   const last = pivots.at(-1);
   const missed = s.day - (last?.day ?? s.day - dayOf(s.day) + 1);
@@ -330,7 +330,7 @@ export function agencyContext(s: Save, c: Command) {
       c.kind !== 'continue' && last?.day !== s.day && !closed ? activePlan(s, resting) : undefined,
     需要亲自做到: s.criterion?.goal === s.goal ? s.criterion.necessary : undefined,
     顾虑: !closed ? currentConflict(s) || undefined : undefined,
-    她心里才知道的事只作动机不必说出: s.day <= 7 ? origin?.body : undefined,
+    她心里才知道的事只作动机不必说出: s.day <= 7 ? origin?.original : undefined,
     已改变局面的原文: pivots.slice(-4).map((t) => [t.day, t.quote]),
     分步进展: progressContext(sequence(s)),
     不能把打算当成过去的事实:
