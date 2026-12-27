@@ -15,6 +15,7 @@ import {
 import type { Emotion, Expressions } from '../story/types.ts';
 import type { Study } from '../services/setupDraft.ts';
 import { Field, Panel, SettingsButton, Tabs, useGame } from './ui.tsx';
+import { ExpressionBatch, slots } from './ExpressionBatch.tsx';
 
 export interface ArtworkProps {
   portrait: string;
@@ -56,9 +57,10 @@ export function Artwork(props: ArtworkProps) {
     props.outfit?.portrait && (kind === 'scene' || (todayOnly && !!slot)) ? props.outfit.portrait : '';
   const reference = dayReference || portrait;
   const guideLabel = dayReference ? '这次参考当日造型' : '这次参考常驻立绘';
-  const [guide, setGuide] = useState(false);
+  const [batch, openBatch] = useState(false);
+  const [guide, setGuide] = useState('');
   const eligible = canGuide(art, kind, reference) && (kind === 'scene' || todayOnly || !!slot);
-  const guided = eligible && guide;
+  const guided = eligible && guide === reference;
   const [images, change] = useState<Record<string, string>>({
     portrait,
     background,
@@ -107,7 +109,6 @@ export function Artwork(props: ArtworkProps) {
   };
   const render = () =>
     run('绘制' + labels[kind] + '…', async (signal) => {
-      setGuide(false);
       const result = await checkedImage(
         await illustrate(art, kind, prompt, signal, guided ? reference : undefined)
       );
@@ -125,6 +126,22 @@ export function Artwork(props: ArtworkProps) {
   const options = scene
     ? { portrait: '角色立绘', background: '此地背景', scene: '本幕插画' }
     : { portrait: '角色立绘', background: '故事背景' };
+  const batchAvailable = kind === 'portrait' && !todayOnly && canGuide(art, 'portrait', portrait);
+  if (batch && batchAvailable)
+    return (
+      <ExpressionBatch
+        base={portrait}
+        images={images}
+        saved={{ ...(portrait === artist ? artistFaces : {}), ...props.faces }}
+        promptFor={(face) => promptFor('portrait', face, false)}
+        preview={(face, data) => change((old) => ({ ...old, [face]: data }))}
+        adopt={async (face, data, signal) => {
+          await props.apply('portrait', data, signal, face, false);
+          if (study?.face === face) remember?.();
+        }}
+        back={() => openBatch(false)}
+      />
+    );
   return (
     <Panel
       title={item ? '绘制「' + item.label + '」' : '画室'}
@@ -162,7 +179,6 @@ export function Artwork(props: ArtworkProps) {
           label="画布"
           selected={kind as keyof typeof options}
           choose={(k) => {
-            setGuide(false);
             toKind(k);
             setPrompt(
               study?.kind === k && (k !== 'portrait' || (study.face || '') === slot)
@@ -184,7 +200,7 @@ export function Artwork(props: ArtworkProps) {
                 checked={daily}
                 onChange={(e) => {
                   const value = e.target.checked;
-                  setGuide(false);
+                  setGuide('');
                   setDaily(value);
                   pickSlot('');
                   setPrompt(promptFor('portrait', '', value));
@@ -200,7 +216,6 @@ export function Artwork(props: ArtworkProps) {
                 value={slot}
                 onChange={(e) => {
                   const face = e.target.value as Emotion | '';
-                  setGuide(false);
                   pickSlot(face);
                   setPrompt(
                     study?.kind === 'portrait' && (study.face || '') === face
@@ -219,6 +234,11 @@ export function Artwork(props: ArtworkProps) {
                 ))}
               </select>
             </label>
+          )}
+          {batchAvailable && (
+            <button className="bare expression-open" onClick={() => openBatch(true)}>
+              {slots.some((face) => !images[face]) ? '生成缺少的表情' : '查看全部表情'}
+            </button>
           )}
           <Field label="发给绘图模型的全部描述" value={prompt} set={setPrompt} rows={7} max={3000} />
           {kind === 'background' && props.backgroundNote && <p className="hint">{props.backgroundNote}</p>}
@@ -244,7 +264,7 @@ export function Artwork(props: ArtworkProps) {
                 type="checkbox"
                 aria-label={guideLabel}
                 checked={guided}
-                onChange={(e) => setGuide(e.target.checked)}
+                onChange={(e) => setGuide(e.target.checked ? reference : '')}
               />
             </label>
           )}

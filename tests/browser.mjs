@@ -483,13 +483,14 @@ try {
   await click('发图生成角色立绘');
   await idle();
   await page.locator('.easel img[src^="data:image/"]').waitFor();
-  assert.ok(!(await guide.isChecked()));
+  assert.ok(await guide.isChecked());
+  await guide.uncheck();
   await click('生成角色立绘');
   await idle();
   assert.deepEqual(sketches, [true, false]);
   await guide.check();
   await expression.selectOption('glad');
-  assert.ok(!(await guide.isChecked()));
+  assert.ok(await guide.isChecked());
   await page.getByLabel('本地图片').setInputFiles(path.resolve('public/art/artist.png'));
   await page.locator('.easel img[src^="data:image/"]').waitFor();
   await click('采用「开心」立绘');
@@ -1032,6 +1033,8 @@ try {
   assert.equal(await purchase.getByRole('button', { name: '取消约定' }).count(), 1);
   assert.equal(requested.length, callsBeforeImport);
   await readingChecks({ page, origin, click, free, screenshot, dialog });
+  const { artworkChecks } = await import('./artwork.mjs');
+  await artworkChecks({ page, origin, click, free, idle, dialog, screenshot, db });
   await page.goto(origin);
   await click('新的故事');
   await click('生成设定');
