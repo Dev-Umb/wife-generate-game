@@ -18,6 +18,8 @@ const ctx = await browser.newContext({
 });
 const origin = 'http://127.0.0.1:3000';
 const sketches = [];
+const privateOpening = '我从没跟她说过那张船票。TIDE-681';
+const disclosedOpening = [];
 const greetings = [];
 const requested = [],
   errors = [];
@@ -55,6 +57,8 @@ const loadedStoryModules = new Set();
 await ctx.route('**/*', async (route) => {
   const req = route.request(),
     url = new URL(req.url());
+  if (req.postData()?.includes('TIDE-681') || url.href.includes('TIDE-681'))
+    disclosedOpening.push(url.pathname);
   if (url.origin === origin) {
     const storyChunk = url.pathname.match(/^\/assets\/(engine|director)-[\w-]+\.js$/);
     if (storyChunk) loadedStoryModules.add(storyChunk[1]);
@@ -390,6 +394,8 @@ try {
   await click('人物');
   await page.getByLabel('旁白中的角色称呼').selectOption('她');
   await page.getByLabel('工作以外的生活').fill('下雨天喜欢和邻居比跳格子。');
+  const openingNote = page.getByLabel('只有我知道', { exact: true });
+  await openingNote.fill(privateOpening);
   await click('世界');
   await page.getByLabel('其他地点').fill('老礼堂\n东侧门厅\n斜坡上的菜场');
   mode = 'world-fail';
@@ -429,6 +435,8 @@ try {
   const firstPortrait = await page.locator('.preview img').getAttribute('src');
   await goal.fill(editedGoal);
   await click('返回设定');
+  await click('人物');
+  assert.equal(await openingNote.inputValue(), privateOpening);
   await click('返回成稿');
   assert.equal(await goal.inputValue(), editedGoal);
   assert.equal(requested.length, beforeReload);
@@ -442,12 +450,18 @@ try {
   await click('全部留白');
   await draftSaved();
   assert.equal(await page.getByLabel('你的称呼').inputValue(), '');
+  await click('人物');
+  assert.equal(await openingNote.inputValue(), '');
   assert.equal(await page.locator('.preview img').count(), 0);
   await page.reload();
   await click('我的书架');
   await click('继续创作「未命名的故事」');
   await click('恢复刚才的内容');
   assert.equal(await page.getByLabel('你的称呼').inputValue(), '夏初');
+  await click('人物');
+  assert.equal(await openingNote.inputValue(), privateOpening);
+  await openingNote.fill(privateOpening + '。');
+  await screenshot('opening-note');
   await click('返回成稿');
   assert.equal(await goal.inputValue(), editedGoal);
   assert.equal(await page.getByLabel('篇名').inputValue(), '在这里等我');
@@ -467,6 +481,16 @@ try {
   await click('重试这一步');
   await free().waitFor();
   const [firstBook] = await db();
+  const expectPrivateOpening = (s) => {
+    const privateNotes = s.episodes.filter((e) => e.owner === 'player' && e.body === privateOpening + '。');
+    assert.equal(privateNotes.length, 1);
+    assert.equal(privateNotes[0].notedAt, s.turns[0].id);
+    assert.doesNotMatch(
+      JSON.stringify({ ...s, episodes: s.episodes.filter((e) => e.owner !== 'player') }),
+      /TIDE-681/
+    );
+  };
+  expectPrivateOpening(firstBook);
   assert.ok(loadedStoryModules.has('engine'));
   assert.equal(firstBook.seed.reference, '她');
   assert.equal(firstBook.background, '');
@@ -607,6 +631,7 @@ try {
   assert.equal(before.book.interests, '下雨天喜欢和邻居比跳格子。');
   await click('手账');
   await click('我的手记');
+  await page.locator('.index').filter({ hasText: 'TIDE-681' }).waitFor();
   const note = '只有玩家能看到的 MINK-719-X';
   await page.getByLabel('只给自己看的话').fill(note);
   await click('记一笔');
@@ -802,7 +827,10 @@ try {
   assert.equal(restored.find((s) => s.id !== before.id).parent, before.id);
   assert.equal(requested.length, prior);
   assert.equal(restored[0].turns.length, restored[1].turns.length);
-  assert.equal(restored[0].episodes.find((e) => e.owner === 'player').body, note);
+  for (const saved of restored) {
+    expectPrivateOpening(saved);
+    assert.ok(saved.episodes.some((e) => e.owner === 'player' && e.body === note));
+  }
   await click('手账');
   await b('从这里分支').first().click();
   await screenshot('before-fork');
@@ -817,13 +845,15 @@ try {
   assert.equal(prefix.items.length, 0);
   assert.equal(prefix.chapters.length, 0);
   assert.equal(prefix.threads.length, 0);
-  assert.equal(prefix.episodes.find((e) => e.owner === 'player').body, note);
+  expectPrivateOpening(prefix);
+  assert.ok(prefix.episodes.some((e) => e.owner === 'player' && e.body === note));
   assert.equal(requested.length, prior);
   await click('故事菜单');
   await click('打开书架');
   await page.locator('.book-row').filter({ hasText: 'DAY 08' }).first().locator('.volume').click();
   await readDay(8);
   assert.ok(!JSON.stringify(requested).includes('MINK'));
+  assert.deepEqual(disclosedOpening, []);
   await click('故事菜单');
   await click('打开书架');
   await click('翻开实玩存档');

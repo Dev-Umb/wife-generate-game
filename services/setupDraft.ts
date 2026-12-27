@@ -2,6 +2,8 @@ import { newId, type Book, type Emotion, type Expressions, type Seed } from '../
 
 export interface Manuscript {
   seed: Seed;
+  /** For the reader's notebook only. Never part of a seed or art brief. */
+  openingNote?: string;
   book: Book | null;
   generated?: Book;
   /** A retained proof while the seed editor is open. */

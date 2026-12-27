@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { archiveText, restoreArchive } from '../services/archive.ts';
+import { forkAt, playerNote } from '../services/novelStore.ts';
+import { publicTranscript } from '../novel/Journal.tsx';
+import { availableMemories, recall, visibleTurns } from '../story/memory.ts';
 import { play } from '../story/engine.ts';
 import { command } from '../story/types.ts';
 import { fake, fresh, uniqueScene } from './fixtures.ts';
@@ -61,4 +64,19 @@ test('expressions are scoped to a portrait and never bleed onto a custom charact
   assert.equal(expressionFor('my-portrait', undefined, 'glad'), 'my-portrait');
   assert.equal(expressionFor('my-portrait', { shy: 'from-sketchbook' }, 'shy'), 'from-sketchbook');
   assert.equal(expressionFor('my-portrait', { shy: 'from-sketchbook' }, 'calm'), 'my-portrait');
+});
+test('an opening note stays in the notebook through a fork, never in either transcript or recall', async () => {
+  const s = await play(fresh(), command('begin'), fake());
+  const body = '锈花怀表每天慢七分钟。CLOVER-927';
+  s.episodes.push(playerNote(s, body));
+  const actor = fake((t) => (t.name === 'scene' ? uniqueScene(3) : undefined));
+  const next = await play(restoreArchive(archiveText(s)), command('talk', '我带了一块怀表。'), actor);
+  const beforeReveal = forkAt(next, next.turns[0].id);
+  assert.equal(beforeReveal.episodes.filter((e) => e.owner === 'player' && e.body === body).length, 1);
+  assert.equal(visibleTurns(beforeReveal).length, 1);
+  assert.doesNotMatch(JSON.stringify(actor.requests), /CLOVER-927|慢七分钟/);
+  assert.doesNotMatch(publicTranscript(next), /CLOVER-927|慢七分钟/);
+  assert.doesNotMatch(publicTranscript(next, true), /CLOVER-927|慢七分钟/);
+  assert.doesNotMatch(JSON.stringify(availableMemories(beforeReveal).entries), /CLOVER-927|慢七分钟/);
+  assert.doesNotMatch(JSON.stringify(recall(next, body, [])), /CLOVER-927|慢七分钟/);
 });

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { BookLock, Download, EyeOff, GitBranch, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react';
-import { forkAt } from '../services/novelStore.ts';
+import { forkAt, playerNote } from '../services/novelStore.ts';
 import {
   availableMemories,
   episodeText,
@@ -12,7 +12,7 @@ import {
   chapterSources,
   replaySources,
 } from '../story/memory.ts';
-import { lastTurn, newId, timeOf, type Episode, type Save, type Turn } from '../story/types.ts';
+import { lastTurn, timeOf, type Episode, type Save, type Turn } from '../story/types.ts';
 import { expressionNames } from '../services/illustration.ts';
 import { exportText, Field, pad, Panel, Tabs, useGame, type Amend } from './ui.tsx';
 
@@ -128,10 +128,7 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
     const value = { title: body.slice(0, 32), body, notedAt: current.id };
     const entries = editing
       ? s.episodes.map((e) => (e.id === editing ? { ...e, ...value } : e))
-      : [
-          ...s.episodes,
-          { ...value, owner: 'player' as const, day: s.day, source: [], id: 'mine:' + newId(), cues: [] },
-        ];
+      : [...s.episodes, playerNote(s, body)];
     update(entries, () => {
       write('');
       edit('');

@@ -17,7 +17,7 @@ import {
 import type { Model } from '../story/model.ts';
 import { turnModels } from '../story/retry.ts';
 import { artist, paper } from '../services/illustration.ts';
-import { fromLegacy, legacySeed } from '../services/novelStore.ts';
+import { fromLegacy, legacySeed, playerNote } from '../services/novelStore.ts';
 import { makeWriter, type DraftArt, type Study, type Workspace } from '../services/setupDraft.ts';
 import { Artwork } from './Artwork.tsx';
 import { useCutout } from './Stage.tsx';
@@ -38,7 +38,17 @@ type EditorTab = keyof typeof tabs;
 const cleanSeed = (seed: Seed) =>
   Object.fromEntries(Object.entries(seed).map(([k, v]) => [k, v?.trim() ?? ''])) as unknown as Seed;
 
-function SeedEditor({ seed, setSeed }: { seed: Seed; setSeed: (s: Seed) => void }) {
+function SeedEditor({
+  seed,
+  setSeed,
+  note,
+  setNote,
+}: {
+  seed: Seed;
+  setSeed: (s: Seed) => void;
+  note: string;
+  setNote: (v: string) => void;
+}) {
   const [tab, pick] = useState<EditorTab>('begin');
   const world = WORLD_OPTIONS.find((w) => seed.world.includes(w.id))?.id || 'Random';
   const field = (
@@ -97,7 +107,16 @@ function SeedEditor({ seed, setSeed }: { seed: Seed; setSeed: (s: Seed) => void 
           {field('interests', '工作以外的生活', '喜欢却不擅长的事、旧友、习惯或放不下的事。可以留白。', 2)}
           {field('appearance', '外貌与衣装', '发色、五官、身形、服装和配饰', 2)}
           {field('style', '绘画风格', '水彩、复古赛璐璐、铅笔线稿…')}
-          {field('playerRole', '你扮演谁', '职业、经历或角色已经知道的事', 2)}
+          {field('playerRole', '你扮演谁', '对方可以知道的职业和经历。想保密的事写在下一栏。', 2)}
+          <Field
+            label="只有我知道"
+            value={note}
+            set={setNote}
+            rows={2}
+            max={3500}
+            placeholder="例如，我修了八年船帆，其实一直晕船。"
+            hint="选填。只存入草稿和「我的手记」，不交给模型。完整备份会包含手记。"
+          />
           {field(
             'playerLook',
             '你的外貌（仅双人插画）',
@@ -214,6 +233,7 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
     () => resumed?.seed ?? (legacy ? legacySeed(legacy) : draft?.seed || { ...sample })
   );
   const [proof, preview] = useState<Book | null>(resumed?.book ?? null);
+  const [note, setNote] = useState(resumed?.openingNote ?? '');
   const [beforeEdit, editing] = useState(resumed?.beforeEdit);
   const [previous, stash] = useState<DraftArt['previous']>(resumed?.art.previous);
   const book = beforeEdit ? null : proof;
@@ -244,13 +264,23 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
   );
   const art = useMemo(() => ({ ...pictures, previous }), [pictures, previous]);
   const manuscript = useMemo(
-    () => ({ seed, book: proof, beforeEdit, generated, placeArt, openingOnly, legacyId: legacy?.sessionId }),
-    [seed, proof, beforeEdit, generated, placeArt, openingOnly, legacy]
+    () => ({
+      seed,
+      openingNote: note,
+      book: proof,
+      beforeEdit,
+      generated,
+      placeArt,
+      openingOnly,
+      legacyId: legacy?.sessionId,
+    }),
+    [seed, note, proof, beforeEdit, generated, placeArt, openingOnly, legacy]
   );
   const restore = () => {
     if (!previous) return;
     const { text, pictures } = previous;
     edit(text.seed);
+    setNote(text.openingNote ?? '');
     preview(text.book);
     editing(text.beforeEdit);
     take(text.generated);
@@ -354,7 +384,9 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
       }
       const { play } = await import('../story/engine.ts');
       signal.throwIfAborted();
-      await open(await play(state, command('begin'), model, progress, signal, { suggestions }), signal);
+      const started = await play(state, command('begin'), model, progress, signal, { suggestions });
+      if (note.trim()) started.episodes.push(playerNote(started, note.trim()));
+      await open(started, signal);
       try {
         await writer.finish();
       } catch {
@@ -435,7 +467,7 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
             {book ? (
               <BookEditor book={book} setBook={preview} />
             ) : (
-              <SeedEditor seed={seed} setSeed={update} />
+              <SeedEditor seed={seed} setSeed={update} note={note} setNote={setNote} />
             )}
           </div>
           <footer className="editor-foot">
@@ -453,6 +485,7 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
                     editing(undefined);
                     preview(null);
                     edit(seed.name || seed.world ? emptySeed() : { ...sample });
+                    setNote('');
                     show(seed.name || seed.world ? '' : artist);
                     pose({});
                     remember(undefined);

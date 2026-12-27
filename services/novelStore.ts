@@ -1,6 +1,6 @@
 import { placeFrames } from './backdrop.ts';
-import type { Save, Seed, Book } from '../story/types.ts';
-import { emptySeed, newId, newSave, weekOf } from '../story/types.ts';
+import type { Save, Seed, Book, Episode } from '../story/types.ts';
+import { emptySeed, lastTurn, newId, newSave, weekOf } from '../story/types.ts';
 import { recoverReceipts } from '../story/inventory.ts';
 import { currentConflict } from '../story/nextChapter.ts';
 import type { GameState } from '../types.ts';
@@ -127,6 +127,20 @@ export async function cacheSuggestions(
   }
 }
 export const fork = (s: Save): Save => ({ ...structuredClone(s), id: newId(), revision: 0, parent: s.id });
+
+/** A personal note stays on this page without making the scene private. */
+export function playerNote(s: Save, body: string): Episode {
+  return {
+    id: 'mine:' + newId(),
+    owner: 'player',
+    day: s.day,
+    notedAt: lastTurn(s).id,
+    title: body.slice(0, 32),
+    body,
+    source: [],
+    cues: [],
+  };
+}
 
 /** Fork an earlier page without replaying the future through a model.
  * The player's current character design stays. Only visited/discovered
