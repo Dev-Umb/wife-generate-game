@@ -7,7 +7,15 @@ import {
   recollectionDay,
 } from './memory.ts';
 import { dueDay, skipsTime } from './timeline.ts';
-import { timeOf, type Command, type Save, type Turn, type Thread } from './types.ts';
+import {
+  timeOf,
+  times,
+  type MeetingProof,
+  type Command,
+  type Save,
+  type Turn,
+  type Thread,
+} from './types.ts';
 
 // Only an explicit date, a time and an affirmative answer make a meeting.
 // Store none of this twice: read the actual exchange in the current branch.
@@ -71,10 +79,13 @@ function dates(text: string, spoken: number) {
 function uncertain(text: string, places: string[]) {
   return (
     tentative.test(text) ||
-    /没想好|不答应|不能答应|不愿意|不肯去|不是我说的|是[他她]说的|[他她]说[“「]|不想见/.test(text) ||
+    /没想好|没说过|没这么说|不答应|不能答应|不愿意|不肯去|不是我说的|是[他她]说的|[他她]说[“「]|不想见/.test(
+      text
+    ) ||
     text.split(/[。！!，,；\n]/).some((clause) => {
       if (!/[?？]/.test(clause)) return false;
       return (
+        yes.test(clause) ||
         /几点|几时|时间|地点|在哪|哪里|哪儿|什么时候|见|碰头|去吗|来吗|赴约|改|约|行吗|确定|可以吗|好[啊呀]?吗/.test(
           clause
         ) ||
@@ -179,17 +190,34 @@ function appointmentTime(invitation: string, answer: string) {
   return { slot: slot ?? replySlot, time: now + (a ? a[2] + a[3] : b ? b[2] + b[3] : '') };
 }
 
-function accepted(s: Save, turn: Turn, reply: Turn, day: number) {
-  const fromPlayer = turn === reply;
-  const question = fromPlayer ? turn.text : turn.scene.line;
-  const answer = fromPlayer ? reply.scene.line : reply.text;
-  if (!answer || !yes.test(answer) || uncertain(answer, s.places)) return;
-  const offers = question.split(/[。！？?!\n]/).filter((x) => invite.test(x) && dates(x, turn.day).size);
-  if (offers.length !== 1) return;
-  const invitation = offers[0],
-    when = dates(invitation, turn.day);
-  if (when.size !== 1 || !when.has(day) || tentative.test(invitation) || day < reply.day) return;
-  const response = dates(answer, reply.day);
+// The director can connect an elliptical invitation across sentences.
+// Read the uncut response as well: a quote must not hide a condition.
+function terms(s: Save, spoken: number, day: number, question: string, answer: string, proof?: MeetingProof) {
+  if (!answer || !yes.test(answer) || uncertain(answer, s.places) || day < spoken) return;
+  let invitation: string;
+  if (proof) {
+    if (
+      !question.includes(proof.offer) ||
+      !answer.includes(proof.answer) ||
+      !yes.test(proof.answer) ||
+      (!invite.test(proof.offer) &&
+        !/来不来|留个座|留座|来一趟|等着你|要不要来|来找我|算你一个|老地方|来接我|接上你/.test(
+          proof.offer
+        )) ||
+      tentative.test(question) ||
+      proof.day !== String(day) ||
+      dates(question, spoken).size !== 1
+    )
+      return;
+    invitation = proof.offer;
+  } else {
+    const offers = question.split(/[。！？?!\n]/).filter((x) => invite.test(x) && dates(x, spoken).size);
+    if (offers.length !== 1) return;
+    invitation = offers[0];
+  }
+  const when = dates(invitation, spoken);
+  if (when.size !== 1 || !when.has(day) || tentative.test(invitation)) return;
+  const response = dates(answer, spoken);
   if (response.size && (!response.has(day) || response.size > 1)) return;
   const time = appointmentTime(invitation, answer);
   if (!time) return;
@@ -197,18 +225,51 @@ function accepted(s: Save, turn: Turn, reply: Turn, day: number) {
   if (places.size !== 1) return;
   const [place] = places;
   if (!s.book.places.includes(place) && !knownToCharacter(s).includes(place)) return;
-  if (calledOff(invitation, turn.day, day, place) || calledOff(answer, reply.day, day, place)) return;
+  if (proof && (proof.place !== place || time.slot === undefined || proof.period !== timeOf(time.slot)))
+    return;
+  if (calledOff(proof ? question : invitation, spoken, day, place) || calledOff(answer, spoken, day, place))
+    return;
   const part = invitation.match(/(?:一起|陪我|跟我|咱们|我们)([^。，,！？?!”」]{2,32})$/u)?.[1];
   const activity = part
     ?.replace(/(?:好不好|可以吗|行不行|怎么样|如何|行吗|好吗|好么|好嘛|吧|吗|么)$/u, '')
     .trim();
   return {
-    turn,
-    reply,
     place,
     ...time,
     activity: activity && norm(activity).length >= 2 && !activity.includes(place) ? activity : undefined,
   };
+}
+
+export function invitationContext(s: Save, words: string) {
+  if (!words.trim()) return;
+  const t = s.turns.at(-1);
+  const previous = t && t.day === s.day && !hiddenSources(s).has(t.id) ? t.scene.line : '';
+  if (!dates(words, s.day).size && !dates(previous, s.day).size) return;
+  return {
+    第几天: s.day,
+    时段: times,
+    可见地点: knownToCharacter(s).slice(0, 40),
+    上幕主角原话: previous || undefined,
+  };
+}
+export function checkedMeeting(s: Save, text: string, line: string, proof?: MeetingProof) {
+  if (!proof || !['player', 'character'].includes(proof.proposer)) return;
+  const context = invitationContext(s, text);
+  if (!context) return;
+  const offer = proof.proposer === 'player' ? text : context.上幕主角原话;
+  const answer = proof.proposer === 'player' ? line : text;
+  if (offer && terms(s, s.day, Number(proof.day), offer, answer, proof)) return proof;
+}
+
+function accepted(s: Save, turn: Turn, reply: Turn, day: number) {
+  const fromPlayer = turn === reply;
+  const question = fromPlayer ? turn.text : turn.scene.line;
+  const answer = fromPlayer ? reply.scene.line : reply.text;
+  const proof = reply.scene.meeting;
+  const clue = proof?.proposer === (fromPlayer ? 'player' : 'character') ? proof : undefined;
+  const match =
+    (clue && terms(s, turn.day, day, question, answer, clue)) ?? terms(s, turn.day, day, question, answer);
+  if (match) return { turn, reply, ...match };
 }
 
 /** Pair the two actual speakers. A private, muted or intervening exchange

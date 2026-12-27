@@ -80,6 +80,16 @@ const scene = z.object({
   goalStatus: z.enum(['open', 'advanced', 'achieved', 'released', 'deferred']).optional(),
   goalProof: text.optional(),
   goalSources: z.array(id).max(5).optional(),
+  meeting: z
+    .object({
+      proposer: z.enum(['player', 'character']),
+      day: z.string().regex(/^[1-9]\d{0,4}$/),
+      period: label,
+      place: label,
+      offer: label,
+      answer: label,
+    })
+    .optional(),
   pivot: z.object({ kind: z.enum(['step', 'setback', 'choice']), quote: label }).optional(),
   observation: z
     .object({

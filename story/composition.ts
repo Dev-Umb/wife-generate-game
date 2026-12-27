@@ -2,6 +2,7 @@ import type { Model, Task } from './model.ts';
 import type { Scene, Save, Command, Progress } from './types.ts';
 import type { observeDraft } from './context.ts';
 import { agreements } from './timeline.ts';
+import { checkedMeeting, invitationContext } from './meetings.ts';
 
 export interface Proposal extends Scene {
   agreement: string;
@@ -44,6 +45,7 @@ export async function composeScene(
   );
   signal?.throwIfAborted();
   progress('整理这一幕的线索…');
+  const possible = invitationContext(s, c.text);
   const index = await model.ask<RecordFields>(
     {
       name: 'scene_index',
@@ -57,16 +59,35 @@ export async function composeScene(
         达成条件: s.criterion,
         玩家曾说: c.text ? data.玩家曾说 : undefined,
         现有约定: c.text ? agreements(s) : undefined,
+        仅供核对新约定: possible,
         本次玩家原话: c.text,
         本幕现场: scene.action,
         主角原话: scene.line,
       },
-      fields: records,
-      maxTokens: 600,
+      fields: possible
+        ? {
+            ...records,
+            meeting: {
+              description:
+                '双方明确约定见面才填写。仅限本次玩家邀请主角答应，或上幕主角邀请本次玩家答应。疑问、附带条件、时间地点含糊或只是回忆，填 null。',
+              optionalRecord: {
+                proposer: 'player 或 character，谁发出邀请',
+                day: '见面当天的游戏总天数，用阿拉伯数字字符串',
+                period: '从给出的六个时段中选一个',
+                place: '可见地点全名',
+                offer: '连续逐字摘录包括时间地点及邀约的完整原话',
+                answer: '连续逐字摘录对方答应的原话',
+              },
+            },
+          }
+        : records,
+      maxTokens: possible ? 820 : 600,
       temperature: 0.1,
     },
     signal
   );
   signal?.throwIfAborted();
-  return { ...index, ...scene, change: '' };
+  const { meeting, ...rest } = index;
+  const confirmed = possible && checkedMeeting(s, c.text, scene.line, meeting);
+  return { ...rest, ...scene, change: '', ...(confirmed ? { meeting: confirmed } : {}) };
 }

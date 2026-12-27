@@ -9,6 +9,7 @@ import {
   meetingContext,
   laterToday,
   absenceContext,
+  checkedMeeting,
   askedAbsence,
 } from './meetings.ts';
 import { closedRoute } from './calendar.ts';
@@ -1767,6 +1768,7 @@ async function morning(s: Save, c: Command, model: Model, progress: Progress, si
 
 function recordChanges(s: Save, t: Turn, proposal: Proposal) {
   const { discovery, agreement, cancel } = proposal;
+  if (t.scene.meeting && !checkedMeeting(s, t.text, t.scene.line, t.scene.meeting)) delete t.scene.meeting;
   const visible = t.scene.action + t.scene.line;
   t.scene.item = receive(s, t);
   if (

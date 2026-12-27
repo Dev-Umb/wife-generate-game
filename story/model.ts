@@ -66,6 +66,7 @@ export const defaults: Record<TextConfig['provider'], TextConfig> = {
 
 type Field =
   | string
+  | { optionalRecord: Record<string, string>; description: string }
   | { list: string; min: number; max: number; letters?: boolean }
   | { one: readonly string[] };
 export type Fields<T> = { [K in keyof T]: Field };
@@ -119,6 +120,11 @@ function schema<T extends object>(fields: Fields<T>, localTask = '') {
         description: field,
         ...(caps[key] ? { maxLength: caps[key] } : {}),
       };
+    else if ('optionalRecord' in field)
+      properties[key] = {
+        description: field.description,
+        anyOf: [schema(field.optionalRecord), { type: 'null' }],
+      };
     else if ('one' in field) properties[key] = { type: 'string', enum: field.one };
     else
       properties[key] = {
@@ -152,11 +158,22 @@ export function readObject<T extends object>(raw: string, fields: Fields<T>): T 
     throw new FormatError('模型返回的 JSON 不完整');
   }
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new FormatError('需要 JSON 对象');
-  const out: Record<string, string | string[]> = {};
+  const out: Record<string, unknown> = {};
   const clean = (s: string) => s.trim().replace(/\u0000/g, '');
   for (const [k, spec] of Object.entries<Field>(fields)) {
     const val: unknown = (obj as Record<string, unknown>)[k];
-    if (typeof spec !== 'string' && 'list' in spec) {
+    if (typeof spec !== 'string' && 'optionalRecord' in spec) {
+      // A speculative index is disposable. Missing or malformed evidence
+      // must not discard good prose or charge for another inference.
+      if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+      const pairs = Object.keys(spec.optionalRecord).map(
+        (name) => [name, (val as Record<string, unknown>)[name]] as const
+      );
+      if (
+        pairs.every(([, v]) => typeof v === 'string' && v.length <= 500 && v.trim() && !v.includes('\u0000'))
+      )
+        out[k] = Object.fromEntries(pairs);
+    } else if (typeof spec !== 'string' && 'list' in spec) {
       if (!Array.isArray(val) || !val.every((x) => typeof x === 'string' && x.length <= 500))
         throw new FormatError(k + ' 需要文字列表');
       if (spec.letters) {

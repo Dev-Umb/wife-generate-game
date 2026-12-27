@@ -77,6 +77,16 @@ export interface Command {
 export type Emotion = 'calm' | 'glad' | 'pensive' | 'surprised' | 'firm' | 'shy';
 export type Expressions = Partial<Record<Emotion, string>>;
 export type GoalStatus = 'open' | 'advanced' | 'achieved' | 'released' | 'deferred';
+/** Source excerpts only. Either this turn's offer and response or the
+ * previous companion line followed by this turn's player answer. */
+export type MeetingProof = {
+  proposer: 'player' | 'character';
+  day: string;
+  period: string;
+  place: string;
+  offer: string;
+  answer: string;
+};
 export interface Scene {
   title: string;
   action: string;
@@ -91,6 +101,7 @@ export interface Scene {
   /** Earlier visible scenes supporting this attempt. The proof itself
    * still has to be a verbatim sentence from the final action. */
   goalSources?: string[];
+  meeting?: MeetingProof;
   /** The independent reader chooses a visible sentence, never a synopsis. */
   pivot?: { kind: 'step' | 'setback' | 'choice'; quote: string };
   /** An index into this exact action. Never a free-form rewritten fact. */
