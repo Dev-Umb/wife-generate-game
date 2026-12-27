@@ -49,6 +49,7 @@ export async function readingChecks({ page, origin, click, free, screenshot, dia
         )
       );
       await screenshot('reading-' + width + '-' + count);
+      if (count !== 80) await dialogueContrast(page);
       const metrics = await p.evaluate((e) => [e.clientWidth, e.scrollWidth, e.clientHeight, e.scrollHeight]);
       const more = page.getByRole('button', { name: '展开我的话' });
       if (metrics[3] > metrics[2] + 1) {
@@ -149,4 +150,52 @@ export async function readingChecks({ page, origin, click, free, screenshot, dia
     assert.deepEqual(await next.boundingBox(), bounds);
   }
   await page.unroute(url);
+}
+// Keep the real panel gradient but paint the scene solid white, the
+// worst case for light dialogue. Sample its brightest visible row.
+async function dialogueContrast(page) {
+  const rows = await page.locator('.reading .prose').evaluate((el) => {
+    const frame = el.getBoundingClientRect();
+    return Array.from(el.querySelectorAll('.utterance, .action, .spoken')).flatMap((p) => {
+      const b = p.getBoundingClientRect();
+      const top = Math.ceil(Math.max(b.top, frame.top));
+      if (top >= Math.min(b.bottom, frame.bottom)) return [];
+      return [{ top, x: Math.ceil(b.left + 2), color: getComputedStyle(p).color, kind: p.className }];
+    });
+  });
+  assert.ok(rows.some((r) => r.kind.includes('spoken')));
+  const style = await page.addStyleTag({
+    content:
+      '.reader .story-stage {background:white!important; opacity:1!important; filter:none!important} .reader .story-stage > *, .reading .prose > *{visibility:hidden!important;}',
+  });
+  try {
+    const data = await page.screenshot();
+    const ratios = await page.evaluate(
+      async ({ image, rows }) => {
+        const img = new Image();
+        img.src = image;
+        await img.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        function light(rgb) {
+          const [r, g, b] = Array.from(rgb, (v) => v / 255).map((v) =>
+            v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+          );
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        }
+        return rows.map(({ x, top, color, kind }) => {
+          const fg = light(color.match(/\d+/g).map(Number));
+          const bg = light(ctx.getImageData(x, top, 1, 1).data);
+          return [kind, Number(((fg + 0.05) / (bg + 0.05)).toFixed(2))];
+        });
+      },
+      { image: 'data:image/png;base64,' + data.toString('base64'), rows }
+    );
+    for (const [kind, ratio] of ratios) assert.ok(ratio >= 4.5, kind + ' contrast ' + ratio);
+  } finally {
+    await style.evaluate((el) => el.remove());
+  }
 }
