@@ -3,9 +3,9 @@ import { builtInPortrait, paper } from '../services/illustration.ts';
 import type { Emotion } from '../story/types.ts';
 
 import { useGame } from './ui.tsx';
-import { paperMask } from './matte.ts';
+import { hasAlpha, paperMask } from './matte.ts';
 
-/** The stage may mask plain white paper at display time. Keep the file,
+/** The stage may mask plain paper or a key colour at display time. Keep the file,
  * its alpha, its aspect ratio and its data in the archive untouched. */
 export function useCutout(src: string) {
   const { isolate } = useGame();
@@ -19,23 +19,18 @@ export function useCutout(src: string) {
     image.onload = () => {
       if (!active) return;
       const canvas = document.createElement('canvas');
-      canvas.width = canvas.height = 12;
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) return;
-      ctx.drawImage(image, 0, 0, 12, 12);
-      const pixels = ctx.getImageData(0, 0, 12, 12).data;
-      let clear = 0;
-      for (let i = 3; i < pixels.length; i += 4) if (pixels[i] < 96) clear++;
-      if (clear >= 8) {
-        show({ src });
-        return;
-      }
-      if (!isolate || image.naturalWidth > image.naturalHeight * 1.15) return;
       const ratio = Math.min(1, 1536 / Math.max(image.naturalHeight, image.naturalWidth));
       const width = (canvas.width = Math.max(1, Math.round(image.naturalWidth * ratio)));
       const height = (canvas.height = Math.max(1, Math.round(image.naturalHeight * ratio)));
       ctx.drawImage(image, 0, 0, width, height);
       const frame = ctx.getImageData(0, 0, width, height);
+      if (hasAlpha(frame.data)) {
+        show({ src });
+        return;
+      }
+      if (!isolate || image.naturalWidth > image.naturalHeight * 1.15) return;
       const alpha = paperMask(frame.data, width, height);
       if (!alpha) return;
       frame.data.fill(255);

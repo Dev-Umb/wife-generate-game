@@ -38,3 +38,44 @@ test('plain pages, decorated frames and coloured backgrounds stay as cards', () 
   assert.equal(paperMask(pixels, w, h), undefined);
   assert.equal(paperMask(pixels, 0, 0), undefined);
 });
+test('any real alpha is authoritative, even a single partial pixel inside a white surround', () => {
+  const { w, h, pixels } = portrait();
+  pixels[4 * (38 * w + 26) + 3] = 182;
+  assert.equal(paperMask(pixels, w, h), undefined);
+});
+test('a silver fringe close to the paper colour is retained at the outer edge', () => {
+  const { w, h, pixels, fill } = portrait();
+  fill(22, 12, 9, 22, [243, 246, 249]);
+  const alpha = paperMask(pixels, w, h)!;
+  assert.equal(alpha[20 * w + 23], 255);
+});
+for (const key of [
+  [0, 255, 0],
+  [255, 0, 255],
+  [0, 78, 255],
+]) {
+  test(
+    'edge-connected key ' +
+      key.join(',') +
+      ' preserves a white coat, silver hair, and enclosed matching colours',
+    () => {
+      const { w, h, pixels, fill } = portrait();
+      fill(0, 0, 22, h, key);
+      fill(68, 0, 22, h, key);
+      fill(22, 0, 46, 8, key);
+      fill(22, 13, 13, 22, [247, 249, 250]);
+      fill(29, 63, 39, 57, [254, 254, 254]);
+      fill(41, 75, 8, 8, key);
+      const copy = pixels.slice();
+      const alpha = paperMask(pixels, w, h);
+      assert.ok(alpha);
+      assert.equal(alpha[0], 0);
+      assert.equal(alpha[w * h - 1], 0);
+      assert.equal(alpha[22 + w * 15], 255);
+      assert.equal(alpha[42 + w * 75], 255);
+      assert.equal(alpha[67 + w * 88], 255);
+      assert.equal(alpha[60 + w * 89], 255);
+      assert.deepEqual(copy, pixels);
+    }
+  );
+}

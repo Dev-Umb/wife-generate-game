@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import type { Emotion, Expressions } from '../story/types.ts';
 import { checkedImage, expressionNames, illustrate } from '../services/illustration.ts';
 import { Panel, useGame } from './ui.tsx';
+import { PortraitProof } from './PortraitProof.tsx';
 
 export const slots = Object.keys(expressionNames) as Emotion[];
 
@@ -141,7 +142,9 @@ export function ExpressionBatch({ base, images, saved, promptFor, preview, adopt
       </div>
       {inspect && (
         <Panel title={expressionNames[inspect]} close={() => zoom(undefined)}>
-          <img className="face-large" src={images[inspect]} alt={expressionNames[inspect]} />
+          <div className="face-large">
+            <PortraitProof src={images[inspect]!} alt={expressionNames[inspect]} />
+          </div>
         </Panel>
       )}
     </Panel>

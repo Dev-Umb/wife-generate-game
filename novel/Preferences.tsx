@@ -282,7 +282,7 @@ export function PreferencesPanel({ close, apply }: { close: () => void; apply: (
             {art.provider === 'gradio'
               ? '接口依次接收提示词、高度和宽度，返回同源图片。'
               : art.provider === 'aimon' && art.model === 'gpt-image'
-                ? '默认只发画室描述。生成表情或本幕插画时可单次勾选上传常驻立绘。Aimon 会保留图片，调用可能产生费用。'
+                ? '默认只发画室描述。可勾选参考立绘，在本次画室中沿用。批量表情需另行确认。Aimon 会保留图片，调用可能产生费用。'
                 : '只会发送画室里显示的文字，不上传立绘或聊天记录。调用可能产生费用。'}
           </p>
         </>
@@ -291,10 +291,10 @@ export function PreferencesPanel({ close, apply }: { close: () => void; apply: (
         <>
           <label className="option-line">
             <input type="checkbox" checked={isolate} onChange={(e) => setIsolate(e.target.checked)} />
-            让白底立绘融入场景
+            让白底立绘融入场景（含指定纯色底）
           </label>
           <p className="hint">
-            只在舞台上隐藏人物周围的纯白色。若浅色发丝或衣角被遮住，关闭后恢复肖像卡。原图始终保留。
+            画室会预览舞台去底效果。只识别白底或指定的纯绿、洋红、亮蓝底。若发丝或衣角被遮住，关闭后恢复肖像卡。始终保留原图。
           </p>
           <label className="option-line">
             <input type="checkbox" checked={motion} onChange={(e) => setMotion(e.target.checked)} />

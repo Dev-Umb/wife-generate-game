@@ -17,6 +17,7 @@ import type { Emotion, Expressions } from '../story/types.ts';
 import type { Study } from '../services/setupDraft.ts';
 import { Field, Panel, SettingsButton, Tabs, useGame } from './ui.tsx';
 import { ExpressionBatch, slots } from './ExpressionBatch.tsx';
+import { PortraitProof } from './PortraitProof.tsx';
 
 export interface ArtworkProps {
   portrait: string;
@@ -95,9 +96,9 @@ export function Artwork(props: ArtworkProps) {
         : k === 'portrait' && face
           ? '表情立绘。镜头构图、衣装保持一致，此刻的神情是「' +
             expressionNames[face] +
-            '」，用眉眼和自然的姿态表现。若有参考图，保持原有画布、位置、拍摄距离、服装和面部特征，只调整表情。人物之外的区域必须全透明。'
+            '」，用眉眼和自然的姿态表现。若有参考图，保持原有画布、位置、拍摄距离、服装和面部特征，只调整表情。遵循上方的背景要求。'
           : '',
-      { includePlayer, playerLook: props.playerLook }
+      { aimonPortrait: art.provider === 'aimon', includePlayer, playerLook: props.playerLook }
     );
   const [prompt, setPrompt] = useState(() => study?.prompt || promptFor(kind));
   const hasStudy = study && (study.face || study.kind) === key;
@@ -195,7 +196,15 @@ export function Artwork(props: ArtworkProps) {
       )}
       <div className="studio">
         <div className={'easel ' + kind}>
-          {current ? <img src={current} alt={labels[kind]} /> : <ImagePlus />}
+          {current ? (
+            kind === 'portrait' ? (
+              <PortraitProof src={current} alt={labels[kind]} />
+            ) : (
+              <img src={current} alt={labels[kind]} />
+            )
+          ) : (
+            <ImagePlus />
+          )}
         </div>
         <div>
           {kind === 'portrait' && props.outfit && (
@@ -323,7 +332,7 @@ export function Artwork(props: ArtworkProps) {
               : kind === 'portrait'
                 ? slot
                   ? '未配置时沿用常驻立绘。新立绘外貌可能变化。'
-                  : '透明图直接用作立绘。白底图可以在「设置 · 阅读」里选择隐藏底色，其余图片以动态肖像卡呈现。'
+                  : '透明图直接用作立绘。纯色底可以在「设置 · 阅读」里选择隐藏底色，其余图片以动态肖像卡呈现。'
                 : ''}
           </p>
           <div className="actions minor">

@@ -19,3 +19,16 @@ test('a chosen medium replaces the default style, without losing composition or 
     ].join('\n')
   );
 });
+test('Aimon portraits request a contrasting key while direct providers still get transparency', () => {
+  for (const [look, key] of [
+    ['银发白衣', '#00FF00'],
+    ['翠绿长发', '#FF00FF'],
+    ['粉红发带，橄榄绿外套', '#004EFF'],
+  ]) {
+    const p = artPrompt('portrait', look, '', '', '', { aimonPortrait: true });
+    assert.ok(p.includes(key));
+    assert.doesNotMatch(p, /透明底|全透明/);
+    assert.ok(!artPrompt('background', look, '', '', '', { aimonPortrait: true }).includes(key));
+  }
+  assert.match(artPrompt('portrait', '银发白衣', '', ''), /透明底/);
+});

@@ -1,3 +1,4 @@
+import { plainBackdrop } from './chroma.ts';
 import { askAimon, remoteArtEndpoint, geminiURL, sendJson } from '../story/model.ts';
 import type { ArtConfig, Emotion, Expressions, Save } from '../story/types.ts';
 
@@ -78,6 +79,7 @@ export async function checkedImage(url: string) {
   return url;
 }
 export interface Framing {
+  aimonPortrait?: boolean;
   includePlayer?: boolean;
   playerLook?: string;
 }
@@ -110,7 +112,10 @@ export function artPrompt(
 ) {
   const composition = {
     portrait:
-      '原创单人角色立绘，正面四分之三视角，发顶和双肩完整，取景到大腿，眼睛看向观众，轮廓清晰，人物居中，无道具遮脸。透明底 PNG，人物以外的像素全透明，保留头发边缘。不要白底、色块、阴影底板或棋盘格。',
+      '原创单人角色立绘，正面四分之三视角，发顶和双肩完整，取景到大腿，眼睛看向观众，轮廓清晰，人物居中，无道具遮脸。' +
+      (framing.aimonPortrait
+        ? plainBackdrop(look)
+        : '透明底 PNG，人物以外的像素全透明，保留头发边缘。不要白底、色块、阴影底板或棋盘格。'),
     background: '纯景空镜，无人。宽银幕，丰富的前中远景，留出人物站位，精致的天空与环境光。',
     scene: '电影感宽银幕故事插画，抓住动作与情绪的转折，具有纵深的完整环境。',
     item: '单件物品的概念插画，主体居中，方形构图，简洁背景。',

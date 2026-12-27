@@ -123,6 +123,33 @@ export async function artworkChecks({ page, origin, click, free, idle, dialog, s
   await click('回到画室', batch);
   await page.getByLabel('随剧情切换表情').selectOption('pensive');
   assert.ok((await page.locator('.easel img').first().getAttribute('src'))?.startsWith('data:image/'));
+  const original = JSON.parse(readFileSync('docs/playthrough/monster.afterseven.json', 'utf8')).portrait;
+  const upload = async (src) => {
+    const mimeType = src.split(';')[0].slice(5);
+    await page
+      .getByLabel('本地图片')
+      .setInputFiles({
+        name: 'portrait.' + mimeType.split('/')[1],
+        mimeType,
+        buffer: Buffer.from(src.split(',')[1], 'base64'),
+      });
+  };
+  await upload(original);
+  const masked = page.getByAltText('去底预览');
+  await masked.waitFor();
+  assert.match(await masked.evaluate((img) => getComputedStyle(img).maskImage), /blob:/);
+  assert.ok((await masked.getAttribute('src')) === original);
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await masked.scrollIntoViewIfNeeded();
+    await screenshot('cutout-proof-' + width);
+  }
+  await upload(book.portrait);
+  await page.getByText('原图透明 · 直接使用', { exact: true }).waitFor();
+  assert.equal(await masked.count(), 0);
   await page.unroute(url);
   await page.unroute(gateway);
 }
