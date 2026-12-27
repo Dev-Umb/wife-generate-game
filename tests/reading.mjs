@@ -116,6 +116,28 @@ export async function readingChecks({ page, origin, click, free, screenshot, dia
     const text = readFileSync(await (await download).path(), 'utf8');
     assert.match(text, /林姐收起照相机。\n林姐：我同意。只摆在糖水摊，别往外传。\n角色：那我去拿个相框。/);
   }
+  // Only the question and answer survive in this old branch. No new
+  // thread or manual promise is required to show an accepted meeting.
+  novel.turns[5].text = '许汐，明天晚上七点在影院见，好吗？';
+  novel.turns[5].scene.line = '明晚七点，行。我跟小齐把麻将改到后天。';
+  novel.threads = [];
+  for (const [width, height] of tests) {
+    await page.setViewportSize({ width, height });
+    await page.goto(origin + '/?read=cinema&scene=6');
+    await dialog('逐幕回看').waitFor();
+    await click('从这里续写');
+    await free().waitFor();
+    await click('探索');
+    await click('约定');
+    const meeting = page.locator('.entry').filter({ hasText: '两人约好' });
+    await meeting.locator('summary').click();
+    assert.match(
+      await meeting.innerText(),
+      /第 3 日.*晚七点.*白帆影院门厅.*明天晚上七点在影院见.*麻将改到后天/s
+    );
+    assert.equal(await page.getByText('目前还没有约定。').count(), 0);
+    await screenshot('calendar-' + width);
+  }
   await page.unroute(url);
   const original = JSON.parse(readFileSync('docs/playthrough/cinema.afterseven.json', 'utf8'));
   const pair = [original.turns[1], original.turns[28]];

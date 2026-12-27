@@ -31,6 +31,7 @@ import {
 import { Field, Panel, Tabs, useGame, type Amend } from './ui.tsx';
 import { settlement } from '../story/continuity.ts';
 import { setAgreement } from '../story/commitments.ts';
+import { upcomingMeetings } from '../story/meetings.ts';
 import { visibleReceipt } from '../story/fulfillment.ts';
 
 const tabs = { map: '去别处', act: '行动', profile: '设定', items: '行囊', threads: '约定' };
@@ -55,6 +56,7 @@ export function World({ s, tab, close, send, amend, sketch }: Props) {
   const b = s.book;
   const last = lastTurn(s);
   const decided = settlement(s);
+  const meetings = React.useMemo(() => (page === 'threads' ? upcomingMeetings(s) : []), [s, page]);
   const story = React.useMemo(() => (page === 'profile' ? wishHistory(s) : []), [s, page]);
   const change = (t: Thread, state: Thread['state']) =>
     run('更新约定…', (signal) => {
@@ -335,6 +337,24 @@ export function World({ s, tab, close, send, amend, sketch }: Props) {
       )}
       {page === 'threads' && (
         <>
+          {meetings.map(({ day, time, place, turn, reply }) => (
+            <div className="entry" key={reply.id}>
+              <small>
+                两人约好　·　第 {day} 日　{time}
+              </small>
+              <h3>{place}</h3>
+              <details>
+                <summary>核对双方原话</summary>
+                <p>
+                  {turn === reply ? s.seed.player : b.name}　{turn === reply ? turn.text : turn.scene.line}
+                </p>
+                <p>
+                  {turn === reply ? b.name : s.seed.player}　{turn === reply ? reply.scene.line : reply.text}
+                </p>
+              </details>
+              <p className="hint">计划有变，可以在自由行动里告诉对方。</p>
+            </div>
+          ))}
           <p className="hint">
             你可以更正每条约定。续章时，导演会按原文核对一次性的承诺。你亲自记下或改过的条目保留原样。
           </p>
@@ -350,7 +370,7 @@ export function World({ s, tab, close, send, amend, sketch }: Props) {
                 </button>
               </div>
             )}
-          {!s.threads.length && <p className="hint">目前还没有约定。</p>}
+          {!s.threads.length && !meetings.length && <p className="hint">目前还没有约定。</p>}
           {s.threads
             .slice()
             .reverse()

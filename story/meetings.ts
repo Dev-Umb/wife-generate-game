@@ -144,15 +144,15 @@ function namedPlaces(places: string[], words: string) {
   const names = places
     .filter((p) => words.includes(p))
     .filter((p, _, all) => !all.some((x) => x !== p && x.includes(p)));
-  // Match only a shared *ending* at the place in an invitation. If the map
-  // contains two beaches, "海滩" alone selects neither.
+  // A nickname can sit inside a longer landmark. Keep every match for
+  // the ambiguity check. Look ahead so an earlier comma cannot consume 在.
   if (names.length) return names;
   const result = new Set<string>();
   for (const m of words.matchAll(
-    /(?:在|到|去|来|[，,])([^，。？！?!、\s]{2,24}?)(?=见|碰头|会合|集合|等|[，,。！？]|$)/gu
+    /(?=(?:^|在|到|去|来|[，,])([^，,。？！?!、\s]{2,24}?)(?=见|碰头|会合|集合|等|[，,。！？]|$))/gu
   )) {
     const short = m[1];
-    for (const p of places) if (p.endsWith(short)) result.add(p);
+    for (const p of places) if (p.includes(short)) result.add(p);
   }
   return [...result];
 }
@@ -190,6 +190,19 @@ function appointmentTime(invitation: string, answer: string) {
   return { slot: slot ?? replySlot, time: now + (a ? a[2] + a[3] : b ? b[2] + b[3] : '') };
 }
 
+// An unqualified change still blocks consent. Ignore a second date only
+// when it explicitly moves a different activity with someone else. Keep
+// the full original answer for denials, cancellations and conditions.
+function appointmentReply(answer: string, question: string) {
+  const parts = answer.split(/[，,。！!；;\n]/);
+  const kept = parts.filter((part) => {
+    if (yes.test(part) || /你|咱|我们|约|碰头|会合|见面|安排|时间|地点/.test(part)) return true;
+    const other = /(?:跟|和|给|同|替|帮).{1,14}?把(.{2,12}?)(?:改到|挪到|推到|移到|调到)/.exec(part);
+    return !other || question.includes(other[1]) || /^(?:那|这|刚才|原来)/.test(other[1]);
+  });
+  return kept.join('，');
+}
+
 // The director can connect an elliptical invitation across sentences.
 // Read the uncut response as well: a quote must not hide a condition.
 function terms(s: Save, spoken: number, day: number, question: string, answer: string, proof?: MeetingProof) {
@@ -217,9 +230,10 @@ function terms(s: Save, spoken: number, day: number, question: string, answer: s
   }
   const when = dates(invitation, spoken);
   if (when.size !== 1 || !when.has(day) || tentative.test(invitation)) return;
-  const response = dates(answer, spoken);
+  const reply = appointmentReply(answer, question);
+  const response = dates(reply, spoken);
   if (response.size && (!response.has(day) || response.size > 1)) return;
-  const time = appointmentTime(invitation, answer);
+  const time = appointmentTime(invitation, reply);
   if (!time) return;
   const places = new Set([...namedPlaces(s.places, invitation), ...namedPlaces(s.places, answer)]);
   if (places.size !== 1) return;
@@ -303,6 +317,24 @@ export function meetingOn(s: Save, day: number, at?: string) {
 }
 export function todaysMeeting(s: Save, at?: string) {
   return meetingOn(s, s.day, at);
+}
+
+/** Questions aren't promises. Surface accepted dates separately from
+ * editable player commitments, including in saves predating the index. */
+export function upcomingMeetings(s: Save) {
+  const days = new Set<number>();
+  for (const t of s.turns) {
+    if (t.day < s.day - 13 || t.day > s.day) continue;
+    for (const day of dates(t.text + '\n' + t.scene.line, t.day))
+      if (day !== undefined && day >= s.day && day <= s.day + 13) days.add(day);
+  }
+  return [...days]
+    .sort((a, b) => a - b)
+    .flatMap((day) => {
+      const m = meetingOn(s, day);
+      if (!m || (day === s.day && m.slot !== undefined && m.slot < s.period)) return [];
+      return [{ ...m, day, time: m.time.replace(/^今天?/, '') }];
+    });
 }
 
 /** Evaluate at day-close or later, not when deciding whether to route a
