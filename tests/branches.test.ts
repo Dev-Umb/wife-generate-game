@@ -25,7 +25,7 @@ test('in a writing team only the director plans the next goal and a revision kee
       return { ...chapter, nextGoal: '我想溜出城去。' };
     }
     if (task.name === 'new_goal') {
-      assert.deepEqual(Object.keys(task.fields).sort(), ['nextGoal', 'nextTitle']);
+      assert.deepEqual(Object.keys(task.fields).sort(), ['nextConflict', 'nextGoal', 'nextTitle']);
       assert.ok(JSON.stringify(task.data).includes(lastTurn(s).scene.line));
       if (!attempts++) return { nextGoal, nextTitle: '一支香烟' };
       assert.match(JSON.stringify(task.data), /排除了/);

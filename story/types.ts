@@ -138,6 +138,8 @@ export interface Chapter {
   echo: string;
   nextGoal: string;
   nextTitle: string;
+  nextConflict?: string;
+  conflictSource?: { id: string; quote: string };
 }
 
 export interface Turn {

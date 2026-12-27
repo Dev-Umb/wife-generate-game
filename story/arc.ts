@@ -10,6 +10,7 @@ import { stage, departures } from './setting.ts';
 import type { Model } from './model.ts';
 import { finalWindow, needsResult, stageRequest } from './payoff.ts';
 import { asksAboutPlans } from './questions.ts';
+import { currentConflict } from './nextChapter.ts';
 
 /** The first reply to an opening may just be a greeting. Let the writer
  * and reader distinguish it from the player creating a real opportunity.
@@ -266,7 +267,7 @@ export async function reconsider(model: Model, s: Save, c: Command, p: Scene, si
         此前的答复: witnesses(s)?.slice(-2),
         现在与此前相比:
           '结合现场、时段和明确的条件来看。争取机会并得到答复、明确退出导致错过、从失败中另作选择都能改变处境。仅向目的地移动或含糊地说算了不算。',
-        内心矛盾: s.day <= 7 ? s.book.conflict : undefined,
+        内心矛盾: currentConflict(s) || undefined,
         分类: 'choice 本人已接受代价做出取舍，包括决定停止尝试或妥协；setback 已遭遇具体挫折；step 创造了新条件；aside 只有情绪、比喻或打算，局面没有变化，此时source选0、change留空。',
         本幕: candidates,
       },
@@ -326,7 +327,7 @@ export function agencyContext(s: Save, c: Command) {
     今日打算尚未发生:
       c.kind !== 'continue' && last?.day !== s.day && !closed ? activePlan(s, resting) : undefined,
     需要亲自做到: s.criterion?.goal === s.goal ? s.criterion.necessary : undefined,
-    顾虑: s.day <= 7 ? s.book.conflict : undefined,
+    顾虑: !closed ? currentConflict(s) || undefined : undefined,
     她心里才知道的事只作动机不必说出: s.day <= 7 ? origin?.body : undefined,
     已改变局面的原文: pivots.slice(-4).map((t) => [t.day, t.quote]),
     分步进展: progressContext(sequence(s)),

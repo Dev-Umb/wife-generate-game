@@ -13,6 +13,7 @@ import {
   askedAbsence,
 } from './meetings.ts';
 import { closedRoute } from './calendar.ts';
+import { currentConflict } from './nextChapter.ts';
 import { addressedGuest, guestScene } from './cast.ts';
 import { soloHistory, wantsReply, localReplyIssue } from './solitude.ts';
 import { sequence, sequenceIssue, progressContext, reopensPermission } from './sequence.ts';
@@ -919,7 +920,7 @@ function immediateChoice(s: Save, c: Command, wish: string, issue: string) {
     主角: [s.book.name, s.book.identity, s.book.voice],
     自己的愿望: wish,
     物件去向: facts.物件去向,
-    内心冲突: s.day <= 7 ? s.book.conflict : undefined,
+    内心冲突: currentConflict(s) || undefined,
     现在: [s.day, timeOf(s.period), s.remote ? '各自在远处' : s.location],
     世界和界限: [s.seed.world || s.book.world, s.book.law, s.seed.rules, s.seed.limits],
     不可重复的事实: [
@@ -1762,7 +1763,7 @@ async function morning(s: Save, c: Command, model: Model, progress: Progress, si
   }
   if (c.kind === 'continue') {
     s.goal = s.chapters.at(-1)!.nextGoal;
-    s.plan = { intent: s.goal, friction: '这是新目标。上一章已经结束，不再处理旧目标。', pressure: '' };
+    s.plan = { intent: s.goal, friction: currentConflict(s), pressure: '' };
   }
 }
 
@@ -1838,7 +1839,10 @@ export async function play(
     ]);
     signal?.throwIfAborted();
     for (const { thread, at, quote } of kept) setAgreement(thread, at, 'resolved', quote);
-    Object.assign(next.chapters.at(-1)!, wish);
+    const chapter = next.chapters.at(-1)!;
+    delete chapter.nextConflict;
+    delete chapter.conflictSource;
+    Object.assign(chapter, wish);
   }
   if (c.kind === 'advance' || c.kind === 'continue') await morning(next, c, model, progress, signal);
   else if (c.kind !== 'begin') {

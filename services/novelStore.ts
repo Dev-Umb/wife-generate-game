@@ -1,6 +1,7 @@
 import type { Save, Seed, Book } from '../story/types.ts';
 import { emptySeed, newId, newSave, weekOf } from '../story/types.ts';
 import { recoverReceipts } from '../story/inventory.ts';
+import { currentConflict } from '../story/nextChapter.ts';
 import type { GameState } from '../types.ts';
 
 const name = 'AfterSevenLibrary';
@@ -151,7 +152,7 @@ export function forkAt(s: Save, id: string): Save {
   const start = out.turns.find((t) => t.day === last.day);
   out.plan = start?.checkpoint?.plan ?? {
     intent: last.scene.next || out.goal,
-    friction: out.book.conflict,
+    friction: currentConflict(out),
     pressure: '',
   };
   out.score =

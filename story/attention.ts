@@ -1,5 +1,6 @@
 import { grams, norm, isMuted, visibleTurns, availableMemories, settlement } from './memory.ts';
-import { type Save, type Command } from './types.ts';
+import { weekOf, type Save, type Command } from './types.ts';
+import { currentConflict } from './nextChapter.ts';
 import { isAddress } from './reference.ts';
 
 /** Keep an established way of addressing someone without turning it into
@@ -114,5 +115,8 @@ export const containsTopic = (topics: string[], text: string) => {
 
 export function activePlan(s: Save, resting: string[]) {
   const keep = (part: string) => (containsTopic(resting, part) ? undefined : part);
-  return { intent: keep(s.plan.intent), friction: keep(s.plan.friction), pressure: keep(s.plan.pressure) };
+  const prior = s.chapters[weekOf(s.day) - 2];
+  const friction =
+    prior?.conflictSource && prior.nextConflict === s.plan.friction ? currentConflict(s) : s.plan.friction;
+  return { intent: keep(s.plan.intent), friction: keep(friction), pressure: keep(s.plan.pressure) };
 }

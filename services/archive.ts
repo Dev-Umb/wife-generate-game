@@ -173,6 +173,8 @@ const chapter = z.object({
   echo: text,
   nextGoal: label,
   nextTitle: text,
+  nextConflict: label.optional(),
+  conflictSource: z.object({ id, quote: label }).optional(),
 });
 const thread = z.object({
   id,
@@ -288,6 +290,18 @@ export function restoreArchive(raw: string): Save {
   }
   if (
     indexes.size !== s.episodes.length ||
+    s.chapters.some((ch) => {
+      if (!ch.conflictSource) return false;
+      const { id, quote } = ch.conflictSource;
+      const t = s.turns[seen.get(id) ?? -1];
+      return (
+        !ch.nextConflict ||
+        !t ||
+        weekOf(t.day) !== ch.week ||
+        privateTurn(t) ||
+        !(t.scene.action.includes(quote) || t.scene.line.includes(quote))
+      );
+    }) ||
     s.episodes.some(
       (ep) =>
         ep.day > date ||

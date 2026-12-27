@@ -1,9 +1,30 @@
 /** Only public words from the current branch can overturn a proposed
  * goal. Recompute candidates after import, a fork or a memory withdrawal.
  * Do not use day summaries, future plans or player assertions as proof. */
-import { grams, norm, visibleTurns } from './memory.ts';
+import { grams, norm, visibleTurns, isMuted } from './memory.ts';
 import { weekOf, type Save } from './types.ts';
 import type { Model } from './model.ts';
+
+/** A later chapter never inherits the first week's obstacle. In particular a
+ * remembered consequence loses authority when its source is withdrawn. */
+export function currentConflict(s: Save, day = s.day) {
+  const week = weekOf(day);
+  if (week === 1) return s.book.conflict;
+  const prior = s.chapters[week - 2];
+  if (!prior?.nextConflict || prior.week !== week - 1) return '';
+  if (prior.conflictSource) {
+    const { id, quote } = prior.conflictSource;
+    const t = s.turns.find((t) => t.id === id);
+    if (
+      !t ||
+      isMuted(s, id) ||
+      weekOf(t.day) !== prior.week ||
+      ![t.scene.line, t.scene.action].some((x) => x.includes(quote))
+    )
+      return '';
+  }
+  return prior.nextConflict;
+}
 
 export function sequelEvidence(s: Save, goal: string) {
   const cues = grams(goal.replaceAll(s.book.name, '').replaceAll(s.seed.player, ''));
