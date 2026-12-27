@@ -19,7 +19,7 @@ import { settlement, similarity } from './continuity.ts';
 import { turningPoints } from './arc.ts';
 import { sequence, progressContext, unverifiedGrant } from './sequence.ts';
 import { effectContext } from './effects.ts';
-import { repeatedGoal, currentConflict } from './nextChapter.ts';
+import { repeatedGoal, currentConflict, reviewSequel } from './nextChapter.ts';
 import { absenceContext } from './meetings.ts';
 import { chooseBond, relationshipChoices, relationshipData } from './relationship.ts';
 import {
@@ -911,7 +911,7 @@ function directionFor(s: Save, { nextGoal, nextTitle, nextConflict }: ProposedWe
 }
 function proposeWeek(s: Save, final: Turn['scene'], week = history(s)) {
   const plan =
-    '给下一章构想一个由此生长、行动和追求均不同的新愿望。优先考虑这周她主动提出但尚未赴的约、想做却没敢做的事，或者最后一句话给她的触动。这些经历比角色职业和口头禅更重要。二人约好同行，就考虑她本人想为这段相处做些什么。不要强行拼接不同的线索。比喻、图案和玩笑都不能当作实物使用。绝不换个物件做同一件事。给余韵，不做预告片，不硬埋阴谋。';
+    '给下一章构想一个由此生长、行动和追求均不同的新愿望。优先考虑这周她主动提出但尚未赴的约、想做却没敢做的事，或者最后一句话给她的触动。这些经历比角色职业和口头禅更重要。二人约好同行，就考虑她本人想为这段相处做些什么。日常邀约只是开场。玩家可以拒绝，她在那件事里仍有想亲自办到的结果。若开口本身有不可收回的分量，不必再加任务。不要强行拼接不同的线索。比喻、图案和玩笑都不能当作实物使用。绝不换个物件做同一件事。给余韵，不做预告片，不硬埋阴谋。';
 
   const context = {
     下一周仍然重要的约定: s.threads
@@ -985,9 +985,16 @@ export async function openingWish(model: Model, s: Save, signal?: AbortSignal): 
   };
   if (!model.splitDirection) return current;
   const invalid = sequelIssue(s, current.nextGoal, current.nextTitle);
-  const previous = invalid ? undefined : await repeatedGoal(model, s, current.nextGoal, signal);
+  const { repeated: previous, extended } = invalid
+    ? {}
+    : await reviewSequel(model, s, current.nextGoal, signal, true);
   signal?.throwIfAborted();
-  if (!invalid && !previous) return current;
+  if (!invalid && !previous) {
+    if (!extended || sequelIssue(s, extended, current.nextTitle)) return current;
+    const retread = await repeatedGoal(model, s, extended, signal);
+    signal?.throwIfAborted();
+    return retread ? current : { ...current, nextGoal: extended };
+  }
   const last = visibleTurns(s).at(-1);
   if (!last) return current;
   const { next } = proposeWeek(s, last.scene);
