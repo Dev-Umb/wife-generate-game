@@ -13,6 +13,28 @@ export type Draft = Omit<Proposal, 'options'>;
 type Surface = Pick<Draft, 'action' | 'line' | 'title' | 'mood'>;
 type RecordFields = Omit<Draft, keyof Surface | 'change'>;
 
+/** Answering a question is not permission to alter a goal, promise or item. */
+export function recallProposal({ title, mood, line, action }: Surface, cues: string[]): Proposal {
+  return {
+    title,
+    mood,
+    line,
+    action,
+    cues,
+    change: line || action,
+    options: [],
+    anchors: [],
+    goalStatus: 'open',
+    next: '',
+    item: '',
+    discovery: '',
+    agreement: '',
+    cancel: '',
+    replaces: '',
+    bond: 'steady',
+  };
+}
+
 /** Split only full, shared scenes. The person writing what we see has
  * no bookkeeping chores. A separate pass indexes the actual sentences,
  * with no access to the companion's private diary or unrevealed plans.

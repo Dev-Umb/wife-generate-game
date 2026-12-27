@@ -111,7 +111,14 @@ function propCheck(s: Save, c: Command, p: Scene) {
     },
   };
 }
-export async function playerOptions(model: Model, s: Save, c: Command, p: Scene, signal?: AbortSignal) {
+export async function playerOptions(
+  model: Model,
+  s: Save,
+  c: Command,
+  p: Scene,
+  signal?: AbortSignal,
+  allowOption?: (text: string) => boolean
+) {
   if (c.kind === 'resolve') return;
   const self = s.seed.player && s.seed.player !== '我' ? s.seed.player : '玩家';
   const family = Array.from(
@@ -147,6 +154,7 @@ export async function playerOptions(model: Model, s: Save, c: Command, p: Scene,
     ) ||
       [...o.matchAll(/把.{0,6}([\p{Script=Han}])了吧/gu)].some((m) => s.goal.includes(m[1])));
   const allowed = (o: string) =>
+    (!allowOption || allowOption(o)) &&
     playable(s, c, o) &&
     !(correcting && /两[个颗张枚件份]|另一|第二|其中一|备用|复制/.test(o)) &&
     !clockIssue(s.period, o, s) &&
@@ -214,29 +222,35 @@ export async function playerOptions(model: Model, s: Save, c: Command, p: Scene,
           self +
           '。第一条接住对方最后一句话，第二条换一个选择，让行动、态度或两人的距离发生变化。两项应该带来不同后果，避免套话开场和采访式提问。不要把职业当成当前所在的场合。禁止反过来询问自己家人、物品的情况，或向自己打招呼。不要代替对方做她的工作，不能凭空增加物品、情报或债务。' +
           mode,
-        data: {
-          我本人: [s.seed.player || '玩家', atWork ? s.seed.playerRole : undefined],
-          另一个人: privateScene ? undefined : [s.book.name, s.book.identity],
-          地点: s.remote && !privateScene ? undefined : s.location,
-          需遵守: [s.book.law, s.seed.rules, s.seed.limits],
-          我刚说过或做过: correcting ? undefined : c.text,
-          我看见: p.action || undefined,
-          对方发言已标明人物: p.line
-            ? p.line.replace(/我|你/g, (x) => (x === '我' ? s.book.name : self))
-            : undefined,
-          属于我自己的亲人: family.length ? family : undefined,
-          说话人归属: unknown
-            ? '对方暂时想不起来。可以提供方向或换个话题。不能替玩家发明具体答案、名字或往事。'
-            : byOther
-              ? '我问的是对方的创作或经历。第一句说听后的感受，我不是作者。'
-              : remembering
-                ? '我提出过问题，对方已回答。此刻只说我的感受或问一个新的问题。禁止重述答案、替自己答题、编造过去、评论记性。能把话题带到两个人眼前的事情上。'
+        data: allowOption
+          ? {
+              我本人: self,
+              眼前: [p.action, p.line],
+              约束: '刚才有一件不便开口的事。不要提及、重述或打听那件事，只接眼前或换一个话题。',
+            }
+          : {
+              我本人: [s.seed.player || '玩家', atWork ? s.seed.playerRole : undefined],
+              另一个人: privateScene ? undefined : [s.book.name, s.book.identity],
+              地点: s.remote && !privateScene ? undefined : s.location,
+              需遵守: [s.book.law, s.seed.rules, s.seed.limits],
+              我刚说过或做过: correcting ? undefined : c.text,
+              我看见: p.action || undefined,
+              对方发言已标明人物: p.line
+                ? p.line.replace(/我|你/g, (x) => (x === '我' ? s.book.name : self))
                 : undefined,
-          可用物件仅限: '当前这幕中写明在场的东西。禁止虚构新活动、安排、约定或工具。没有道具就说话。',
-          已经办完: privateScene ? undefined : receipts(s).slice(-3),
-          不要提议重做: privateScene ? undefined : done?.goalProof || undefined,
-          现在轮到我: self + '。' + mode,
-        },
+              属于我自己的亲人: family.length ? family : undefined,
+              说话人归属: unknown
+                ? '对方暂时想不起来。可以提供方向或换个话题。不能替玩家发明具体答案、名字或往事。'
+                : byOther
+                  ? '我问的是对方的创作或经历。第一句说听后的感受，我不是作者。'
+                  : remembering
+                    ? '我提出过问题，对方已回答。此刻只说我的感受或问一个新的问题。禁止重述答案、替自己答题、编造过去、评论记性。能把话题带到两个人眼前的事情上。'
+                    : undefined,
+              可用物件仅限: '当前这幕中写明在场的东西。禁止虚构新活动、安排、约定或工具。没有道具就说话。',
+              已经办完: privateScene ? undefined : receipts(s).slice(-3),
+              不要提议重做: privateScene ? undefined : done?.goalProof || undefined,
+              现在轮到我: self + '。' + mode,
+            },
         fields: {
           options: list('我的两种主动回应，走向不同。每条8至22字，直接写第一人称，不写我的名字。', 2, 2),
         },

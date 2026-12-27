@@ -1,4 +1,5 @@
 import { visibleParts } from './voices.ts';
+import { quietQuestion } from './questions.ts';
 import { DraftChecks } from './revision.ts';
 import { grams, norm, isMuted, visibleTurns, settlement } from './memory.ts';
 import { renewedWish } from './resumption.ts';
@@ -605,7 +606,7 @@ function checkContinuity(scene: Scene, s: Save, c: Command, quoting: boolean, ch
     !scene.title ||
     !scene.change ||
     (!scene.action && ((!s.remote && c.kind !== 'talk' && c.kind !== 'resolve') || !scene.line)) ||
-    (!scene.line && c.kind === 'talk' && !s.remote)
+    (!scene.line && c.kind === 'talk' && !s.remote && !(quoting && quietQuestion(c.text)))
   )
     return '缺少场景、回应或可核实的变化';
   if (

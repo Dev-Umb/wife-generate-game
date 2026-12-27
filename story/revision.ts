@@ -24,7 +24,13 @@ export class DraftChecks {
     return this.findings.map((f) => f.issue).join(' ');
   }
 }
-type Render = { proposal: Proposal; recalled: string[]; context?: Turn['context'] };
+export type Render = {
+  proposal: Proposal;
+  recalled: string[];
+  context?: Turn['context'];
+  /** A per-turn filter for suggestions. Never part of a save or model input. */
+  allowOption?: (text: string) => boolean;
+};
 
 /** Keep an entire approved candidate, never fragments from different attempts.
  * Only a completed hard review admits a candidate. Abort and transport failures

@@ -1,9 +1,11 @@
 import { visibleParts } from './voices.ts';
-import { chooseDraft, type DraftObserver } from './revision.ts';
+import { chooseDraft, type DraftObserver, type Render } from './revision.ts';
 import { list, type Model, type Task } from './model.ts';
 import { inVoice } from './reference.ts';
 import { observeDraft } from './context.ts';
-import { composeScene, type Proposal, type Draft } from './composition.ts';
+import { composeScene, recallProposal, type Proposal, type Draft } from './composition.ts';
+import { quietQuestion } from './questions.ts';
+import { discreetReply } from './discretion.ts';
 import {
   opensAt,
   todaysMeeting,
@@ -987,7 +989,7 @@ async function writeScene(
   progress: Progress,
   signal?: AbortSignal,
   observe?: DraftObserver
-) {
+): Promise<Render & { attempts: number }> {
   if (solo(s, c)) return writeSolo(model, s, c, signal, observe);
   // Arrival and speaking can share one input. The day, place, message
   // recipient and privacy boundaries are already resolved by play().
@@ -1007,6 +1009,7 @@ async function writeScene(
   const records = recordsFor(s, spoken);
   const specific = !!records.owed || !!records.trail?.submission || !!records.entrusted;
   const guest = !specific && !records.scope && !skipsTime(c.text) ? addressedGuest(s, spoken) : undefined;
+  const quiet = ['talk', 'meet', 'move', 'advance'].includes(c.kind) && quietQuestion(c.text);
   if (
     !guest &&
     !changesSubject(c) &&
@@ -1015,9 +1018,10 @@ async function writeScene(
     !specific &&
     (!help || help.kind === 'question') &&
     !pending &&
-    (precise || asksForEvent(s, spoken))
+    (quiet || precise || asksForEvent(s, spoken))
   ) {
     progress('想起你们说过的话…');
+    if (quiet) return discreetReply(model, s, { ...spoken, kind: 'talk' }, quiet, signal, observe);
     const event = precise ? undefined : await recallEvent(model, s, spoken, signal);
     const gap =
       !precise &&
@@ -1029,22 +1033,10 @@ async function writeScene(
         : undefined;
     const reply = precise ? await recallLine(model, s, spoken, facts, signal) : (event?.reply ?? gap?.reply);
     if (reply) {
-      const proposal: Proposal = {
-        ...reply,
-        options: [],
-        action: '',
-        change: reply.line,
-        cues: event?.cues ?? gap?.cues ?? [...facts.exact, ...(facts.relation ? [facts.relation] : [])],
-        anchors: [],
-        goalStatus: 'open',
-        next: '',
-        item: '',
-        discovery: '',
-        agreement: '',
-        cancel: '',
-        replaces: '',
-        bond: 'steady',
-      };
+      const proposal = recallProposal(
+        { ...reply, action: '' },
+        event?.cues ?? gap?.cues ?? [...facts.exact, ...(facts.relation ? [facts.relation] : [])]
+      );
       const ids = event?.ids ??
         gap?.ids ?? [
           facts.quotes[0].turn,
@@ -1989,7 +1981,7 @@ export async function play(
     c.kind === 'begin' ? '揭开第一幕…' : c.kind === 'resolve' ? '写下这一周的结局…' : '下一幕正在发生…'
   );
   const rendered = await writeScene(model, next, c, progress, signal, onDraft);
-  const { proposal, recalled, attempts } = rendered;
+  const { proposal, recalled, attempts, allowOption } = rendered;
   if (!suggestions) proposal.options = [];
   else if (c.kind !== 'resolve' && !proposal.options.length && deferOptions) {
     // The reader can paint and persist the verified scene immediately.
@@ -1998,13 +1990,13 @@ export async function play(
     deferOptions(async (abort) => {
       abort.throwIfAborted();
       const draft = { ...proposal, options: [] as string[] };
-      await playerOptions(model, snapshot, c, draft, abort);
+      await playerOptions(model, snapshot, c, draft, abort, allowOption);
       abort.throwIfAborted();
       return draft.options;
     });
   } else if (c.kind !== 'resolve') {
     if (!proposal.options.length) progress('留出你的选择…');
-    await playerOptions(model, next, c, proposal, signal);
+    await playerOptions(model, next, c, proposal, signal, allowOption);
   }
   const { agreement: _, cancel: __, replaces, ...scene } = proposal;
   const now = Date.now();

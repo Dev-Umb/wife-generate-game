@@ -22,6 +22,27 @@ export const recallingAdvice = (text: string) =>
 
 export const asksOriginal = (text: string) => /原话|原文|逐字|一字不差|原句|复述|再念/.test(text);
 
+/** Only a separate, earlier question may be answered aloud. In
+ * “还记得吗？点点头就好” the question itself is confidential. */
+export function quietQuestion(text: string) {
+  const gesture = text.match(/点(?:点|一下|个)?头|眨(?:眨|一下|个)?眼|打个手势|给个眼色/)?.[0];
+  if (!/记得|记不记|想得起|有印象|还记着|没忘/.test(text)) return;
+  if (
+    !/(?:别|不要|不用|不许|不必|不能)(?:再|当众|直接|把它)?(?:说出来|说出口|说破|复述|讲出来|念出来|说出[来去]?|出声|开口)|保密就好/.test(
+      text
+    ) &&
+    !(
+      gesture &&
+      /(?:就|只要?|光)(?:给我)?(?:点|眨|打个手势|给个眼色)|(?:头|眼|手势|眼色)(?:就好|就行|就够)/.test(text)
+    )
+  )
+    return;
+  const split = /([^“「『"。！？!?]+[？?])[”」』"\s]*[“「『"]?(?:还有|另外|至于|关于|再有|另一件)/.exec(text);
+  const open = split?.[1].trim() ?? '';
+  const silent = split ? text.slice(split.index + split[0].length) : text;
+  return { open, silent, gesture };
+}
+
 /** Asking whether something can happen later is no order to stage it now. */
 export function asksAboutPlans(text: string) {
   const part = questionFocus(text);

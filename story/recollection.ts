@@ -10,6 +10,7 @@ import {
   norm,
   recall,
   recollectionDay,
+  visibleTurns,
 } from './memory.ts';
 import { FormatError, type Model } from './model.ts';
 import { timeOf, weekOf, type Command, type Emotion, type Save, type Turn } from './types.ts';
@@ -241,6 +242,15 @@ function together(pools: Turn[][]) {
 
 export function moments(s: Save, q: string) {
   return together(questionPools(s, q));
+}
+
+/** “那件事” deliberately omits searchable nouns. Give explicit requests
+ * for confidence their own share of the same nine-scene reading budget. */
+export function discreetMoments(s: Save, silent: string, open: string) {
+  const confidences = visibleTurns(s).filter((t) =>
+    /保密|秘密|别告诉(?!我)|不能让.{1,8}知道|不要告诉|别说出|只告诉你/.test(t.text)
+  );
+  return together([confidences.reverse(), rankedMoments(s, silent), open ? rankedMoments(s, open) : []]);
 }
 interface Answer {
   first: string;
