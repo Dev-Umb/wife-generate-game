@@ -1,6 +1,7 @@
 import { declarativeText, grams, isMuted, norm, statements } from './memory.ts';
 import type { Command, Save, Thread } from './types.ts';
 import type { Model } from './model.ts';
+import { meetingCancellation } from './meetings.ts';
 
 const cancellation = /取消|撤销|撤回|作废|收回|不去|别再|不再|改成|改到|改期|算了|不想|不用|不要了|不约|改天/;
 const media =
@@ -67,8 +68,14 @@ export function rememberChange(s: Save, c: Command) {
   const open = s.threads.filter((t) => t.state === 'open' && !isMuted(s, t.source));
   if (privacy || cancellation.test(text)) {
     const opposite = privacy === 'private' ? 'share' : 'private';
-    const possible = open.filter((t) => (privacy ? (t.kind ?? consent(t.text)) === opposite : !t.kind));
-    const targets = possible.filter((t) => common(text, t.text));
+    const possible = open.filter((t) =>
+      privacy
+        ? (t.kind ?? consent(t.text)) === opposite
+        : !t.kind && meetingCancellation(s, t, text) !== false
+    );
+    const targets = possible.filter(
+      (t) => common(text, t.text) || (!privacy && meetingCancellation(s, t, text) === true)
+    );
     // An unqualified "cancel" is ambiguous if there are multiple open plans.
     if (targets.length === 1) setAgreement(targets[0], c.id, 'cancelled', text);
     else if (
@@ -87,6 +94,7 @@ export function recordAgreement(s: Save, c: Command, agreement: string, cancelle
   const previous = s.threads.find((t) => t.text === cancelled && t.state === 'open' && t.id !== c.id);
   if (
     previous &&
+    meetingCancellation(s, previous, text) !== false &&
     cancellation.test(text) &&
     !/别取消|不取消|没取消|不撤|别撤|不要撤/.test(text) &&
     (common(text, previous.text) || s.threads.filter((t) => t.state === 'open').length === 1)

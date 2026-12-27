@@ -357,10 +357,10 @@ export function testimony(s: Save, c: Command): Testimony {
   ) {
     const meeting = todaysMeeting(s);
     if (meeting && !s.places.some((p) => query.includes(p) && !meeting.place.includes(p))) {
-      const { turn, time, place, activity } = meeting;
+      const { turn, reply, time, place, activity } = meeting;
       const wantsPlan = /干什么|做什么|干嘛|干啥|为了什么|什么事|来干/.test(query);
       return {
-        quotes: [quoteSource(turn, '角色', turn.scene.line), quoteSource(turn, '玩家', turn.text)],
+        quotes: [quoteSource(turn, '角色', turn.scene.line), quoteSource(reply, '玩家', reply.text)],
         exact: [
           time,
           ...(/哪儿|哪里|地点|在哪/.test(query) ? [place] : []),

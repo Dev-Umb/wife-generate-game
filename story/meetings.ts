@@ -1,14 +1,13 @@
 import { hiddenSources, norm, smallNumber } from './memory.ts';
 import { dueDay, skipsTime } from './timeline.ts';
-import { timeOf, type Command, type Save, type Turn } from './types.ts';
+import { timeOf, type Command, type Save, type Turn, type Thread } from './types.ts';
 
 // Only an explicit date, a time and an affirmative answer make a meeting.
 // Store none of this twice: read the actual exchange in the current branch.
 const clock =
   /(凌晨|清晨|早上|早晨|早|上午|午前|中午|下午|午后|薄暮|傍晚|黄昏|晚上|夜晚|夜里|晚|深夜)?[，、\s]*([一二两三四五六七八九十零\d]{1,3})(点(?:半|[一二三四五六七八九十零\d]{1,3}分)?|[:：]\d\d)/;
-const proposal = new RegExp('(?:明天|明日|明儿|明(?=[早晚晨]))' + clock.source);
 const change =
-  /改约|改成|改到|改时间|改天|取消|另约|算了|不见了|不用等|别等|先不约|不去|去不了|不来了|不约了|没法去|没空|不行|说不准|再说吧|再考虑/;
+  /改约|改期|改成|改到|改时间|改天|取消|另约|算了|不见(?!不散)|不用等|别等|先不约|不去|去不了|不来了|不约了|没法去|没空|不行|说不准|再说吧|再考虑/;
 function minutes(suffix: string) {
   if (suffix === '点') return 0;
   if (suffix === '点半') return 30;
@@ -35,92 +34,206 @@ export function timeSlot(word: string) {
   if (/早|晨/.test(word)) return 0;
 }
 
-function accepted(s: Save, t: Turn) {
-  const answer = t.scene.line;
+const date =
+  /大后[天日]|后[天日]|明天|明日|明儿|明(?=[早晚晨])|今[天日]|今(?=[早晚夜晨])|(?:下|本|这)?个?(?:周|星期|礼拜)[一二三四五六日天]/g;
+const periodName =
+  /凌晨|清晨|早上|早晨|上午|午前|中午|下午|午后|薄暮|傍晚|黄昏|晚上|夜晚|夜里|深夜|午夜|(?<=[今明])[晚夜早晨]/;
+const tentative =
+  /如果|假如|要是|万一|假设|说不定|看情况|尽量|不一定|没答应|不见得|没说好|不确定|未必|可能去|能不能来|再考虑|再说吧/;
+const invite =
+  /见(?:面|一面|吧|好|吗|么|呀|[，,！。？?]|$)|约(?:你|在|好|个|我)|陪我|一起|等我|等你|来吗|碰头|跟我|会合|集合/;
+const yes =
+  /见(?:面)?[。！了，、]|见$|不见不散|说定|一言为定|没问题|我等你|我来找你|我会到|准时|一定到|成交|我答应|(?:^|[，。！、\s“「])(?:好[的啊呀哇嘞吧]?|成|行[啊呀吧]?|没问题)(?=[！!，,。…、～\s”」]|$)/;
+
+// Weekday names are relative to the game's seven-day weeks, never the host clock.
+function dateOf(token: string, spoken: number) {
+  const weekday = '一二三四五六日'.indexOf(token.slice(-1).replace('天', '日'));
+  if (!/(?:周|星期|礼拜)/.test(token)) {
+    if (token === '明') return spoken + 1;
+    if (token === '今') return spoken;
+    return dueDay(token, spoken);
+  }
+  const when = spoken - ((spoken - 1) % 7) + weekday;
+  return when + (token.startsWith('下') || (when < spoken && !/^[这本]/.test(token)) ? 7 : 0);
+}
+function dates(text: string, spoken: number) {
+  return new Set([...text.matchAll(date)].map((m) => dateOf(m[0], spoken)));
+}
+
+// An answer can ask about an umbrella without reopening the time or the place.
+function uncertain(text: string, places: string[]) {
+  return (
+    tentative.test(text) ||
+    /没想好|不答应|不能答应|不愿意|不肯去|不是我说的|是[他她]说的|[他她]说[“「]|不想见/.test(text) ||
+    text.split(/[。！!，,；\n]/).some((clause) => {
+      if (!/[?？]/.test(clause)) return false;
+      return (
+        /几点|几时|时间|地点|在哪|哪里|哪儿|什么时候|见|碰头|去吗|来吗|赴约|改|约|行吗|确定|可以吗|好[啊呀]?吗/.test(
+          clause
+        ) ||
+        clock.test(clause) ||
+        periodName.test(clause) ||
+        places.some((p) => clause.includes(p))
+      );
+    })
+  );
+}
+function calledOff(text: string, said: number, day: number, place: string) {
+  return text.split(/[，,。；！!\n]/).some((part) => {
+    if (
+      !change.test(part) ||
+      /[?？]|如果|要是|不取消|别取消|不要取消|不用取消|没有取消|并未取消|照旧|不改期|不改约/.test(part)
+    )
+      return false;
+    const when = dates(part, said);
+    if (when.size && !when.has(day) && !/改到|改成|改约/.test(part)) return false;
+    // Locate the subject of the cancellation in the same clause. A relative's
+    // schedule or an unrelated job cannot speak for either party.
+    const subject = part.match(change)!;
+    const before = part.slice(0, subject.index);
+    if (
+      /(?:我|你|他|她)(?:的)?(?:爸|妈|哥|姐|弟|妹|同事|同学|朋友|老师|家人)|他|她|别人/.test(before) &&
+      !/(?:我们|我|你)$/.test(before)
+    )
+      return false;
+    if (/没空(?:去)?(?:买|看|接|取|帮|修|拿|写|做|上班|吃|工作)/.test(part)) return false;
+    return (
+      /别等我|不用等我|改约|改期|改时间|不约了|另约|不见了|我们改天|改天再见|(?:约会|约定|见面|碰头|赴约|会合)|^(?:不去了?|不来了|取消|改天|算了|去不了)[吧啊了]?$/.test(
+        part
+      ) ||
+      before.includes(place) ||
+      /(?:我|你|我们|咱们)(?:今天|明[天晚早]|后天|今晚|这次|这回|也|就|都|真的|实在|暂时|恐怕|可能)*$/.test(
+        before
+      ) ||
+      /^(?:明天|明晚|今天|今晚|后天|这次|那天)(?:的约)?$/.test(before)
+    );
+  });
+}
+
+/** A model can suggest closing an old thread. Do not let that suggestion
+ * bypass the same date and speaker check used by the calendar. */
+export function meetingCancellation(s: Save, plan: Thread, words: string) {
+  if (plan.kind || !invite.test(plan.text)) return;
+  const when = dates(plan.text, plan.day);
+  const day = [...when][0];
+  if (when.size !== 1 || !day) return;
+  const place = namedPlaces(s.places, plan.text)[0];
+  if (!place) return;
+  if (!calledOff(words, s.day, day, place)) return false;
+  if (dates(words, s.day).has(day) || words.includes(place)) return true;
+}
+function namedPlaces(places: string[], words: string) {
+  const names = places
+    .filter((p) => words.includes(p))
+    .filter((p, _, all) => !all.some((x) => x !== p && x.includes(p)));
+  // Match only a shared *ending* at the place in an invitation. If the map
+  // contains two beaches, "海滩" alone selects neither.
+  if (names.length) return names;
+  const result = new Set<string>();
+  for (const m of words.matchAll(
+    /(?:在|到|去|来|[，,])([^，。？！?!、\s]{2,24}?)(?=见|碰头|会合|集合|等|[，,。！？]|$)/gu
+  )) {
+    const short = m[1];
+    for (const p of places) if (p.endsWith(short)) result.add(p);
+  }
+  return [...result];
+}
+
+function appointmentTime(invitation: string, answer: string) {
+  const [offer, reply] = [invitation, answer].map((words) => [
+    ...words.matchAll(new RegExp(clock.source, 'g')),
+  ]);
+  if (offer.length > 1 || reply.length > 1) return;
+  const a = offer[0],
+    b = reply[0];
+  const period = a?.[1] || invitation.match(periodName)?.[0];
+  const otherPeriod = b?.[1] || answer.match(periodName)?.[0];
+  if (!a && !period) return;
+  const n = a ? hourOf(a[2]) : undefined,
+    other = b ? hourOf(b[2]) : undefined;
   if (
-    !answer ||
-    change.test(answer) ||
-    /[？?]|如果|要是|说不定|没答应|不见得|不一定|后天/.test(answer) ||
-    !/见[。！了，、]|见$|不见不散|说定|一言为定|好啊|好呀|没问题|我等你|我来找你|准时|一定到|成交|我答应/.test(
-      answer
+    [a, b].some(
+      (m) => m && !(hourOf(m[2]) >= 0 && hourOf(m[2]) <= 23 && minutes(m[3]) >= 0 && minutes(m[3]) < 60)
     )
   )
     return;
-  const offers = t.text
-    .split(/[。！？?!\n]/)
-    .filter((w) => proposal.test(w) && /(?:见|约|陪|一起|等我|等你|来吗|碰头|跟我|我们|咱们)/.test(w));
-  if (offers.length !== 1) return;
-  const invitation = offers[0];
-  if (change.test(invitation) || /假如|要是|如果|万一|要不改|假设/.test(invitation)) return;
-  const [, period, hour, suffix] = proposal.exec(invitation)!;
-  if ([invitation, answer].some((x) => [...x.matchAll(new RegExp(clock.source, 'g'))].length > 1)) return;
-  const n = hourOf(hour),
-    minute = minutes(suffix);
-  const response = clock.exec(answer);
-  if (!(n >= 0 && n <= 23 && minute >= 0 && minute < 60)) return;
-  const slot = slotFor(period, n);
-  const other = response ? hourOf(response[2]) : n;
-  const replySlot = response ? slotFor(response[1], other) : undefined;
+  const slot = slotFor(period, n ?? NaN),
+    replySlot = slotFor(otherPeriod, other ?? NaN);
   if (
-    response &&
-    (!(other >= 0 && other <= 23) ||
-      minutes(response[3]) !== minute ||
-      (other !== n && !(Math.abs(other - n) === 12 && (slot ?? replySlot ?? 0) >= 2)))
+    a &&
+    b &&
+    (minutes(a[3]) !== minutes(b[3]) ||
+      (n !== other && !(Math.abs(n! - other!) === 12 && (slot ?? replySlot ?? 0) >= 2)))
   )
     return;
   if (slot !== undefined && replySlot !== undefined && slot !== replySlot) return;
-  // Do not attach a second location in the answer to an invitation
-  // elsewhere. A longer map label can contain a shorter one.
-  const places = s.places
-    .filter((p) => invitation.includes(p) || answer.includes(p))
-    .filter((p, _, all) => !all.some((x) => x !== p && x.includes(p)));
-  if (places.length !== 1) return;
-  const place = places[0];
+  const label = period || otherPeriod || '';
+  const now = /^(?:晚上|晚)$/.test(label) ? '今晚' : /^(?:早上|早)$/.test(label) ? '今早' : '今天' + label;
+  return { slot: slot ?? replySlot, time: now + (a ? a[2] + a[3] : b ? b[2] + b[3] : '') };
+}
+
+function accepted(s: Save, turn: Turn, reply: Turn, day: number) {
+  const fromPlayer = turn === reply;
+  const question = fromPlayer ? turn.text : turn.scene.line;
+  const answer = fromPlayer ? reply.scene.line : reply.text;
+  if (!answer || !yes.test(answer) || uncertain(answer, s.places)) return;
+  const offers = question.split(/[。！？?!\n]/).filter((x) => invite.test(x) && dates(x, turn.day).size);
+  if (offers.length !== 1) return;
+  const invitation = offers[0],
+    when = dates(invitation, turn.day);
+  if (when.size !== 1 || !when.has(day) || tentative.test(invitation) || day < reply.day) return;
+  const response = dates(answer, reply.day);
+  if (response.size && (!response.has(day) || response.size > 1)) return;
+  const time = appointmentTime(invitation, answer);
+  if (!time) return;
+  const places = new Set([...namedPlaces(s.places, invitation), ...namedPlaces(s.places, answer)]);
+  if (places.size !== 1) return;
+  const [place] = places;
+  if (calledOff(invitation, turn.day, day, place) || calledOff(answer, reply.day, day, place)) return;
   const part = invitation.match(/(?:一起|陪我|跟我|咱们|我们)([^。，,！？?!”」]{2,32})$/u)?.[1];
   const activity = part
     ?.replace(/(?:好不好|可以吗|行不行|怎么样|如何|行吗|好吗|好么|好嘛|吧|吗|么)$/u, '')
     .trim();
-  const label = period || response?.[1] || '';
-  const now =
-    label === '晚上'
-      ? '今晚'
-      : label === '早上'
-        ? '今早'
-        : label === '早' || label === '晚'
-          ? '今' + label
-          : '今天' + label;
   return {
-    turn: t,
+    turn,
+    reply,
     place,
-    slot: slot ?? replySlot,
-    time: now + hour + suffix,
+    ...time,
     activity: activity && norm(activity).length >= 2 && !activity.includes(place) ? activity : undefined,
   };
 }
 
-/** Only the next day, and only an unambiguous agreement. A forgotten,
- * changed or cancelled source must not set the scene clock. */
-export function todaysMeeting(s: Save, at?: string) {
+/** Pair the two actual speakers. A private, muted or intervening exchange
+ * must never turn an unrelated "好" into consent. */
+export function meetingOn(s: Save, day: number, at?: string) {
   const hidden = hiddenSources(s);
-  const visible = s.turns.filter((t) => t.day >= s.day - 1 && !hidden.has(t.id));
-  const candidates = visible.flatMap((t, i) => {
-    if (t.day !== s.day - 1) return [];
-    const meet = accepted(s, t);
+  const rows = s.turns.filter((t) => t.day >= day - 13 && t.day <= day);
+  const candidates = rows.flatMap((t, i) => {
+    if (hidden.has(t.id)) return [];
+    const prior = rows[i - 1];
+    const meet =
+      accepted(s, t, t, day) ??
+      (prior && prior.day === t.day && !hidden.has(prior.id) ? accepted(s, prior, t, day) : undefined);
     if (!meet || (at && meet.place !== at)) return [];
-    if (s.threads.some((r) => r.source === t.id && r.state === 'cancelled')) return [];
+    if (s.threads.some((r) => (r.source === t.id || r.source === meet.turn.id) && r.state === 'cancelled'))
+      return [];
     if (
-      visible
+      (meet.turn !== t && calledOff(t.scene.line, t.day, day, meet.place)) ||
+      rows
         .slice(i + 1)
         .some(
           (n) =>
-            change.test(n.text + n.scene.line) &&
-            (n.text + n.scene.line).match(/约|改到|明天|见面|别等|不来了|取消|不用等|改天|改时间/)
+            !hidden.has(n.id) &&
+            (calledOff(n.text, n.day, day, meet.place) || calledOff(n.scene.line, n.day, day, meet.place))
         )
     )
       return [];
     return [meet];
   });
   return candidates.length === 1 ? candidates[0] : undefined;
+}
+export function todaysMeeting(s: Save, at?: string) {
+  return meetingOn(s, s.day, at);
 }
 
 /** Only regular opening hours can guide a blank morning. A player's
