@@ -146,3 +146,16 @@ test('an early success affects tomorrow through an actual consequence rather tha
   assert.equal(next.plan.friction, friction);
   assert.match(JSON.stringify(m.requests.find((t) => t.name === 'scene')!.data), /陪外婆赶集/);
 });
+test('choosing an opening place on day eight keeps the new obstacle in the actual scene prompt', async () => {
+  const s = week();
+  const m = fake((t) => (t.name === 'new_goal' ? candidate : undefined));
+  m.splitDirection = true;
+  const ch = await conclude(m, s);
+  s.chapters.push(ch);
+  const author = fake((t) => (t.name === 'scene' ? uniqueScene(8) : undefined));
+  const next = await play(s, { ...command('continue'), destination: s.places[0] }, author);
+  assert.equal(next.day, 8);
+  const sent = JSON.stringify(author.requests.find((t) => t.name === 'scene')!.data);
+  assert.ok(sent.includes(tension));
+  assert.ok(!sent.includes('怯场'));
+});

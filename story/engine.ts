@@ -650,6 +650,7 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
       上周结尾: previous.上章余波.at(-1)?.当周最后一幕以此为准,
       仍有效的约定按当时日期理解: previous.仍有效的玩家约定或限制,
       这周独立的新愿望: s.goal,
+      这周她的顾虑: previous.内在冲突,
       可以出场的人物: s.book.cast,
       边界: [previous.明确不可公开, previous.第三人表态仅限当时明确同意的范围],
       现场: focus,
