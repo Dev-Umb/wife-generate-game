@@ -17,7 +17,7 @@ import type { Model } from '../story/model.ts';
 import { turnModels } from '../story/retry.ts';
 import { artist, paper } from '../services/illustration.ts';
 import { fromLegacy, legacySeed } from '../services/novelStore.ts';
-import { makeWriter, type Study, type Workspace } from '../services/setupDraft.ts';
+import { makeWriter, type DraftArt, type Study, type Workspace } from '../services/setupDraft.ts';
 import { Artwork } from './Artwork.tsx';
 import { useCutout } from './Stage.tsx';
 import { Field, Mark, Panel, SettingsButton, Tabs, useGame, type Amend } from './ui.tsx';
@@ -206,7 +206,11 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
   const [seed, edit] = useState<Seed>(
     () => resumed?.seed ?? (legacy ? legacySeed(legacy) : draft?.seed || { ...sample })
   );
-  const [book, preview] = useState<Book | null>(resumed?.book ?? null);
+  const [proof, preview] = useState<Book | null>(resumed?.book ?? null);
+  const [beforeEdit, editing] = useState(resumed?.beforeEdit);
+  const [previous, stash] = useState<DraftArt['previous']>(resumed?.art.previous);
+  const book = beforeEdit ? null : proof;
+  const canReturn = beforeEdit && JSON.stringify(seed) === JSON.stringify(beforeEdit);
   const [portrait, show] = useState(
     resumed?.art.portrait ?? (legacy ? legacy.waifuImage || '' : (draft?.portrait ?? artist))
   );
@@ -227,30 +231,45 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
   const [generated, take] = useState<Book | undefined>(resumed?.generated);
   const [writer] = useState(() => makeWriter(resumed));
   const [unsaved, warn] = useState(false);
-  const [status, setStatus] = useState(resumed ? '草稿已恢复' : '');
-  const art = useMemo(
+  const pictures = useMemo(
     () => ({ portrait, ground, faces, places, study }),
     [portrait, ground, faces, places, study]
   );
+  const art = useMemo(() => ({ ...pictures, previous }), [pictures, previous]);
   const manuscript = useMemo(
-    () => ({ seed, book, generated, placeArt, openingOnly, legacyId: legacy?.sessionId }),
-    [seed, book, generated, placeArt, openingOnly, legacy]
+    () => ({ seed, book: proof, beforeEdit, generated, placeArt, openingOnly, legacyId: legacy?.sessionId }),
+    [seed, proof, beforeEdit, generated, placeArt, openingOnly, legacy]
   );
-  const last = useRef({ art, manuscript });
+  const restore = () => {
+    if (!previous) return;
+    const { text, pictures } = previous;
+    edit(text.seed);
+    preview(text.book);
+    editing(text.beforeEdit);
+    take(text.generated);
+    keepPlaceArt(text.placeArt);
+    limitBackground(!!text.openingOnly);
+    show(pictures.portrait);
+    setGround(pictures.ground);
+    pose(pictures.faces);
+    remember(pictures.study);
+    stash(undefined);
+  };
+  const revision = useMemo(() => ({ art, manuscript }), [art, manuscript]);
+  const last = useRef(revision);
+  const [receipt, saveReceipt] = useState({ revision, message: resumed ? '草稿已恢复' : '' });
+  const status = receipt.revision === revision ? receipt.message : '正在保存…';
   useEffect(() => {
-    if (last.current.art === art && last.current.manuscript === manuscript) return;
-    const revision = { art, manuscript };
+    if (last.current === revision) return;
     last.current = revision;
-    setStatus('正在保存…');
-    writer.save(manuscript, art).then(
-      () => {
-        if (last.current === revision) setStatus('草稿已存到书架');
-      },
-      () => {
-        if (last.current === revision) setStatus('草稿未保存，请检查其他标签页或存储空间');
-      }
+    const report = (message: string) => {
+      if (last.current === revision) saveReceipt({ revision, message });
+    };
+    writer.save(revision.manuscript, revision.art).then(
+      () => report('草稿已存到书架'),
+      () => report('草稿未保存，请检查其他标签页或存储空间')
     );
-  }, [art, manuscript, writer]);
+  }, [revision, writer]);
   // A retry belongs to this click and its exact manuscript. Going back
   // to edit or asking for a different world creates a fresh attempt.
   const step = (
@@ -274,6 +293,14 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
       signal.throwIfAborted();
       const next = await createBook(model, data, signal);
       signal.throwIfAborted();
+      // Don't discard a hand-edited proof on a failed or cancelled request.
+      if (proof)
+        stash({
+          text: beforeEdit ? { ...manuscript, seed: beforeEdit, beforeEdit: undefined } : manuscript,
+          pictures,
+        });
+      else stash(undefined);
+      editing(undefined);
       take(next);
       preview(next);
     });
@@ -332,7 +359,7 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
       }
     });
   const left = () => {
-    if (book) preview(null);
+    if (book) editing(seed);
     else void writer.flush().then(home, () => warn(true));
   };
   const update = (s: Seed) => {
@@ -380,13 +407,20 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
               <small role="status">{status}</small>
             </div>
             <h1>{book ? '故事开始之前' : legacy ? '从旧日续写' : '从一次相遇开始'}</h1>
-            <p>
-              {book
-                ? '可以改写起点。此刻，第七天的结局还不存在。'
-                : legacy
-                  ? '承接原来的交谈、回忆和物品，生成一份独立的新存档。'
-                  : '写下你在意的部分。其余留白，交给模型补全。'}
-            </p>
+            {previous ? (
+              <button className="recover-setup" onClick={restore}>
+                <RotateCw size={14} />
+                恢复刚才的内容
+              </button>
+            ) : (
+              <p>
+                {book
+                  ? '可以改写起点。此刻，第七天的结局还不存在。'
+                  : legacy
+                    ? '承接原来的交谈、回忆和物品，生成一份独立的新存档。'
+                    : '写下你在意的部分。其余留白，交给模型补全。'}
+              </p>
+            )}
           </div>
           <div className="editor-content" key={book ? 'book' : 'seed'}>
             {!book && Object.keys(places).length > 0 && (
@@ -412,6 +446,9 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
                 <button
                   className="bare"
                   onClick={() => {
+                    stash({ text: manuscript, pictures });
+                    editing(undefined);
+                    preview(null);
                     edit(seed.name || seed.world ? emptySeed() : { ...sample });
                     show(seed.name || seed.world ? '' : artist);
                     pose({});
@@ -436,7 +473,10 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
                 </button>
               )
             )}
-            <button className="primary" onClick={book ? begin : submit}>
+            <button
+              className="primary"
+              onClick={book ? begin : canReturn ? () => editing(undefined) : submit}
+            >
               {book ? (
                 <>
                   <Feather />
@@ -444,7 +484,7 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
                 </>
               ) : (
                 <>
-                  生成设定
+                  {canReturn ? '返回成稿' : '生成设定'}
                   <ArrowRight />
                 </>
               )}

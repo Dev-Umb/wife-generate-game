@@ -4,6 +4,8 @@ export interface Manuscript {
   seed: Seed;
   book: Book | null;
   generated?: Book;
+  /** A retained proof while the seed editor is open. */
+  beforeEdit?: Seed;
   legacyId?: string;
   placeArt: boolean;
   openingOnly?: boolean;
@@ -14,12 +16,16 @@ export interface Study {
   image: string;
   prompt: string;
 }
-export interface DraftArt {
+export interface DraftPictures {
   study?: Study;
   portrait: string;
   ground: string;
   faces: Expressions;
   places: Record<string, string>;
+}
+// Store one recoverable version beside the images, never in shelf metadata.
+export interface DraftArt extends DraftPictures {
+  previous?: { text: Manuscript; pictures: DraftPictures };
 }
 type Revision = { id: string; revision: number };
 export type Draft = Manuscript & Revision & { updated: number };
