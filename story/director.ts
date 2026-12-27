@@ -81,6 +81,7 @@ export async function generate<T extends object>(
 
 export async function createBook(model: Model, seed: Seed, signal?: AbortSignal): Promise<Book> {
   model = inVoice(model, seed);
+  const { playerLook: _artOnly, ...writingSeed } = seed;
   const book = await generate<Book>(
     model,
     {
@@ -93,7 +94,7 @@ playerRole 和大纲里的“我”指玩家，job、种族和愿望属于主角
 目标需靠她自己的能力推进，近期能有一段完整经历。困难源于她的个性与生活环境。没有玩家参与她仍会行动。
 七天只是阅读章节的长度。除非玩家要求，不要编造时限、规则惩罚、系统任务、神秘坐标、失忆或生死危机。
 此时仅建立起点和冲突，绝不预写每日剧情、阶段任务、最后真相或注定结局。起始地点须与初遇相符。所有人物和地点均为原创。`,
-      data: { 创作约束: seed },
+      data: { 创作约束: writingSeed },
       temperature: 0.92,
       maxTokens: 1460,
       fields: {
@@ -187,7 +188,7 @@ playerRole 和大纲里的“我”指玩家，job、种族和愿望属于主角
           director +
           '保留不受影响的部分，改写违反条件的细节。不得补写玩家同意。相遇前的私事不涉及玩家。不要预写结果。',
         data: {
-          设定: seed,
+          设定: writingSeed,
           主角: book.name,
           世界: book.world,
           规则: book.law,

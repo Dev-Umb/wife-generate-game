@@ -659,6 +659,8 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
                 : '')
           }
           look={s.book.look}
+          playerLook={s.seed.playerLook}
+          together={!s.remote && !away}
           style={s.seed.style}
           stage={[s.book.world, s.location, timeOf(s.period)].join(' ')}
           frame={foreground}

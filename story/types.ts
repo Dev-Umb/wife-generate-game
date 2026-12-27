@@ -4,6 +4,8 @@ export interface Seed {
   reference?: '' | (typeof references)[number];
   player: string;
   playerRole: string;
+  /** Optional visual reference. Never part of a text model's seed. */
+  playerLook?: string;
   name: string;
   race: string;
   job: string;

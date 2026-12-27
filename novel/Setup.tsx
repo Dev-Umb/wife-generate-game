@@ -98,6 +98,12 @@ function SeedEditor({ seed, setSeed }: { seed: Seed; setSeed: (s: Seed) => void 
           {field('appearance', '外貌与衣装', '发色、五官、身形、服装和配饰', 2)}
           {field('style', '绘画风格', '水彩、复古赛璐璐、铅笔线稿…')}
           {field('playerRole', '你扮演谁', '职业、经历或角色已经知道的事', 2)}
+          {field(
+            'playerLook',
+            '你的外貌（仅双人插画）',
+            '选填。发型、体貌与常穿衣物。留白时只画背影或手部。',
+            2
+          )}
           {field('relation', '你们的初始关系', '陌生人、通信多年的笔友、搭档…')}
         </>
       )}

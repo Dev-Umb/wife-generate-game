@@ -32,6 +32,7 @@ const seed = z.object({
   reference: z.enum(['', ...references]).optional(),
   player: text,
   playerRole: text,
+  playerLook: text.optional(),
   name: text,
   race: text,
   job: text,

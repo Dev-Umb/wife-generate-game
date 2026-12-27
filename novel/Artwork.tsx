@@ -5,6 +5,7 @@ import {
   artistFaces,
   expressionNames,
   artPrompt,
+  playerFraming,
   canGuide,
   checkedImage,
   fileImage,
@@ -24,6 +25,8 @@ export interface ArtworkProps {
   opening?: { place: string; only: boolean; set: (only: boolean) => void };
   look: string;
   style: string;
+  playerLook?: string;
+  together?: boolean;
   stage: string;
   scene?: string;
   frame?: string;
@@ -58,6 +61,7 @@ export function Artwork(props: ArtworkProps) {
   const reference = dayReference || portrait;
   const guideLabel = dayReference ? '这次参考当日造型' : '这次参考常驻立绘';
   const [batch, openBatch] = useState(false);
+  const [includePlayer, showPlayer] = useState(false);
   const [guide, setGuide] = useState('');
   const eligible = canGuide(art, kind, reference) && (kind === 'scene' || todayOnly || !!slot);
   const guided = eligible && guide === reference;
@@ -92,7 +96,8 @@ export function Artwork(props: ArtworkProps) {
           ? '表情立绘。镜头构图、衣装保持一致，此刻的神情是「' +
             expressionNames[face] +
             '」，用眉眼和自然的姿态表现。若有参考图，保持原有画布、位置、拍摄距离、服装和面部特征，只调整表情。人物之外的区域必须全透明。'
-          : ''
+          : '',
+      { includePlayer, playerLook: props.playerLook }
     );
   const [prompt, setPrompt] = useState(() => study?.prompt || promptFor(kind));
   const hasStudy = study && (study.face || study.kind) === key;
@@ -240,6 +245,26 @@ export function Artwork(props: ArtworkProps) {
               {slots.some((face) => !images[face]) ? '生成缺少的表情' : '查看全部表情'}
             </button>
           )}
+          {kind === 'scene' && props.together && (
+            <label className="option-line">
+              <input
+                type="checkbox"
+                checked={includePlayer}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  const before = playerFraming({ includePlayer, playerLook: props.playerLook });
+                  const after = playerFraming({ includePlayer: next, playerLook: props.playerLook });
+                  setPrompt((text) => {
+                    if (text.includes(before)) return text.replace(before, () => after);
+                    const look = props.playerLook?.trim();
+                    return after + '\n' + (!next && look ? text.replace(look, '') : text);
+                  });
+                  showPlayer(next);
+                }}
+              />
+              让玩家也入镜{props.playerLook?.trim() ? ' · 使用设定中的外貌' : ' · 只画背影或手部'}
+            </label>
+          )}
           <Field label="发给绘图模型的全部描述" value={prompt} set={setPrompt} rows={7} max={3000} />
           {kind === 'background' && props.backgroundNote && <p className="hint">{props.backgroundNote}</p>}
           {kind === 'background' && props.opening && (
@@ -257,7 +282,10 @@ export function Artwork(props: ArtworkProps) {
             <label className="reference">
               <img alt="本次可选的参考图" src={reference} />
               <span>
-                <strong>{guideLabel}</strong>
+                <strong>
+                  {guideLabel}
+                  {kind === 'scene' ? ' · 有助保持角色一致' : ''}
+                </strong>
                 <small>勾选并生成会把这张图和上方描述一同发往 Aimon。网关会保留图片，请避开隐私内容。</small>
               </span>
               <input

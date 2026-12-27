@@ -9,6 +9,8 @@ export async function artworkChecks({ page, origin, click, free, idle, dialog, s
     readFileSync('public/art/artist' + (emotion ? '-' + emotion : '') + '.png').toString('base64');
   book.portrait = 'data:image/png;base64,' + portrait('');
   book.faces = {};
+  book.seed.style = '铅笔线稿';
+  book.seed.playerLook = '左耳银圈，橄榄色夹克。';
   const url = '**/assets/cinema.afterseven-*.json',
     gateway = '**/__after-seven/aimon';
   const sent = [];
@@ -60,6 +62,21 @@ export async function artworkChecks({ page, origin, click, free, idle, dialog, s
   await click('从这里续写');
   await free().waitFor();
   await click('画室');
+  const prompt = dialog('画室').getByLabel('发给绘图模型的全部描述');
+  assert.ok((await prompt.inputValue()).startsWith('铅笔线稿'));
+  assert.doesNotMatch(await prompt.inputValue(), /橄榄色|赛璐璐/);
+  await click('本幕插画');
+  const appear = page.getByLabel(/让玩家也入镜/);
+  assert.equal(await appear.isChecked(), false);
+  assert.doesNotMatch(await prompt.inputValue(), /橄榄色/);
+  await prompt.fill((await prompt.inputValue()) + '\n保留我画的门。');
+  await appear.check();
+  assert.match(await prompt.inputValue(), /左耳银圈/);
+  assert.equal(await page.getByLabel('这次参考常驻立绘').isChecked(), false);
+  await appear.uncheck();
+  assert.doesNotMatch(await prompt.inputValue(), /左耳银圈/);
+  assert.match(await prompt.inputValue(), /保留我画的门/);
+  await click('角色立绘');
   await click('生成缺少的表情');
   const batch = dialog('常驻表情');
   const consent = batch.getByLabel('同意发送常驻立绘');

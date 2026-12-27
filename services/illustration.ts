@@ -77,7 +77,37 @@ export async function checkedImage(url: string) {
   if (image.naturalWidth * image.naturalHeight > 26000000) throw new Error('图片像素过大，请换一张');
   return url;
 }
-export function artPrompt(kind: CanvasKind, look: string, scene: string, style: string, extra = '') {
+export interface Framing {
+  includePlayer?: boolean;
+  playerLook?: string;
+}
+export function playerFraming({ includePlayer, playerLook }: Framing) {
+  if (!includePlayer) return '画面从玩家视角看过去，玩家本人不入镜。';
+  return playerLook?.trim()
+    ? '双人构图。玩家是另一位成年人，外貌与衣装独立于主角：' + playerLook.trim()
+    : '双人构图。玩家仅以背影、手部或第一人称视角入镜，不画玩家正脸。';
+}
+function features(look: string) {
+  // Keep quantity and side with the user's exact phrase. Never manufacture
+  // a left/right placement, a colour or the number of an accessory.
+  const parts = look
+    .split(/[。！？，,；;\n]/u)
+    .map((x) => x.trim())
+    .filter((x) =>
+      /发|鬓|辫|马尾|眼|瞳|虹膜|肤色|雀斑|痣|疤|角|兽耳|尾巴|羽翼|翅膀|配饰|饰品|耳环|耳钉|耳坠|项链|缎带|丝带|胸针|镜框|枚|对称/u.test(
+        x
+      )
+    );
+  return parts.length ? '主角不可改变的特征（保留方位、颜色和数量）：' + [...new Set(parts)].join('，') : '';
+}
+export function artPrompt(
+  kind: CanvasKind,
+  look: string,
+  scene: string,
+  style: string,
+  extra = '',
+  framing: Framing = {}
+) {
   const composition = {
     portrait:
       '原创单人角色立绘，正面四分之三视角，发顶和双肩完整，取景到大腿，眼睛看向观众，轮廓清晰，人物居中，无道具遮脸。透明底 PNG，人物以外的像素全透明，保留头发边缘。不要白底、色块、阴影底板或棋盘格。',
@@ -87,6 +117,8 @@ export function artPrompt(kind: CanvasKind, look: string, scene: string, style: 
   };
   return [
     style.trim() || '原创日系视觉小说，手绘动画电影质感，细腻赛璐璐，通透光影。',
+    (kind === 'portrait' || kind === 'scene') && features(look),
+    kind === 'scene' && playerFraming(framing),
     composition[kind],
     (kind === 'portrait' || kind === 'scene') && look && '成年角色外貌及衣装：' + look,
     kind !== 'portrait' && scene,
