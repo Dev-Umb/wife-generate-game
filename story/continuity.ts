@@ -1,3 +1,4 @@
+import { DraftChecks } from './revision.ts';
 import { grams, norm, isMuted, visibleTurns, settlement } from './memory.ts';
 import { phaseShift, timeIssue } from './timeline.ts';
 import { solo } from './commands.ts';
@@ -530,7 +531,21 @@ function handoffByMessage(line: string) {
 }
 
 /** Guardrail over visible prose AND the state delta. No literal plot beats here. */
-export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = false): string {
+export function continuityIssue(
+  scene: Scene,
+  s: Save,
+  c: Command,
+  quoting = false,
+  checks?: DraftChecks
+): string {
+  const review = checks ?? new DraftChecks();
+  const conflict = checkContinuity(scene, s, c, quoting, review);
+  if (conflict) return review.reject('continuity', conflict);
+  // One-shot callers (e.g. a memory quotation) still receive a single reason.
+  return checks ? '' : (review.findings[0]?.issue ?? '');
+}
+
+function checkContinuity(scene: Scene, s: Save, c: Command, quoting: boolean, checks: DraftChecks) {
   const prose = scene.action + ' ' + scene.line;
   if (
     /(?:心愿|愿望|目标|任务)(?:已达成|已完成|未竟|进度|完成度)|本章(?:目标|结局|终幕|到此结束)|未竟结局/.test(
@@ -700,7 +715,7 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
         last.location === s.location &&
         similarity(scene.action, last.scene.action) > (wantsReply(c.text) ? 0.65 : 0.26)
       )
-        return '这个景物已出现过，换一个对象。请从玩家此刻的行动引出一个新后果。';
+        checks.suggest('scenery', '这个景物已出现过，换一个对象。请从玩家此刻的行动引出一个新后果。');
     } else if (
       scene.action ||
       !scene.line ||
@@ -718,11 +733,14 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
     /(?:塞回|塞进|丢回|丢进|贴回|挂回|放回|锁好|叠好|踹了|踢了|擦干|关上|合上|收起|翻开|低头看|撕开|折成|展开|修好|嵌入|推回|抱着|捏着|摩挲|抚摸|摆弄|掏出|压低|攥着|指尖|拍在|伏在)[\p{Script=Han}]{2}/gu
   );
   if (repeatedGesture?.some((x) => recent.some((t) => t.scene.action.includes(x))))
-    return '刚刚做过“' + repeatedGesture[0] + '”。别重复收拾或摆弄道具，换一个行动或直接说话。';
+    checks.suggest(
+      'gesture',
+      '刚刚做过“' + repeatedGesture[0] + '”。别重复收拾或摆弄道具，换一个行动或直接说话。'
+    );
   if (repeatedDemand(tail, scene.line, c.text))
     return '对同一件事又提了相同条件。不要重复要挟、打赌或讨价还价，回应玩家这次说的新内容。';
   if (repeatedAction(s, scene))
-    return '上一幕中已有相同的动作短句。该动作已完成，请改写成这个结果带来的新局面';
+    checks.suggest('action', '上一幕中已有相同的动作短句。该动作已完成，请改写成这个结果带来的新局面');
   if (replaysEvent(s, scene.action))
     return '换了措辞又做了一次同样的动作。转向这个动作产生的生活后果，不能重复搬动、修理或交付同一物品';
   if (
@@ -732,10 +750,10 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
   )
     return '玩家并未选择行动，只描写角色，不给玩家安排行为';
   if (examining(scene.action, c.text) && recent.filter((t) => examining(t.scene.action, t.text)).length >= 2)
-    return '已经重复观察或解释。禁止再出现任何检查、发现、注视。让一个人做完一件事';
+    checks.suggest('examining', '已经重复观察或解释。禁止再出现任何检查、发现、注视。让一个人做完一件事');
   const repeated = repeatFocus([...recent.slice(-2), { scene }], s);
   if (repeated.length >= 2 && !followThrough.test(scene.action) && c.kind !== 'talk')
-    return '连续三幕围绕同一批线索。结清现有动作，让另一个人或地点产生实质变化';
+    checks.suggest('focus', '连续三幕围绕同一批线索。结清现有动作，让另一个人或地点产生实质变化');
   const sentences = prose
     .split(/[，。！？；!?\n]/)
     .map(norm)
@@ -750,10 +768,13 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
     lead === opening(previous) &&
     (changesSubject(c) || lead.length >= 5 || similarity(scene.line, previous) > 0.28)
   )
-    return '连续两次用相同的话头作相似回答。请换一个切入点。先回应玩家要求的新方向，不能重复刚才的答复';
+    checks.suggest(
+      'opening',
+      '连续两次用相同的话头作相似回答。请换一个切入点。先回应玩家要求的新方向，不能重复刚才的答复'
+    );
   const chunks = Array.from({ length: Math.max(0, dialogue.length - 8) }, (_, i) => dialogue.slice(i, i + 9));
   if (recent.some((t) => chunks.some((k) => norm(t.scene.line).includes(k))))
-    return '沿用了上次的整段说法，换一种表达，不要重复同一个梗';
+    checks.suggest('phrase', '沿用了上次的整段说法，换一种表达，不要重复同一个梗');
   const playerWords = norm(c.text);
   if (
     dialogue.length >= 9 &&
@@ -792,7 +813,7 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
       );
     })
   )
-    return '前几天说过整句完全相同的话。别在旧句后面加个问题，直接回答玩家眼前的事情。';
+    checks.suggest('phrase', '前几天说过整句完全相同的话。别在旧句后面加个问题，直接回答玩家眼前的事情。');
   const repeatedLines = s.turns
     .slice(-30)
     .some(
@@ -808,19 +829,21 @@ export function continuityIssue(scene: Scene, s: Save, c: Command, quoting = fal
   for (const t of tail) {
     const old = t.scene;
     const prev = old.action + old.line;
-    if (norm(scene.change) === norm(old.change) || similarity(scene.change, old.change) > 0.68)
+    if (norm(scene.change) === norm(old.change) && norm(prose) === norm(prev))
       return '同一进展已经发生过。写出它的后果或另一条线的进展';
+    if (similarity(scene.change, old.change) > 0.68)
+      checks.suggest('similarity', '同一进展已经发生过。写出它的后果或另一条线的进展');
     if (
       (scene.action && norm(scene.action) === norm(old.action)) ||
       similarity(scene.action, old.action) > 0.53 ||
       similarity(prose, prev) > 0.47 ||
       sentences.some((x) => norm(prev).includes(x))
     )
-      return '重复了先前的动作或景物。跳过描写，直接转到新动作完成后的局面';
+      checks.suggest('similarity', '重复了先前的动作或景物。跳过描写，直接转到新动作完成后的局面');
     if (norm(scene.line).length > 5 && similarity(scene.line, old.line) > 0.62)
-      return '这句对白已经说过。换个角度回应，别再索要同一个答案';
+      checks.suggest('dialogue', '这句对白已经说过。换个角度回应，别再索要同一个答案');
   }
   if (c.kind !== 'resolve' && question(scene.line) && questionRun(s, tail))
-    return '已经连续提问，改用明确的行动或陈述作结';
+    checks.suggest('questions', '已经连续提问，改用明确的行动或陈述作结');
   return '';
 }

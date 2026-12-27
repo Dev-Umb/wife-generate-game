@@ -1,4 +1,5 @@
-import { list, FormatError, type Model, type Task } from './model.ts';
+import { chooseDraft, type DraftObserver } from './revision.ts';
+import { list, type Model, type Task } from './model.ts';
 import { inVoice } from './reference.ts';
 import { observeDraft } from './context.ts';
 import { composeScene, type Proposal, type Draft } from './composition.ts';
@@ -828,71 +829,75 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
 /** A separate narrator handles a player's solo exploration. It has no access
  * to the companion's diary or plans. A character message never contains an
  * omniscient cutaway in which the player can see a remote event. */
-async function writeSolo(model: Model, s: Save, c: Command, signal?: AbortSignal) {
-  let issue = '';
+async function writeSolo(model: Model, s: Save, c: Command, signal?: AbortSignal, observe?: DraftObserver) {
   const here = soloHistory(s, c);
   const request = wantsReply(c.text, s);
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    const shot = await generate<Pick<Scene, 'title' | 'action' | 'options' | 'discovery' | 'cues'>>(
-      model,
-      {
-        name: 'solo',
-        temperature: 0.76,
-        maxTokens: 410,
-        instruction:
-          '从玩家视角写眼前的事。地点已确定，刚到时第一句带目的地原名。称玩家为你，不要替玩家做动作、开口、作决定。不在场的人完全不可见，互不联系。配角有自己的利益，可以说话和采取行动，不知晓玩家的内心。承接本地最近的谈话和动作，给出新的后果或具体发现，别反复抚摸东西、端详和等待。' +
-          (request
-            ? '玩家在场听到一个人的明确答复。必须写受询人自己的台词，直接说出决定或具体条件。即使不如意，也可以往下走。'
-            : '') +
-          prerequisite,
-        data: {
-          玩家: [s.seed.player, s.seed.playerRole],
-          世界: [s.book.world, s.book.law, s.seed.rules, s.seed.limits],
-          不在场: s.book.name,
-          此刻: [s.location, timeOf(s.period)],
-          使用: c.itemId ? s.items.find((x) => x.id === c.itemId)?.label : undefined,
-          配角仅在本地有关时出现: s.book.cast,
-          此地亲历按发生顺序: here.map(({ day, time, input, result }) => [day, time, input, result]),
-          玩家当下行动: c.text,
-          改稿要求: issue,
-        },
-        fields: {
-          title: fields.title,
-          action:
-            (c.kind === 'move' ? '以目的地「' + s.location + '」开头，' : '承接刚才的行动，') +
+  const selection = await chooseDraft(
+    async (attempt, issue, checks) => {
+      const shot = await generate<Pick<Scene, 'title' | 'action' | 'options' | 'discovery' | 'cues'>>(
+        model,
+        {
+          name: 'solo',
+          temperature: 0.76,
+          maxTokens: 410,
+          instruction:
+            '从玩家视角写眼前的事。地点已确定，刚到时第一句带目的地原名。称玩家为你，不要替玩家做动作、开口、作决定。不在场的人完全不可见，互不联系。配角有自己的利益，可以说话和采取行动，不知晓玩家的内心。承接本地最近的谈话和动作，给出新的后果或具体发现，别反复抚摸东西、端详和等待。' +
             (request
-              ? '先写对方称呼及动作，接着用中文引号原样写出对方的具体回复，合计65字内。'
-              : '写一句现场新变化，25至55字'),
-          options: list('从这里可独自做的两个动作，不联系别人', 2, 2),
-          discovery: fields.discovery,
-          cues: fields.cues,
+              ? '玩家在场听到一个人的明确答复。必须写受询人自己的台词，直接说出决定或具体条件。即使不如意，也可以往下走。'
+              : '') +
+            prerequisite,
+          data: {
+            玩家: [s.seed.player, s.seed.playerRole],
+            世界: [s.book.world, s.book.law, s.seed.rules, s.seed.limits],
+            不在场: s.book.name,
+            此刻: [s.location, timeOf(s.period)],
+            使用: c.itemId ? s.items.find((x) => x.id === c.itemId)?.label : undefined,
+            配角仅在本地有关时出现: s.book.cast,
+            此地亲历按发生顺序: here.map(({ day, time, input, result }) => [day, time, input, result]),
+            玩家当下行动: c.text,
+            改稿要求: issue,
+          },
+          fields: {
+            title: fields.title,
+            action:
+              (c.kind === 'move' ? '以目的地「' + s.location + '」开头，' : '承接刚才的行动，') +
+              (request
+                ? '先写对方称呼及动作，接着用中文引号原样写出对方的具体回复，合计65字内。'
+                : '写一句现场新变化，25至55字'),
+            options: list('从这里可独自做的两个动作，不联系别人', 2, 2),
+            discovery: fields.discovery,
+            cues: fields.cues,
+          },
         },
-      },
-      signal
-    );
-    const proposal: Proposal = {
-      ...shot,
-      action: shot.action.replace(/[‘']([^’'\n]+)[’'][，,]?\s*$/u, '“$1”'),
-      change: shot.action,
-      line: '',
-      mood: 'calm',
-      goalStatus: 'open',
-      goalProof: '',
-      item: '',
-      bond: 'steady',
-      next: '',
-      anchors: [],
-      agreement: '',
-      cancel: '',
-      replaces: '',
-    };
-    groundChange(proposal);
-    issue =
-      localReplyIssue(s, c, proposal.action) ||
-      continuityIssue(proposal, s, c) ||
-      (await limitsIssue(model, s.seed, s.book, [shot.action], signal, s, c));
-    if (!issue) return { proposal, recalled: here.map((t) => t.id), attempts: attempt };
-  }
+        signal
+      );
+      const proposal: Proposal = {
+        ...shot,
+        action: shot.action.replace(/[‘']([^’'\n]+)[’'][，,]?\s*$/u, '“$1”'),
+        change: shot.action,
+        line: '',
+        mood: 'calm',
+        goalStatus: 'open',
+        goalProof: '',
+        item: '',
+        bond: 'steady',
+        next: '',
+        anchors: [],
+        agreement: '',
+        cancel: '',
+        replaces: '',
+      };
+      groundChange(proposal);
+      issue =
+        localReplyIssue(s, c, proposal.action) ||
+        continuityIssue(proposal, s, c, false, checks) ||
+        (await limitsIssue(model, s.seed, s.book, [shot.action], signal, s, c));
+      return issue || { proposal, recalled: here.map((t) => t.id) };
+    },
+    signal,
+    observe
+  );
+  if (typeof selection !== 'string') return selection;
   throw new Error('独行场景与当前设定冲突，尚未写入。可以改换行动或地点。');
 }
 // Rebuild a decision from a small set of verified facts when the original
@@ -936,8 +941,15 @@ function immediateChoice(s: Save, c: Command, wish: string, issue: string) {
   };
 }
 
-async function writeScene(model: Model, s: Save, c: Command, progress: Progress, signal?: AbortSignal) {
-  if (solo(s, c)) return writeSolo(model, s, c, signal);
+async function writeScene(
+  model: Model,
+  s: Save,
+  c: Command,
+  progress: Progress,
+  signal?: AbortSignal,
+  observe?: DraftObserver
+) {
+  if (solo(s, c)) return writeSolo(model, s, c, signal, observe);
   // Arrival and speaking can share one input. The day, place, message
   // recipient and privacy boundaries are already resolved by play().
   // Only use the spoken view for the lookup, never for the saved action.
@@ -1318,11 +1330,9 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
     task.instruction +=
       '\n玩家在发出邀请。先让人听懂本人的意愿，接受、拒绝、犹豫、提出条件或改约都可以。不要只评价邀约中的玩笑或姓名。';
   }
-  let issue = '';
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    signal?.throwIfAborted();
-    if (attempt > 1) progress('换一个推进方向…');
-    try {
+  const selection = await chooseDraft(
+    async (attempt, issue, checks) => {
+      if (attempt > 1) progress('换一个推进方向…');
       const changeAngle = !!leisure && attempt === 3 && !page && !personalHelp;
       const reframed = changeAngle
         ? {
@@ -1511,7 +1521,7 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
         /你.{0,8}(?:决定权|刚才那话|刚刚说|刚才说|交给我决定|让我决定)/.test(proposal.line)
       ) {
         issue = '玩家保持沉默，让角色自行行动。禁止把游戏操作写进台词，别虚构玩家说过的话。';
-        continue;
+        return checks.reject('silence', issue);
       }
       if (cut || afterChoice || leisure) {
         proposal.goalStatus = 'open';
@@ -1520,49 +1530,62 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
       }
       issue = separateSpeech(s, proposal);
       if (!issue && personalHelp) issue = incompleteReply(c, proposal);
-      if (issue) continue;
+      if (issue) return checks.reject('speech', issue);
       proposal.line = varyAddress(s, c, proposal.line);
       if (jumping && !s.remote && !guest) {
         proposal.action = carryTimeCut(c.text, proposal.action, proposal.line);
       }
       verifyAnchors(s, c.text, proposal);
       groundChange(proposal);
-      issue = continuityIssue(proposal, s, c);
-      if (!issue && seq) issue = sequenceIssue(s, c, proposal, seq);
-      if (!issue) issue = effectIssue(s, c, proposal.action, proposal.line);
-      if (!issue) issue = payoffIssue(s, c, proposal);
-      if (!issue) issue = page ? reactionIssue(page, proposal.line) : textDue(c, proposal);
-      if (!issue) issue = violation(s, proposal.action + '。' + proposal.line);
-      if (!issue && records.owed) issue = obligationIssue(records.owed, proposal);
+      issue = continuityIssue(proposal, s, c, false, checks);
+      if (!issue && seq) issue = checks.reject('sequenceIssue', sequenceIssue(s, c, proposal, seq));
+      if (!issue) issue = checks.reject('effectIssue', effectIssue(s, c, proposal.action, proposal.line));
+      if (!issue) issue = checks.reject('payoffIssue', payoffIssue(s, c, proposal));
+      if (!issue)
+        issue = checks.reject('document', page ? reactionIssue(page, proposal.line) : textDue(c, proposal));
+      if (!issue) issue = checks.reject('violation', violation(s, proposal.action + '。' + proposal.line));
+      if (!issue && records.owed)
+        issue = checks.reject('obligationIssue', obligationIssue(records.owed, proposal));
       if (!issue && records.entrusted)
-        issue = keepsakeIssue(records.entrusted.thing, proposal, attempt === 3);
-      if (!issue && trail) issue = correspondenceIssue(trail, proposal);
-      if (!issue) issue = unofferedObject(s, c, proposal);
-      if (!issue) issue = await objectIssue(model, s, c, proposal, signal);
-      if (!issue) issue = unsupportedClaim(s, c, proposal.line);
-      if (!issue) issue = repeatedDelivery(s, c.text, proposal);
-      if (!issue && !c.text) issue = repeatsResolution(s, proposal.action + '。' + proposal.line);
+        issue = checks.reject(
+          'keepsakeIssue',
+          keepsakeIssue(records.entrusted.thing, proposal, attempt === 3)
+        );
+      if (!issue && trail) issue = checks.reject('correspondenceIssue', correspondenceIssue(trail, proposal));
+      if (!issue) issue = checks.reject('unofferedObject', unofferedObject(s, c, proposal));
+      if (!issue) issue = checks.reject('objectIssue', await objectIssue(model, s, c, proposal, signal));
+      if (!issue) issue = checks.reject('unsupportedClaim', unsupportedClaim(s, c, proposal.line));
+      if (!issue) issue = checks.reject('repeatedDelivery', repeatedDelivery(s, c.text, proposal));
+      if (!issue && !c.text)
+        issue = checks.reject(
+          'repeatsResolution',
+          repeatsResolution(s, proposal.action + '。' + proposal.line)
+        );
       if (!issue && replaysDiary(proposal.action, memories))
         issue = '把发生在别处的私事原样搬到了这里。这件事只作回忆，不能在现场重复或转移物件。';
-      // An overused prop can still be essential to an actual decision.
-      // Delay only that veto until we know whether the action changed
-      // anything. All privacy, permissions and repeat checks still apply.
-      const used = hasRetiredTopic(proposal.action + proposal.line, retired);
+      // Private anecdotes stay protected. An ordinary recurring prop may
+      // earn its place in a genuine decision, otherwise ask for variety.
+      const used = !page && hasRetiredTopic(proposal.action + proposal.line, retired);
       const overused = used
         ? '又绕回了已经用过多次的细节「' + used + '」。暂时避开它，回应玩家此刻的意思。'
         : '';
       if (
         !issue &&
-        !page &&
         used &&
-        (!decisive ||
-          personal.some((k) => retired.includes(k) && hasRetiredTopic(proposal.action + proposal.line, [k])))
+        personal.some((k) => retired.includes(k) && hasRetiredTopic(proposal.action + proposal.line, [k]))
       )
-        issue = overused;
-      if (!issue && asking && !guest && !page && !personalHelp) issue = evidenceIssue(c, evidence, proposal);
-      if (!issue && asking && !guest && !page && !personalHelp) issue = missingAnswer(witness, proposal.line);
-      if (!issue && scope) issue = await useReplyIssue(model, c.text, scope, proposal.line, signal);
-      if (!issue && !guest) issue = await offerIssue(model, c, proposal, signal);
+        issue = checks.reject('personal', overused);
+      if (!issue && used && !decisive) checks.suggest('prop', overused);
+      if (!issue && asking && !guest && !page && !personalHelp)
+        issue = checks.reject('evidenceIssue', evidenceIssue(c, evidence, proposal));
+      if (!issue && asking && !guest && !page && !personalHelp)
+        issue = checks.reject('missingAnswer', missingAnswer(witness, proposal.line));
+      if (!issue && scope)
+        issue = checks.reject(
+          'useReplyIssue',
+          await useReplyIssue(model, c.text, scope, proposal.line, signal)
+        );
+      if (!issue && !guest) issue = checks.reject('offerIssue', await offerIssue(model, c, proposal, signal));
       if (!issue) {
         // Rules inspect immutable visible text. Goal adjudication must precede
         // continuity review, but that pair doesn't depend on the rules reader.
@@ -1598,8 +1621,9 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
         } else issue = (await rules()) || (await story());
         if (issue === noMovement)
           issue = page || personalHelp ? '' : await reconsider(model, s, c, proposal, signal);
+        if (issue) checks.reject('review', issue);
       }
-      if (!issue && used && !proposal.goalProof && !page) {
+      if (!issue && used && decisive && !proposal.goalProof) {
         const effect = proposal.pivot?.quote;
         const aim = grams(s.goal + ' ' + (s.criterion?.necessary || ''));
         const choice = proposal.pivot?.kind === 'choice' || proposal.pivot?.kind === 'setback';
@@ -1619,7 +1643,7 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
           ) &&
             ![...grams(anchor)].some((w) => aim.has(w) && !/自己|一个|有点|时候|想要|一次|没有|终于/.test(w)))
         ) {
-          issue = overused;
+          checks.suggest('prop', overused);
         }
       }
       if (!issue) {
@@ -1642,14 +1666,15 @@ async function writeScene(model: Model, s: Save, c: Command, progress: Progress,
           proposal,
           recalled: ids,
           context: delivery.summary(memories, ids),
-          attempts: attempt,
         };
       }
-    } catch (e) {
-      if (!(e instanceof FormatError)) throw e;
-      issue = e.message;
-    }
-  }
+      return issue;
+    },
+    signal,
+    observe
+  );
+  if (typeof selection !== 'string') return selection;
+  const issue = selection;
   // Never echo a private thought, a model excerpt or a failed proposal
   // into the reader's error dialog. Report only the category of conflict.
   const cause = /重复|复演|重演|绕回|相同|已经出现|旧情节|已经发生/.test(issue)
@@ -1758,7 +1783,11 @@ export async function play(
   model: Model,
   progress: Progress = () => {},
   signal?: AbortSignal,
-  { suggestions = true, deferOptions }: { suggestions?: boolean; deferOptions?: (task: Suggest) => void } = {}
+  {
+    suggestions = true,
+    deferOptions,
+    onDraft,
+  }: { suggestions?: boolean; onDraft?: DraftObserver; deferOptions?: (task: Suggest) => void } = {}
 ): Promise<Save> {
   if (s.turns.some((t) => t.id === c.id)) return s;
   model = inVoice(model, s.seed);
@@ -1913,7 +1942,7 @@ export async function play(
   progress(
     c.kind === 'begin' ? '揭开第一幕…' : c.kind === 'resolve' ? '写下这一周的结局…' : '下一幕正在发生…'
   );
-  const rendered = await writeScene(model, next, c, progress, signal);
+  const rendered = await writeScene(model, next, c, progress, signal, onDraft);
   const { proposal, recalled, attempts } = rendered;
   if (!suggestions) proposal.options = [];
   else if (c.kind !== 'resolve' && !proposal.options.length && deferOptions) {
