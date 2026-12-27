@@ -57,6 +57,16 @@ interface ShelfProps {
 // Fixed local archives only. The query string cannot supply a file or URL.
 const readings = [
   {
+    key: 'fish',
+    cover: '/art/artist.png',
+    title: '长脚的鱼',
+    chapter: '这回不找借口',
+    label: '翻开秦澄与陆禾的实玩',
+    caption: '秦澄 × 陆禾　·　19 幕',
+    detail: '她给一条鱼刻了双鞋。我约她到灯塔看船靠岸，自己却躲在船坞，给一面小旗缝了颗紫色纽扣。',
+    file: new URL('../docs/review/long-legged-fish-sequel.afterseven.json', import.meta.url),
+  },
+  {
     key: 'dragon',
     cover: '/art/cover-dragon.webp',
     title: '请走旅客通道',
