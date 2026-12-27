@@ -380,14 +380,33 @@ dialog.playback {
   color: #fcf7ee;
   overflow-wrap: anywhere;
 }
+.player-words {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.player-words .bare {
+  padding: 2px 3px;
+  flex: none;
+  font: 13px/1.7 var(--sans);
+  color: var(--aqua);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
 .prose .utterance {
-  color: #b1c8df;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  font-size: 13px;
+  color: #c6daef;
+  white-space: pre-wrap;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.65;
   font-family: var(--sans);
   margin: 0 0 4px;
+}
+.player-words .brief {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .prose .action {
   color: #f7f8fd;
@@ -677,7 +696,7 @@ dialog.playback {
     margin-top: 6px;
   }
   .prose .utterance {
-    font-size: 12px;
+    font-size: 13px;
   }
   .composer,
   .reading .suggest {

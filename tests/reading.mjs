@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+export async function readingChecks({ page, origin, click, free, screenshot, dialog }) {
+  const novel = JSON.parse(readFileSync('docs/playthrough/cinema.afterseven.json', 'utf8'));
+  const sample = novel.turns[19];
+  const url = '**/assets/cinema.afterseven-*.json';
+  await page.route(url, (route) => route.fulfill({ json: novel }));
+  const tests = [
+    [1440, 900],
+    [390, 844],
+  ];
+  for (const [width, height] of tests) {
+    await page.setViewportSize({ width, height });
+    for (const count of [20, 80, 300]) {
+      sample.text =
+        '我在退潮前沿着石阶走到码头，回头看清了你留在招牌下的那一小串贝壳。'.repeat(12).slice(0, count - 2) +
+        '到了';
+      sample.scene.action = count === 20 ? '' : '她把杯子放在摊主擦得锃亮的玻璃台面，顺手替我取了双筷子。';
+      sample.scene.line =
+        count === 20
+          ? '有点想你了。'
+          : '我明明已经下班，还在想最后那卷该怎么接。回去路上看见有人坐在路边吃冰，才发现我也可以停下来，坐在这里和你一起吃完这碗红豆沙。';
+      sample.scene.options = [];
+      await page.goto(origin + '/?read=cinema&scene=20');
+      await dialog('逐幕回看').waitFor();
+      await click('从这里续写');
+      await free().waitFor();
+      await page
+        .locator('.reader .hero img')
+        .first()
+        .evaluate((img) => img.decode());
+      await page
+        .locator('.reader .land')
+        .first()
+        .evaluate((img) => img.decode());
+      const p = page.locator('.reading .utterance');
+      await p.filter({ hasText: /到了/ }).waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      await screenshot('reading-' + width + '-' + count);
+      const metrics = await p.evaluate((e) => [e.clientWidth, e.scrollWidth, e.clientHeight, e.scrollHeight]);
+      const more = page.getByRole('button', { name: '展开我的话' });
+      if (metrics[3] > metrics[2] + 1) {
+        await more.press('Enter');
+        assert.equal(await p.evaluate((e) => e.scrollHeight <= e.clientHeight + 1), true);
+        await screenshot('unfolded-' + width + '-' + count);
+        await page.getByRole('button', { name: '收起我的话' }).press('Space');
+      }
+      assert.equal(await p.evaluate((e) => e.scrollWidth <= e.clientWidth + 1), true);
+      assert.ok((await p.textContent()).includes(sample.text));
+      const composer = await free().boundingBox();
+      assert.ok(composer.y >= 0 && composer.y + composer.height <= height);
+    }
+  }
+  await page.unroute(url);
+}

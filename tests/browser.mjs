@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { canned, uniqueScene, proposal, privateEntry } from './fixtures.ts';
+import { readingChecks } from './reading.mjs';
 
 const browser = await chromium.launch({
   headless: true,
@@ -646,6 +647,7 @@ try {
   await page.getByText('试试', { exact: true }).waitFor();
   await screenshot('reader-post');
   const committed = (await db())[0];
+  assert.equal(await free().inputValue(), '');
   assert.equal(committed.revision, afterNote.revision + 1);
   assert.equal(committed.threads[0].text, '周六去看戏');
   assert.equal(committed.items.length, 1);
@@ -1026,6 +1028,23 @@ try {
   await click('约定');
   assert.equal(await purchase.getByRole('button', { name: '取消约定' }).count(), 1);
   assert.equal(requested.length, callsBeforeImport);
+  await readingChecks({ page, origin, click, free, screenshot, dialog });
+  await page.goto(origin);
+  await click('新的故事');
+  await click('生成设定');
+  serial = 0;
+  await click('进入第一天');
+  await free().waitFor();
+  await free().fill('这句话还没写完');
+  await click('更多行动');
+  await click(/^静静相伴/);
+  await idle();
+  await page.locator('.reading h2').getByText('试试').waitFor();
+  assert.equal(await free().inputValue(), '这句话还没写完');
+  await click('下一天');
+  await click('去下一天');
+  await readDay(2);
+  assert.equal(await free().inputValue(), '');
   assert.deepEqual(errors, []);
   console.log(
     'Passed browser flow: new book, mobile reader, private note, double submit, abort, 503, optional hints, draft retention, reload, conflicting tabs, recall, week one, day eight, fork, delete, backup and restore.'

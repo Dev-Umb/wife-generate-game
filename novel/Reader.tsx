@@ -52,6 +52,43 @@ interface Props {
   shelf: () => void;
 }
 
+function PlayerWords({ children }: { children: string }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  const [expanded, expand] = useState(false);
+  const [clips, showToggle] = useState(false);
+  const id = React.useId();
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || expanded) return;
+    const measure = () => showToggle(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [children, expanded]);
+  return (
+    <div className="player-words">
+      <p id={id} ref={ref} className={'utterance' + (expanded ? '' : ' brief')}>
+        {children}
+      </p>
+      {(clips || expanded) && (
+        <button
+          className="bare"
+          aria-controls={id}
+          aria-expanded={expanded}
+          aria-label={expanded ? '收起我的话' : '展开我的话'}
+          onClick={(event) => {
+            event.stopPropagation();
+            expand(!expanded);
+          }}
+        >
+          {expanded ? '收起' : '展开'}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function Prose({ s }: { s: Save }) {
   const t = lastTurn(s),
     { motion } = useGame();
@@ -82,11 +119,7 @@ function Prose({ s }: { s: Save }) {
     l = Array.from(line);
   return (
     <div className="prose" onClick={showAll}>
-      {t.text && (
-        <p className="utterance" title={playerView(s, t)}>
-          {s.seed.player || '我'}　{playerView(s, t)}
-        </p>
-      )}
+      {t.text && <PlayerWords>{(s.seed.player || '我') + '　' + playerView(s, t)}</PlayerWords>}
       {action && (
         <p className="action">
           {a.slice(0, n)}
@@ -197,7 +230,7 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
   const portrait = stagePortrait(s, s.day, scene.mood);
   const background = s.frames['place:' + s.location] || s.background;
   const item = s.items.find((i) => i.id === sketch);
-  const send = (c: Command) => {
+  const send = (c: Command, consumeInput = false) => {
     const models = turnModels(text);
     return run(
       '翻到下一页…',
@@ -214,7 +247,7 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
         });
         models.clear();
         await amend(next, signal);
-        type('');
+        if (consumeInput) type((current) => (current === input ? '' : current));
         after('');
         inspire(undefined);
         chooseStart('');
@@ -225,7 +258,7 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
       true
     );
   };
-  const talk = () => input.trim() && send(playerInput(s, input));
+  const talk = () => input.trim() && send(playerInput(s, input), true);
   // These are disposable reading aids. Asking for hints never advances
   // time, replaces the draft in the composer, or changes another open tab.
   const offered =
@@ -485,7 +518,8 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
                 className="primary"
                 onClick={() =>
                   send(
-                    final ? command('resolve', lastWord.trim()) : startTomorrow(s, lastWord, tomorrowPlace)
+                    final ? command('resolve', lastWord.trim()) : startTomorrow(s, lastWord, tomorrowPlace),
+                    !!input.trim() && lastWord.includes(input.trim())
                   )
                 }
               >
