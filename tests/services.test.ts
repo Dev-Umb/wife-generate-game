@@ -95,7 +95,14 @@ test('both members are checked, with scoped credentials and no instructions for 
     assert.equal(url, '/__after-seven/aimon');
     const body = JSON.parse(String(init.body));
     assert.equal(credentialScope(body), 'story');
-    assert.deepEqual(Object.keys(body).sort(), ['instruction', 'kind', 'model', 'prompt']);
+    assert.deepEqual(Object.keys(body).sort(), [
+      'instruction',
+      'kind',
+      'maxTokens',
+      'model',
+      'prompt',
+      'temperature',
+    ]);
     seen.push(body.model);
     return { result: JSON.stringify({ word: body.model === director ? '开场' : '早上好' }) };
   });

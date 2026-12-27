@@ -3,6 +3,7 @@
 import type { Connect, Plugin } from 'vite';
 import { execFile } from 'node:child_process';
 import { director, writer } from '../story/collaboration.ts';
+import { chatRequest } from '../story/sampling.ts';
 
 const base = 'https://aimon.umb.ink/v1';
 const hostPattern = /^(127\.0\.0\.1|localhost):(?:3000|4173)$/;
@@ -72,6 +73,13 @@ export function gameRequest(body: Record<string, unknown>) {
     return;
   if (
     body.kind === 'text' &&
+    (body.temperature === undefined ||
+      (typeof body.temperature === 'number' && body.temperature >= 0 && body.temperature <= 1)) &&
+    (body.maxTokens === undefined ||
+      (typeof body.maxTokens === 'number' &&
+        Number.isInteger(body.maxTokens) &&
+        body.maxTokens >= 1 &&
+        body.maxTokens <= 4096)) &&
     prompt.length <= 68000 &&
     typeof instruction === 'string' &&
     instruction.length <= 14000
@@ -81,6 +89,8 @@ export function gameRequest(body: Record<string, unknown>) {
       data: {
         model,
         stream: false,
+        ...(body.temperature !== undefined ? { temperature: body.temperature } : {}),
+        ...(body.maxTokens !== undefined ? { max_tokens: body.maxTokens } : {}),
         // Model aliases share one endpoint but their upstream protocols differ.
         ...(/^(?:gemini-|claude-)/i.test(model) ? {} : { store: false }),
         // The director already handles planning and verification. Keep Neon
@@ -158,18 +168,23 @@ export function aimon(): Plugin {
           abort.signal,
           AbortSignal.timeout(body.kind === 'art' ? 285000 : 145000),
         ]);
-        const upstream = await fetch(spec.url, {
-          method: spec.data || spec.form ? 'POST' : 'GET',
-          headers: {
-            Authorization: 'Bearer ' + key,
-            ...(spec.form ? {} : { 'Content-Type': 'application/json' }),
-          },
-          body: spec.form ?? (spec.data ? JSON.stringify(spec.data) : undefined),
-          redirect: 'error',
-          signal,
-        });
+        const post = (data?: Record<string, unknown>) =>
+          fetch(spec.url, {
+            method: spec.data || spec.form ? 'POST' : 'GET',
+            headers: {
+              Authorization: 'Bearer ' + key,
+              ...(spec.form ? {} : { 'Content-Type': 'application/json' }),
+            },
+            body: spec.form ?? (data ? JSON.stringify(data) : undefined),
+            redirect: 'error',
+            signal,
+          });
+        const { response: upstream, omitted } =
+          spec.data && 'messages' in spec.data
+            ? await chatRequest(spec.data, post, signal)
+            : { response: await post(spec.data), omitted: undefined };
         if (!upstream.ok) {
-          await upstream.body?.cancel();
+          if (!upstream.bodyUsed) await upstream.body?.cancel();
           return end({}, upstream.status >= 400 ? upstream.status : 502);
         }
         const data = await upstream.json();
@@ -184,7 +199,7 @@ export function aimon(): Plugin {
         const result = image ? data?.data?.[0]?.b64_json : data?.choices?.[0]?.message?.content;
         if (typeof result !== 'string' || result.includes(key))
           return end({ error: '上游未返回可用内容，请检查所选模型和接口。' });
-        end({ result });
+        end({ result, omitted });
       } catch {
         end({ error: 'Aimon 请求未完成，请检查服务和模型。', temporary: true });
       }

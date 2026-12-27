@@ -1,6 +1,7 @@
 import type { TextConfig, ArtConfig } from './types.ts';
 import { packContext, type ContextRead } from './context.ts';
 import { assignedModel, together, writingTeam } from './collaboration.ts';
+import { chatRequest } from './sampling.ts';
 
 export const localDefaults: TextConfig = {
   provider: 'llama',
@@ -247,14 +248,19 @@ export async function sendJson(
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
   let response: Response;
   try {
-    response = await fetch(url, {
-      method: 'POST',
-      signal: combined,
-      redirect: 'error',
-      credentials: 'omit',
-      headers: { 'Content-Type': 'application/json', ...headers },
-      body: JSON.stringify(body),
-    });
+    const post = (payload: unknown) =>
+      fetch(url, {
+        method: 'POST',
+        signal: combined,
+        redirect: 'error',
+        credentials: 'omit',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify(payload),
+      });
+    response =
+      body && typeof body === 'object' && 'max_completion_tokens' in body
+        ? (await chatRequest(body, post, combined)).response
+        : await post(body);
   } catch (err) {
     if (signal?.aborted) throw err;
     if (timeout.aborted) throw new TemporaryModelError('模型响应超时，进度没有改变。请重试或更换模型。');
@@ -331,15 +337,16 @@ export function createModel(config: TextConfig, relay = askAimon): Model {
           const instruction = attempt
             ? system + '\n上一次返回格式有误。请遵循以上取值范围，逐个填写所有字段，不用 Markdown。'
             : system;
-          const reply = await relay({ kind: 'text', model, prompt, instruction }, signal).catch(
-            (err: unknown) => {
-              if (signal?.aborted || !writingTeam(config) || !(err instanceof Error)) throw err;
-              const Problem = err instanceof TemporaryModelError ? TemporaryModelError : Error;
-              throw new Problem(
-                (model === config.director ? 'Opus 5.6 导演' : 'Gemini Neon 写作') + ' · ' + err.message
-              );
-            }
-          );
+          const reply = await relay(
+            { kind: 'text', model, prompt, instruction, temperature, maxTokens: task.maxTokens ?? 1250 },
+            signal
+          ).catch((err: unknown) => {
+            if (signal?.aborted || !writingTeam(config) || !(err instanceof Error)) throw err;
+            const Problem = err instanceof TemporaryModelError ? TemporaryModelError : Error;
+            throw new Problem(
+              (model === config.director ? 'Opus 5.6 导演' : 'Gemini Neon 写作') + ' · ' + err.message
+            );
+          });
           try {
             if (typeof reply.result !== 'string') throw new FormatError('没有可用的模型输出');
             return readObject(reply.result, task.fields);
@@ -385,7 +392,11 @@ export function createModel(config: TextConfig, relay = askAimon): Model {
                     json_schema: { name: task.name, strict: true, schema: spec },
                   },
                 }
-              : { response_format: { type: 'json_object' } }),
+              : {
+                  temperature,
+                  max_completion_tokens: task.maxTokens ?? 1250,
+                  response_format: { type: 'json_object' },
+                }),
           },
           key ? { Authorization: 'Bearer ' + key } : {},
           signal
