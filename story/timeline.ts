@@ -1,5 +1,5 @@
-import { grams, isMuted, visibleTurns, norm, statements } from './memory.ts';
-import { weekOf, type Save, type Turn, type Scene } from './types.ts';
+import { grams, hiddenSources, isMuted, visibleTurns, norm, statements } from './memory.ts';
+import { weekOf, type Save, type Thread, type Turn, type Scene } from './types.ts';
 import { arrangements, localWeekday } from './episodes.ts';
 
 const key = (s: string) =>
@@ -39,48 +39,58 @@ export function dueDay(text: string, day: number) {
   if (/明天|明晚|明早|明儿|明日/.test(text)) return day + 1;
   if (/今天|今晚|今夜|今早|今日|一会儿|待会儿/.test(text)) return day;
 }
-export function agreements(s: Save) {
+interface AgreementEntry {
+  thread: Thread;
+  status: Thread['state'] | 'past' | 'history' | 'muted';
+  prompt?: string;
+}
+
+/** The notebook and the director share the same view of the date.
+ * Time passing is not proof of fulfilment or cancellation. */
+export function agreementTimeline(s: Save): AgreementEntry[] {
   const dates = arrangements(s);
-  return s.threads
-    .filter((t) => t.state === 'open' && !isMuted(s, t.source))
-    .flatMap((t) => {
-      const appointment = dates.find((x) => x.t.id === t.source);
-      const words = appointment?.words || t.text;
-      const due = dueDay(words, t.day);
-      if (appointment && !due)
-        return [
-          '玩家在第' +
-            t.day +
-            '天确认「' +
-            words +
-            '」，约在' +
-            localWeekday(appointment.when, t.day, s.day) +
-            '，不能交换两人的位置。',
-        ];
-      if (t.kind) return [words];
-      if (!due) {
-        // Undated old remarks can be meaningful without becoming
-        // instructions to repeat an outing every week.
-        if (
-          weekOf(t.day) < weekOf(s.day) &&
-          !/每|一直|永远|以后|不|别|禁止|今后|往后|只许|只能|长期/.test(words)
-        )
-          return ['第' + t.day + '天的原话「' + words + '」。先核对后续，不要默认仍在等或重复安排。'];
-        return [words];
+  const hidden = hiddenSources(s);
+  return s.threads.map((thread): AgreementEntry => {
+    if (thread.state !== 'open') return { thread, status: thread.state };
+    if (hidden.has(thread.source)) return { thread, status: 'muted' };
+    const appointment = dates.find((x) => x.t.id === thread.source);
+    const words = appointment?.words || thread.text;
+    const due = dueDay(words, thread.day);
+    if (appointment && !due) {
+      const when = localWeekday(appointment.when, thread.day, s.day);
+      return {
+        thread,
+        status: 'open',
+        prompt: `玩家在第${thread.day}天确认「${words}」，约在${when}，不能交换两人的位置。`,
+      };
+    }
+    if (thread.kind) return { thread, status: 'open', prompt: words };
+    if (!due) {
+      if (
+        weekOf(thread.day) < weekOf(s.day) &&
+        !/每|一直|永远|以后|不|别|禁止|今后|往后|只许|只能|长期/.test(words)
+      ) {
+        return {
+          thread,
+          status: 'history',
+          prompt: `第${thread.day}天的原话「${words}」。先核对后续，不要默认仍在等或重复安排。`,
+        };
       }
-      if (due < s.day) return [];
-      return [
-        '在第' +
-          t.day +
-          '天说，指第' +
-          due +
-          '天' +
-          (due === s.day ? '（今天）' : '') +
-          '的事，履行与否另看正文。原话「' +
-          words +
-          '」',
-      ];
-    })
+      return { thread, status: 'open', prompt: words };
+    }
+    if (due < s.day) return { thread, status: 'past' };
+    const today = due === s.day ? '（今天）' : '';
+    return {
+      thread,
+      status: 'open',
+      prompt: `在第${thread.day}天说，指第${due}天${today}的事，履行与否另看正文。原话「${words}」`,
+    };
+  });
+}
+
+export function agreements(s: Save) {
+  return agreementTimeline(s)
+    .flatMap(({ prompt }) => (prompt ? [prompt] : []))
     .slice(-14);
 }
 export function herPlans(s: Save) {

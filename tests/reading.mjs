@@ -137,6 +137,18 @@ export async function readingChecks({ page, origin, click, free, screenshot, dia
     );
     assert.equal(await page.getByText('目前还没有约定。').count(), 0);
     await screenshot('calendar-' + width);
+
+    await page.goto(origin + '/?read=fish&scene=19');
+    await dialog('逐幕回看').waitFor();
+    await click('从这里续写');
+    await free().waitFor();
+    await click('探索');
+    await click('约定');
+    const status = (words) => page.locator('.entry').filter({ hasText: words }).locator('small').innerText();
+    assert.match(await status('换我唱'), /日期已过/);
+    assert.match(await status('下次换我请'), /往期原话/);
+    assert.match(await status('别告诉老孔'), /有效/);
+    await screenshot('agreement-' + width);
   }
   await page.unroute(url);
   const original = JSON.parse(readFileSync('docs/playthrough/cinema.afterseven.json', 'utf8'));

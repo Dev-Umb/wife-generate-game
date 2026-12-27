@@ -33,6 +33,16 @@ import { settlement } from '../story/continuity.ts';
 import { setAgreement } from '../story/commitments.ts';
 import { upcomingMeetings } from '../story/meetings.ts';
 import { visibleReceipt } from '../story/fulfillment.ts';
+import { agreementTimeline } from '../story/timeline.ts';
+
+const labels = {
+  open: '有效',
+  resolved: '已兑现',
+  cancelled: '已取消',
+  past: '日期已过 · 待核对',
+  history: '往期原话',
+  muted: '原文已停用',
+};
 
 const tabs = { map: '去别处', act: '行动', profile: '设定', items: '行囊', threads: '约定' };
 export type WorldTab = keyof typeof tabs;
@@ -371,15 +381,14 @@ export function World({ s, tab, close, send, amend, sketch }: Props) {
               </div>
             )}
           {!s.threads.length && !meetings.length && <p className="hint">目前还没有约定。</p>}
-          {s.threads
-            .slice()
+          {agreementTimeline(s)
             .reverse()
-            .map((t) => {
+            .map(({ thread: t, status }) => {
               const receipt = visibleReceipt(s, t);
               return (
                 <div key={t.id} className="entry">
                   <small>
-                    第 {t.day} 日　{{ open: '有效', resolved: '已兑现', cancelled: '已取消' }[t.state]}
+                    第 {t.day} 日　{labels[status]}
                   </small>
                   <p>{t.text}</p>
                   {receipt && (

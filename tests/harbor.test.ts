@@ -6,6 +6,7 @@ import { forkAt } from '../services/novelStore.ts';
 import { publicTranscript } from '../novel/Journal.tsx';
 import { upcomingMeetings, missedMeeting, absenceContext } from '../story/meetings.ts';
 import { currentConflict } from '../story/nextChapter.ts';
+import { agreements, agreementTimeline } from '../story/timeline.ts';
 import {
   replaySources,
   settlement,
@@ -18,6 +19,28 @@ const sample = (file: string) =>
   readFileSync(new URL('../docs/review/long-legged-fish' + file, import.meta.url), 'utf8');
 const first = () => restoreArchive(sample('.afterseven.json'));
 const revisited = () => restoreArchive(sample('-sequel.afterseven.json'));
+
+test('the week rolls over without silently cancelling a boundary or treating past promises as errands', () => {
+  const s = revisited();
+  const view = (game: typeof s, words: string) =>
+    agreementTimeline(game).find((r) => r.thread.text.includes(words))!;
+  const previous = forkAt(s, s.turns[16].id);
+  assert.equal(view(previous, '换我唱').status, 'open');
+  assert.equal(view(previous, '下次换我请').status, 'open');
+  const sung = view(s, '换我唱');
+  assert.equal(sung.status, 'past');
+  assert.equal(sung.thread.state, 'open');
+  assert.equal(view(s, '下次换我请').status, 'history');
+  assert.equal(view(s, '别告诉老孔').status, 'open');
+  const prompt = agreements(s).join('');
+  assert.doesNotMatch(prompt, /换我唱/);
+  assert.match(prompt, /下次换我请。」。先核对后续/);
+  assert.match(prompt, /别告诉老孔/);
+  s.episodes.find((e) => e.id === 'scene:' + sung.thread.source)!.suppressed = true;
+  assert.equal(view(s, '换我唱').status, 'muted');
+  sung.thread.state = 'resolved';
+  assert.equal(view(s, '换我唱').status, 'resolved');
+});
 
 test('the second date belongs to a third person and the private night belongs to the player', () => {
   const s = first();
