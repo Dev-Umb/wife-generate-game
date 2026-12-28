@@ -1,4 +1,4 @@
-import { visibleParts } from './voices.ts';
+import { asksForComparison, visibleParts } from './voices.ts';
 import {
   grams,
   isMuted,
@@ -10,8 +10,8 @@ import {
   availableMemories,
   type Recalled,
 } from './memory.ts';
-import { settlement } from './continuity.ts';
-import { receipts, lifeEvents } from './timeline.ts';
+import { changesSubject, settlement } from './continuity.ts';
+import { receipts, lifeEvents, skipsTime } from './timeline.ts';
 import { laterToday } from './meetings.ts';
 import { nameIn } from './testimony.ts';
 import { disputedItem, acknowledgesCustody } from './inventory.ts';
@@ -410,6 +410,8 @@ interface Check {
     | 'implausible'
     | 'premature'
     | 'early'
+    | 'unclear'
+    | 'leap'
     | 'rushed'
     | 'ignored';
   past: string;
@@ -498,6 +500,8 @@ async function followedBy(model: Model, s: Save, c: Command, p: Scene, past: str
   );
 }
 
+export const missingContext = '读者缺少必要的线索。';
+
 /** A separate reading catches semantic paraphrases. Reject only specific
  * issues with the player-visible draft. */
 export async function readBack(
@@ -535,6 +539,15 @@ export async function readBack(
   const checkPace = scene.goalStatus === 'achieved' && !done && openingExchange(s, c);
   const ahead = laterToday(s, c);
   const help = replyRequest(c);
+  const opening = c.kind === 'begin';
+  const comparison = asksForComparison(scene.line);
+  const reentry = ['advance', 'continue', 'meet'].includes(c.kind) && !changesSubject(c);
+  const transition =
+    !help &&
+    !changesSubject(c) &&
+    !skipsTime(c.text) &&
+    (['advance', 'continue', 'act', 'resolve', 'meet'].includes(c.kind) ||
+      (c.kind === 'talk' && ['achieved', 'deferred', 'released'].includes(scene.goalStatus ?? '')));
   const check = await model.ask<Check>(
     {
       name: 'review',
@@ -552,6 +565,17 @@ export async function readBack(
 角色目标已经落定、这里又无故把同一目标写成未完成，或者将明确修好的东西再次当成坏的，取原文对照，判 contradiction。若靠虚构“另一次”才能解释候选里指代不清的否认，要求说清这次和之前的区别。原文确实能区分的类似经历放行。玩家明说要略过一段时间却仍停留在事件之前，也判 contradiction。
 本章目标仅指给定的那一件事。之前没有落定、这次声称 achieved/released/deferred 但演出还在准备或完成的仅是另一件事，判 premature。
 仅在收尾时，若只在打算、准备或又留一个悬念，没有回应和具体后果，判 unfinished。允许愿望未竟、失败、日常相处、改变关系或平淡的余韵。其他 pass。` +
+        (reentry
+          ? '\n换日或重逢可以开始全新的事。只看最近片段和候选稿，若把后台才知道的人物或处境当成玩家已知，导致读不懂关键动作的对象或缘由，判 unclear 并摘出该动作。平常生活的起因能猜到、有意留悬念或只是没说背景，不退稿。'
+          : '') +
+        (comparison
+          ? '\n当角色请玩家凭眼前的样品比较、挑选时，如果正文和最近的对话完全没写可分辨的差别，玩家根本无法判断，判 unclear，逐字摘出那句问话。不要假设有配图。普通偏好、猜谜、明确让人盲选、各选项的差别已经给出，都放行。'
+          : '') +
+        (opening
+          ? '\n另从第一次打开游戏的玩家看。只读候选稿的旁白和对白，不能靠人物卡、插图、篇名或目标补全。若关键物件只剩生造的叫法，或突兀的玩笑、请求让人连她在做什么、为什么此刻找我也看不懂，判 unclear，摘录障碍所在。能从动作或常识看懂就通过，不必交代身世、全盘计划或揭开悬念。'
+          : transition
+            ? '\n只在重要结果凭空出现时判 leap。对照最近片段或玩家此刻原话，若从提出愿望、尝试或遇阻直接跳到重大成败、关系逆转，中间缺了无法合理推断的一步，摘录前因和跳到的结果。允许留白、普通省略、隔夜进展、意外、心情变化、闲聊和转题。逻辑能推断就不要索要解释。'
+            : '') +
         (help
           ? '玩家明确在' +
             (help.kind === 'repair'
@@ -629,12 +653,15 @@ export async function readBack(
             'agency',
             'implausible',
             'premature',
+            ...(opening || comparison || reentry ? ['unclear'] : []),
+            ...(transition ? ['leap'] : []),
             ...(ahead ? ['early'] : []),
             ...(help ? ['ignored'] : []),
             ...(checkPace ? ['rushed'] : []),
           ],
         },
         past:
+          (transition ? '选 leap 时只摘最近片段的正文或玩家此刻原话中的起因。' : '') +
           (ahead ? '选 early 时摘录今天稍后那条安排里的原话，含时刻。' : '') +
           '若选择 contradiction 或 stall，必须从前情或玩家本轮原话逐字复制被违反的事实、规则或重复的旧事，至少三个字。其他留空。',
         draft: '只要没有选 pass，就必须逐字摘录候选稿的问题部分，至少三个字。通过留空。',
@@ -678,6 +705,50 @@ export async function readBack(
     norm(check.effect) === norm(scene.goalProof);
   if (check.verdict === 'pass' || (!stillInProgress && !contains(visibleParts(scene), check.draft)))
     return missed;
+  if (check.verdict === 'unclear' || check.verdict === 'leap') {
+    // A comment from the critic is not an event. Return only phrases
+    // verified against visible prose, never a suggested backstory.
+    const draft = check.draft.trim();
+    if (!candidate.some((x) => x.text.includes(draft))) return missed;
+    if (check.verdict === 'unclear' && comparison && scene.line.includes(draft))
+      return (
+        missingContext +
+        '玩家看不到「' +
+        draft +
+        '」所需的差别。用一句话让人分辨眼前的几样东西，或者只谈其中一样，换成不靠猜也能回答的问题。别代替玩家挑选。'
+      );
+    if (check.verdict === 'unclear' && reentry)
+      return (
+        missingContext +
+        '读到「' +
+        draft +
+        '」还不明白由来。把眼前引发这个动作的细节写出来，或让她自己提一句。别照读私记，不回头讲昨天，也不替玩家知情。'
+      );
+    if (check.verdict === 'unclear')
+      return opening
+        ? missingContext +
+            '初读时「' +
+            draft +
+            '」让人摸不着头脑。先写出她在做什么、碰到了什么，再让她开口。陌生事物用一句日常的话写清样子和用途，或省掉它。别加设定说明。'
+        : missed;
+    const past = check.past.trim();
+    const witnessed = [
+      c.text,
+      ...ref.flatMap((t) => [
+        t.text,
+        t.scene.line,
+        ...(t.remote ? [] : [t.scene.action, t.scene.guest?.line ?? '']),
+      ]),
+    ];
+    return transition && norm(past).length >= 3 && witnessed.some((q) => q.includes(past))
+      ? missingContext +
+          '上文「' +
+          past +
+          '」不足以直接得到「' +
+          draft +
+          '」。写出她怎样应对眼前的条件，实际改变了什么。条件不足就保留阻碍，不要倒叙解释或补造旧事。'
+      : missed;
+  }
   if (check.verdict === 'early') {
     const source = ahead?.尚未到时的安排.find((p) => contains([p.原话], check.past));
     return source

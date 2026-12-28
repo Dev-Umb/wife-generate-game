@@ -8,6 +8,7 @@ import { settlement, similarity } from './continuity.ts';
 import { clockIssue } from './calendar.ts';
 import { fixtureIssue } from './setting.ts';
 import { effectIssue } from './effects.ts';
+import { asksForComparison, visibleParts } from './voices.ts';
 import type { Save, Command, Scene } from './types.ts';
 
 /** Suggestions are never facts. A bad one should not discard a valid scene,
@@ -141,6 +142,28 @@ export async function playerOptions(
   // Do not invent a prop to give the player an action. Keep suggestions
   // grounded, while free text can always introduce something new.
   const { atWork, unseen } = propCheck(s, c, p);
+  // A suggested answer shouldn't tell the player what an unpictured
+  // alternative looks like. Questions and free responses are still open.
+  const comparing = asksForComparison(p.line);
+  const shown = comparing
+    ? [
+        c.text,
+        ...visibleParts(p),
+        ...s.turns
+          .slice(-2)
+          .filter(
+            (t) => !isMuted(s, t.id) && t.day === s.day && t.location === s.location && t.remote === s.remote
+          )
+          .flatMap((t) => visibleParts(t.scene)),
+      ].join(' ')
+    : '';
+  const unplaced = (option: string) => {
+    if (!comparing || /[?？]/.test(option)) return false;
+    const positions = option.match(
+      /(?:左边|右边|中间|最左|最右|第[一二三四五六七八九十\d]+)(?=的?[这那]?[张件幅条块双套份版款只种支首本把盏个段盘杯道枚组])/gu
+    );
+    return positions?.some((position) => !shown.includes(position));
+  };
   const correcting = !!disputedItem(s, c);
   const done =
     settlement(s)?.scene ??
@@ -156,6 +179,7 @@ export async function playerOptions(
   const allowed = (o: string) =>
     (!allowOption || allowOption(o)) &&
     playable(s, c, o) &&
+    !unplaced(o) &&
     !(correcting && /两[个颗张枚件份]|另一|第二|其中一|备用|复制/.test(o)) &&
     !clockIssue(s.period, o, s) &&
     !fixtureIssue(s, c, o) &&
@@ -221,6 +245,9 @@ export async function playerOptions(
           '下一步的两种可选回应。每条只有一句简短对白或一个动作，不写冒号和引号，不把两者拼在一起。始终用第一人称“我”代表' +
           self +
           '。第一条接住对方最后一句话，第二条换一个选择，让行动、态度或两人的距离发生变化。两项应该带来不同后果，避免套话开场和采访式提问。不要把职业当成当前所在的场合。禁止反过来询问自己家人、物品的情况，或向自己打招呼。不要代替对方做她的工作，不能凭空增加物品、情报或债务。' +
+          (comparing
+            ? '只评价正文点明的差别。没有写清差别时，走近看、追问或说出偏好，不替画面补位置、颜色和细节。'
+            : '') +
           mode,
         data: allowOption
           ? {

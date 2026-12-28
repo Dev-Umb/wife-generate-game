@@ -2,6 +2,11 @@ import type { Scene } from './types.ts';
 
 type Voices = Pick<Scene, 'action' | 'guest' | 'line'>;
 
+/** A cue for the editor, never a ban on free player input. */
+export function asksForComparison(line: string) {
+  return /哪一?[张件幅条块双套份版款只种支首本把盏个段盘杯道枚组]|挑一?挑|选一?选|二选一|比一比/u.test(line);
+}
+
 /** Keep the cast sheet verbatim. Recognise a familiar name after a job
  * title only in the heading. A name mentioned in the bio is not an alias. */
 export function castName(bio: string) {

@@ -93,7 +93,7 @@ export const approved = {
   movement: 'step',
   source: '1',
 };
-export const decision = { choice: '上台', result: '观众鼓掌', alternative: '自办舞台' };
+export const decision = { cause: '0', choice: '上台', result: '观众鼓掌', alternative: '自办舞台' };
 export const canned: Record<string, object> = {
   world,
   permission: { act: '', consent: 'not_involved' },

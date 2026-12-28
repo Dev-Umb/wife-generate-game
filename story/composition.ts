@@ -60,7 +60,7 @@ export async function composeScene(
       fields: { action, line, title, mood },
       instruction:
         task.instruction +
-        '\n只写这一刻可见的动作与原话。成败若有改变，让读者从动作或台词中看懂。不要汇报进度或解释标题。',
+        '\n只写这一刻可见的动作与原话。成败若有改变，写出促成它的那一步。若让玩家评价或挑选，正文里先给出能分辨的细节。不要汇报进度或解释标题。',
       maxTokens: 420,
     },
     signal
