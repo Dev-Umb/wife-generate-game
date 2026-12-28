@@ -1,5 +1,6 @@
 import { backdrop, placeKey } from '../services/backdrop.ts';
 import { Voices } from './Voices.tsx';
+import { ClosingBond } from './ClosingBond.tsx';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -453,17 +454,7 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
               }
               　·　{s.goal}
             </p>
-            {coda?.bond && (
-              <aside className="bond" aria-label="我们之间">
-                <small>
-                  我们之间　·　
-                  {coda.bond.source
-                    .map((id) => '第 ' + pad(s.turns.find((t) => t.id === id)!.day) + ' 日')
-                    .join(' → ')}
-                </small>
-                <p>{coda.bond.text}</p>
-              </aside>
-            )}
+            <ClosingBond s={s} bond={coda?.bond} turnId={turn.id} />
             {decided && decided.id !== turn.id && decided.scene.goalProof && (
               <blockquote>
                 <small>第 {pad(decided.day)} 日</small>

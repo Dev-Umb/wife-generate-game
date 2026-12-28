@@ -167,6 +167,32 @@ dialog.playback {
   color: var(--aqua);
   margin: 0.4em auto;
 }
+.reader .bond summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  list-style: none;
+  min-height: 36px;
+}
+.reader .bond summary::-webkit-details-marker {
+  display: none;
+}
+.reader .bond summary svg {
+  width: 17px;
+  height: 17px;
+  color: var(--aqua);
+}
+.reader .bond details[open] svg {
+  transform: rotate(180deg);
+}
+.replay .bond small {
+  font: 13px/1.6 var(--sans);
+}
+.replay .bond p {
+  margin: 0;
+}
 .replay-turn {
   display: flex;
   align-items: center;

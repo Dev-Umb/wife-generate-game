@@ -1,5 +1,6 @@
 import { backdrop } from '../services/backdrop.ts';
 import { Voices } from './Voices.tsx';
+import { ClosingBond } from './ClosingBond.tsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Feather, X } from 'lucide-react';
 import { stagePortrait } from '../services/illustration.ts';
@@ -147,7 +148,7 @@ export function Playback({
             )}
             {p.action && <p className="action">{p.action}</p>}
             <Voices scene={p} lead={s.book.name} />
-            {coda?.bond && <p className="epilogue">我们之间　{coda.bond.text}</p>}
+            <ClosingBond s={s} bond={coda?.bond} turnId={t.id} />
             {coda?.echo && <p className="epilogue">本章完　·　{coda.echo}</p>}
           </div>
           <div className="replay-turn">

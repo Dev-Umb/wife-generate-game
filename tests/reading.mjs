@@ -183,6 +183,28 @@ export async function readingChecks({ page, origin, click, free, screenshot, dia
     await screenshot('coda-end-' + width);
     assert.deepEqual(await next.boundingBox(), bounds);
   }
+  // When the comparison ends on the exact line we have just read,
+  // both replay and live reading should show it only once by default.
+  const final = original.turns[29];
+  final.scene.line = '你以后收摊别躲在窗里等了，直接出来牵我。';
+  original.chapters[0].bond = {
+    text: '从「' + pair[0].scene.line + '」到「' + final.scene.line + '」',
+    source: [pair[0].id, final.id],
+  };
+  await page.goto(origin + '/?read=cinema&scene=30');
+  await dialog('逐幕回看').waitFor();
+  for (const selector of ['.replay .prose', '.coda-story']) {
+    if (selector === '.coda-story') await click('从这里续写');
+    const region = page.locator(selector);
+    const toggle = region.locator('.bond summary');
+    await toggle.waitFor();
+    assert.match(await toggle.innerText(), /我们之间.*01.*07/);
+    assert.equal((await region.innerText()).split(final.scene.line).length, 2);
+    await toggle.click();
+    assert.ok((await region.innerText()).includes(original.chapters[0].bond.text));
+    await toggle.click();
+    assert.equal((await region.innerText()).split(final.scene.line).length, 2);
+  }
   await page.unroute(url);
 }
 // Keep the real panel gradient but paint the scene solid white, the
