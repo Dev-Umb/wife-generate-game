@@ -1,7 +1,7 @@
 import { backdrop } from '../services/backdrop.ts';
 import { Voices } from './Voices.tsx';
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Feather, X } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Feather, X } from 'lucide-react';
 import { stagePortrait } from '../services/illustration.ts';
 import { forkAt } from '../services/novelStore.ts';
 import { privateTurn, playerView, chapterSources } from '../story/memory.ts';
@@ -10,16 +10,27 @@ import { timeOf, weekOf, type Save } from '../story/types.ts';
 import { pad, useGame, type Amend } from './ui.tsx';
 import { Stage } from './Stage.tsx';
 
+/** Shelf artwork and introductory copy stay out of the original transcript,
+ * the playable fork and every character's memory. */
+export interface Frontispiece {
+  title: string;
+  image: string;
+  alt: string;
+  lines: string[];
+}
+
 /** Pure playback. Loading and paging do not write to the shelf, request a
  * completion or mark a memory as recalled. Branch creation is opt-in. */
 export function Playback({
   s,
   start = 0,
+  intro,
   restore,
   close,
 }: {
   s: Save;
   start?: number;
+  intro?: Frontispiece;
   restore: Amend;
   close: () => void;
 }) {
@@ -103,6 +114,20 @@ export function Playback({
           {t.location}　·　{timeOf(t.period)}
           {privateTurn(t) ? '　/　独行' : t.remote ? '　/　传讯' : leftScene(s, t) ? '　/　已离场' : ''}
         </span>
+        {index === 0 && intro && (
+          <details className="frontispiece" open>
+            <summary>
+              {intro.title}
+              <ChevronDown aria-hidden="true" />
+            </summary>
+            <div>
+              <img src={intro.image} alt={intro.alt} />
+              {intro.lines.map((text) => (
+                <p key={text}>{text}</p>
+              ))}
+            </div>
+          </details>
+        )}
         <section className="reading" aria-label="回看原文" aria-live="polite">
           <header className="scene-label">
             <span className="speaker">

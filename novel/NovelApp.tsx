@@ -25,7 +25,7 @@ import { TemporaryModelError } from '../story/model.ts';
 import { Stage } from './Stage.tsx';
 import { Setup } from './Setup.tsx';
 import { Reader } from './Reader.tsx';
-import { Playback } from './Playback.tsx';
+import { Playback, type Frontispiece } from './Playback.tsx';
 import {
   Context,
   Busy,
@@ -63,7 +63,16 @@ const readings = [
     chapter: '这回不找借口',
     label: '翻开秦澄与陆禾的实玩',
     caption: '秦澄 × 陆禾　·　19 幕',
-    detail: '她给一条鱼刻了双鞋。我约她到灯塔看船靠岸，自己却躲在船坞，给一面小旗缝了颗紫色纽扣。',
+    detail: '秦澄刻了枚橡皮章，图案是条穿鞋的鱼。她想知道，会有人选它盖在明信片上吗？',
+    intro: {
+      title: '橡皮章试印 · 长脚鱼',
+      image: '/art/fish-stamp.svg',
+      alt: '印章里，一条鱼长了两条腿，穿着鞋往前跑。',
+      lines: [
+        '你叫陆禾，在西堤修船帆。卖船票的秦澄和你在早点摊拼过几回桌。',
+        '上回她刻的灯塔章，人人夸好，却没人留着用。这回她想听句实话。这条穿鞋的鱼，会有人选来盖明信片吗？',
+      ],
+    },
     file: new URL('../docs/review/long-legged-fish-sequel.afterseven.json', import.meta.url),
   },
   {
@@ -177,7 +186,7 @@ function Shelf({
   const [removing, ask] = useState<Save>();
   const [deleting, askDiscard] = useState<Draft>();
   const [backingUp, confirm] = useState<Save>();
-  const [playback, show] = useState<{ s: Save; start?: number }>();
+  const [playback, show] = useState<{ s: Save; start?: number; intro?: Frontispiece }>();
   const file = useRef<HTMLInputElement>(null);
   const { run } = useGame();
   const sample = (entry: (typeof readings)[number], restart = false, scene = 1) =>
@@ -188,7 +197,7 @@ function Shelf({
       const s = restoreArchive(await response.text());
       signal.throwIfAborted();
       if (restart) edit(s);
-      else show({ s, start: scene >= 1 && scene <= s.turns.length ? scene - 1 : 0 });
+      else show({ s, intro: entry.intro, start: scene >= 1 && scene <= s.turns.length ? scene - 1 : 0 });
     });
   useEffect(() => {
     const entry = readingByLink();
