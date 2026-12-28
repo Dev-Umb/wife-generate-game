@@ -1,5 +1,6 @@
 @import './desk.css';
 @import './reader.css';
+@import './choices.css';
 :root {
   --ink: #152b43;
   --paper: #fffaf0;

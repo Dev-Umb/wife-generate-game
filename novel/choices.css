@@ -1,0 +1,248 @@
+/* The tabs stay reachable while browsing a longer collection of tags. */
+.setup .draft-line {
+  min-height: 18px;
+}
+.editor-content:has(.choice-nav) {
+  scroll-padding-top: 58px;
+}
+.choice-nav {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #fdf9f1;
+}
+.choice-nav .tabs {
+  margin: 0 0 8px;
+  gap: clamp(17px, 2.6vw, 38px);
+}
+.choice-nav .tabs button {
+  min-width: 44px;
+}
+.choice-topic {
+  padding: 7px 0 9px;
+  min-width: 0;
+}
+.choice-label,
+.choice-label > div,
+.choice-entry > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.choice-label h3 {
+  font: 600 14px var(--sans);
+  margin: 0;
+  line-height: 1.6;
+  letter-spacing: 0.035em;
+}
+.choice-label small,
+.choice-entry > div span {
+  font-size: 11px;
+  color: var(--soft);
+}
+.choice-label > div {
+  margin-left: auto;
+  flex-shrink: 0;
+  gap: 14px;
+}
+.choice-label button,
+.choice-entry button,
+.edit-proof {
+  font-size: 13px;
+  line-height: 1.5;
+  gap: 3px;
+  min-height: 36px;
+  color: #516578;
+}
+.choice-label .choice-custom,
+.edit-proof,
+.choice-entry button {
+  color: #874120;
+}
+.choice-label button:hover,
+.edit-proof:hover,
+.choice-entry button:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.choice-label .lucide,
+.choice-list .lucide,
+.choice-entry .lucide {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.choice-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.choice-list button {
+  position: relative;
+  color: #324962;
+  background: #fffcf7;
+  border: 1px solid #c8d2d3;
+  border-radius: 8px;
+  font-size: 14px;
+  padding: 7px 13px;
+  min-height: 38px;
+  max-width: 100%;
+  gap: 5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+@media (hover: hover) {
+  .choice-list button:enabled:hover {
+    border-color: #637f8d;
+    background: #edf3f1;
+  }
+}
+.choice-list button[aria-pressed='true'],
+.choice-list button[aria-pressed='true']:enabled:hover {
+  background: #193c50;
+  color: #fff7e9;
+  border-color: #193c50;
+}
+.choice-list .lucide {
+  color: #ffda9f;
+}
+.choice-list .lucide-check {
+  position: absolute;
+  right: -3px;
+  top: -4px;
+  width: 15px;
+  height: 15px;
+  padding: 2px;
+  color: var(--ink);
+  background: #ffda9f;
+  border-radius: 50%;
+  stroke-width: 3;
+}
+.choice-list .chosen-text span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: pre-wrap;
+  text-align: left;
+}
+.choice-detail,
+.choice-hint {
+  font-size: 13px;
+  color: var(--soft);
+  margin: 7px 0 0;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.choice-detail {
+  color: #304c56;
+}
+.choice-ages .choice-list {
+  margin-top: 5px;
+}
+.choice-ages button {
+  padding-inline: 9px;
+  font-size: 13px;
+}
+.choice-entry.field {
+  margin: 10px 0 0;
+  gap: 2px;
+}
+.choice-entry > div {
+  justify-content: space-between;
+}
+.choice-entry textarea,
+.choice-entry input {
+  scroll-margin-block: 15px;
+}
+.book-intro {
+  margin-top: 16px;
+  overflow-wrap: anywhere;
+}
+.book-intro small {
+  color: #8c4d28;
+  letter-spacing: 0.1em;
+  font-size: 13px;
+}
+.book-intro h2 {
+  font-size: clamp(25px, 2.3vw, 35px);
+  margin: 4px 0 12px;
+  line-height: 1.35;
+}
+.book-intro p {
+  font: 17px/1.85 var(--mincho);
+  white-space: pre-wrap;
+  margin: 0;
+}
+.book-intro dl {
+  padding-block: 10px;
+  border-block: 1px solid var(--line);
+  margin: 18px 0 8px;
+}
+.book-intro dl > div {
+  display: grid;
+  grid-template-columns: 6.5em 1fr;
+  gap: 10px;
+  padding: 7px 0;
+  font-size: 14px;
+  line-height: 1.65;
+}
+.book-intro dt {
+  color: var(--soft);
+}
+.book-intro dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.edit-proof {
+  padding: 5px 0;
+  gap: 6px;
+  font-size: 14px;
+}
+@media (max-width: 720px) {
+  .choice-nav .tabs {
+    margin-bottom: 3px;
+  }
+  .choice-label > div {
+    gap: 10px;
+  }
+  .choice-list {
+    gap: 6px;
+  }
+  .choice-list button {
+    padding: 7px 10px;
+    min-height: 40px;
+    font-size: 13px;
+  }
+  .choice-topic {
+    padding: 4px 0 7px;
+  }
+  .choice-label button {
+    min-height: 40px;
+  }
+  .choice-label h3 {
+    font-size: 13px;
+  }
+  .choice-entry input,
+  .choice-entry textarea {
+    font-size: 16px;
+  }
+  .book-intro dl > div {
+    grid-template-columns: 5.4em 1fr;
+    gap: 8px;
+  }
+  .book-intro p {
+    font-size: 16px;
+  }
+}
+@media (max-width: 360px) {
+  .choice-label small {
+    display: none;
+  }
+  .choice-label > div {
+    gap: 6px;
+  }
+  .choice-label button {
+    font-size: 12px;
+  }
+}

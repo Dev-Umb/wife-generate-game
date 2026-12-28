@@ -1,12 +1,12 @@
 import { placeFrames, placeKey } from '../services/backdrop.ts';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Dice5, Feather, Palette, RotateCw, Sparkle } from 'lucide-react';
-import { JOBS_MAP, PERSONALITY_MAP, RACES_MAP, WORLD_OPTIONS } from '../story/presets.ts';
+import { initialSeed, sample } from './choices.ts';
+import { BookIntro, StoryChoices } from './StoryChoices.tsx';
 import {
   command,
   emptySeed,
   newSave,
-  references,
   times,
   type Book,
   type Expressions,
@@ -21,153 +21,12 @@ import { fromLegacy, legacySeed, playerNote } from '../services/novelStore.ts';
 import { makeWriter, type DraftArt, type Study, type Workspace } from '../services/setupDraft.ts';
 import { Artwork } from './Artwork.tsx';
 import { useCutout } from './Stage.tsx';
-import { Field, Mark, Panel, SettingsButton, Tabs, useGame, type Amend } from './ui.tsx';
+import { Field, Mark, Panel, SettingsButton, useGame, type Amend } from './ui.tsx';
 import type { GameState } from '../types.ts';
 
-export const sample: Seed = {
-  ...emptySeed(),
-  name: '林雾',
-  job: '给地方杂志画插画的自由画师，26 岁',
-  persona: '记得住很多无用的小事。遇到难题，先讲一个很冷的笑话。讨厌别人替她做决定。',
-  world: '海边小城。电车沿着坡道开下去，末站是一座快停业的露天电影院。',
-  appearance: '深蓝黑色齐颌短发，蓝眼睛，金色星星发夹。白衬衫敞开，深蓝内搭，炭灰长裤，手里一本蓝色速写本。',
-  tone: '夏末的生活喜剧。克制，亲切，允许停顿。',
-};
-const tabs = { begin: '相遇', character: '人物', world: '世界' };
-type EditorTab = keyof typeof tabs;
 const cleanSeed = (seed: Seed) =>
   Object.fromEntries(Object.entries(seed).map(([k, v]) => [k, v?.trim() ?? ''])) as unknown as Seed;
 
-function SeedEditor({
-  seed,
-  setSeed,
-  note,
-  setNote,
-}: {
-  seed: Seed;
-  setSeed: (s: Seed) => void;
-  note: string;
-  setNote: (v: string) => void;
-}) {
-  const [tab, pick] = useState<EditorTab>('begin');
-  const world = WORLD_OPTIONS.find((w) => seed.world.includes(w.id))?.id || 'Random';
-  const field = (
-    key: keyof Seed,
-    label: string,
-    placeholder: string,
-    rows?: number,
-    options?: string[],
-    max = 320
-  ) => (
-    <Field
-      label={label}
-      value={seed[key] ?? ''}
-      set={(v) => setSeed({ ...seed, [key]: v })}
-      placeholder={placeholder}
-      rows={rows}
-      list={options}
-      max={max}
-    />
-  );
-  return (
-    <>
-      <Tabs label="故事设定" values={tabs} selected={tab} choose={pick} />
-      {tab === 'begin' && (
-        <>
-          <div className="columns">
-            {field('player', '你的称呼', '如何称呼你？', 0, [], 24)}
-            {field('name', '角色名字', '留白，等一次意外的相遇', 0, [], 24)}
-          </div>
-          {field('world', '世界观', '现实、魔法，或一座每年都会换名字的城市…', 2, undefined, 600)}
-          {field('desire', '角色自己的愿望', '即使你没有出现，这个人也想做的事', 2)}
-          {field('premise', '故事大框架', '写下开端或长期矛盾，把结局留给选择。', 3, undefined, 680)}
-        </>
-      )}
-      {tab === 'character' && (
-        <>
-          <div className="columns">
-            {field('race', '种族', '可自由输入', 0, RACES_MAP[world])}
-            {field('job', '身份与年龄', '例如 28 岁，夜班电台主持', 0, JOBS_MAP[world])}
-          </div>
-          <label className="field">
-            <span>旁白中的角色称呼</span>
-            <select
-              value={seed.reference || ''}
-              onChange={(e) => setSeed({ ...seed, reference: e.target.value as Seed['reference'] })}
-            >
-              <option value="">跟随人物设定</option>
-              {references.map((value) => (
-                <option key={value} value={value}>
-                  {value === '姓名' ? '直接用角色名字' : value}
-                </option>
-              ))}
-            </select>
-          </label>
-          {field('persona', '性格与口吻', '独特的习惯、缺点或说话方式', 0, PERSONALITY_MAP)}
-          {field('interests', '工作以外的生活', '喜欢却不擅长的事、旧友、习惯或放不下的事。可以留白。', 2)}
-          {field('appearance', '外貌与衣装', '发色、五官、身形、服装和配饰', 2)}
-          {field('style', '绘画风格', '水彩、复古赛璐璐、铅笔线稿…')}
-          {field('playerRole', '你扮演谁', '对方可以知道的职业和经历。想保密的事写在下一栏。', 2)}
-          <Field
-            label="只有我知道"
-            value={note}
-            set={setNote}
-            rows={2}
-            max={3500}
-            placeholder="例如，我修了八年船帆，其实一直晕船。"
-            hint="选填。只存入草稿和「我的手记」，不交给模型。完整备份会包含手记。"
-          />
-          {field(
-            'playerLook',
-            '你的外貌（仅双人插画）',
-            '选填。发型、体貌与常穿衣物。留白时只画背影或手部。',
-            2
-          )}
-          {field('relation', '你们的初始关系', '陌生人、通信多年的笔友、搭档…')}
-        </>
-      )}
-      {tab === 'world' && (
-        <>
-          <div className="chips">
-            {WORLD_OPTIONS.slice(1).map((w) => (
-              <button key={w.id} onClick={() => setSeed({ ...seed, world: w.id })}>
-                {w.id}
-              </button>
-            ))}
-          </div>
-          {field('world', '世界观', '地点、年代、文化和日常生活', 2, undefined, 600)}
-          {field('rules', '不可打破的世界规则', '技术的边界、魔法的代价或现实条件', 2)}
-          <div className="columns">
-            {field('start', '开场地点', '从哪里见面？', 0, undefined, 36)}
-            {field('places', '其他地点', '每行一处，也可用顿号分隔', 2)}
-          </div>
-          <label className="field">
-            <span>开场时段</span>
-            <select
-              value={seed.startTime || ''}
-              onChange={(e) => setSeed({ ...seed, startTime: e.target.value })}
-            >
-              <option value="">从故事推断</option>
-              {times.map((t) => (
-                <option key={t}>{t}</option>
-              ))}
-            </select>
-          </label>
-          {field(
-            'cast',
-            '配角与势力',
-            '每行一人，填写名字、来历、立场和诉求。留白由模型创作。',
-            2,
-            undefined,
-            680
-          )}
-          {field('tone', '文风与氛围', '清淡的日常、轻喜剧或公路片…')}
-          {field('limits', '不想出现的内容', '希望避开的情节和相处界限')}
-        </>
-      )}
-    </>
-  );
-}
 function BookEditor({ book, setBook }: { book: Book; setBook: (b: Book) => void }) {
   const field = (k: keyof Book, label: string, rows = 2) => (
     <Field
@@ -230,14 +89,20 @@ interface Props {
 export function Setup({ home, open, legacy, draft, resumed }: Props) {
   const { run, text, suggestions, fail } = useGame();
   const [seed, edit] = useState<Seed>(
-    () => resumed?.seed ?? (legacy ? legacySeed(legacy) : draft?.seed || { ...sample })
+    () => resumed?.seed ?? (legacy ? legacySeed(legacy) : draft?.seed || { ...initialSeed })
   );
+  const [adjusting, adjust] = useState(false);
+  const [editorId, resetEditor] = useState(0);
   const [proof, preview] = useState<Book | null>(resumed?.book ?? null);
   const [note, setNote] = useState(resumed?.openingNote ?? '');
   const [beforeEdit, editing] = useState(resumed?.beforeEdit);
   const [previous, stash] = useState<DraftArt['previous']>(resumed?.art.previous);
   const book = beforeEdit ? null : proof;
-  const canReturn = beforeEdit && JSON.stringify(seed) === JSON.stringify(beforeEdit);
+  const canReturn =
+    beforeEdit &&
+    (Object.keys({ ...seed, ...beforeEdit }) as (keyof Seed)[]).every(
+      (key) => (seed[key] ?? '') === (beforeEdit[key] ?? '')
+    );
   const [portrait, show] = useState(
     resumed?.art.portrait ?? (legacy ? legacy.waifuImage || '' : (draft?.portrait ?? artist))
   );
@@ -280,6 +145,8 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
     if (!previous) return;
     const { text, pictures } = previous;
     edit(text.seed);
+    resetEditor((n) => n + 1);
+    adjust(false);
     setNote(text.openingNote ?? '');
     preview(text.book);
     editing(text.beforeEdit);
@@ -340,6 +207,7 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
       editing(undefined);
       take(next);
       preview(next);
+      adjust(false);
     });
   const begin = () =>
     step('揭开第一幕…', async (model, signal, progress) => {
@@ -394,9 +262,19 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
       }
     });
   const left = () => {
-    if (book) editing(seed);
-    else void writer.flush().then(home, () => warn(true));
+    if (book) {
+      adjust(false);
+      editing(seed);
+    } else void writer.flush().then(home, () => warn(true));
   };
+  const filled =
+    !!note ||
+    Object.values(seed).some(Boolean) ||
+    !!portrait ||
+    !!ground ||
+    !!study ||
+    !!proof ||
+    Object.keys(faces).length > 0;
   const update = (s: Seed) => {
     if (portrait === artist && (s.name !== seed.name || s.appearance !== seed.appearance)) show('');
     edit(s);
@@ -441,7 +319,7 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
               <span className="eyebrow">{book ? '02　/　PROLOGUE' : '01　/　ORIGIN'}</span>
               <small role="status">{status}</small>
             </div>
-            <h1>{book ? '故事开始之前' : legacy ? '从旧日续写' : '从一次相遇开始'}</h1>
+            <h1>{book ? '故事开始之前' : legacy ? '从旧日续写' : '想遇见怎样的故事？'}</h1>
             {previous ? (
               <button className="recover-setup" onClick={restore}>
                 <RotateCw size={14} />
@@ -450,14 +328,16 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
             ) : (
               <p>
                 {book
-                  ? '可以改写起点。此刻，第七天的结局还不存在。'
+                  ? adjusting
+                    ? '改动会自动保存。可以随时回到简介。'
+                    : '读一读开端。之后的事，留给你们两个。'
                   : legacy
                     ? '承接原来的交谈、回忆和物品，生成一份独立的新存档。'
-                    : '写下你在意的部分。其余留白，交给模型补全。'}
+                    : '点选喜欢的标签，再点取消。没选的交给故事。'}
               </p>
             )}
           </div>
-          <div className="editor-content" key={book ? 'book' : 'seed'}>
+          <div className="editor-content" key={book ? (adjusting ? 'adjust' : 'book') : 'seed' + editorId}>
             {!book && Object.keys(places).length > 0 && (
               <label className="option-line">
                 <input type="checkbox" checked={placeArt} onChange={(e) => keepPlaceArt(e.target.checked)} />
@@ -465,9 +345,19 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
               </label>
             )}
             {book ? (
-              <BookEditor book={book} setBook={preview} />
+              adjusting ? (
+                <>
+                  <button className="edit-proof" onClick={() => adjust(false)}>
+                    <ArrowLeft />
+                    回到简介
+                  </button>
+                  <BookEditor book={book} setBook={preview} />
+                </>
+              ) : (
+                <BookIntro seed={seed} book={book} change={() => adjust(true)} />
+              )
             ) : (
-              <SeedEditor seed={seed} setSeed={update} note={note} setNote={setNote} />
+              <StoryChoices seed={seed} setSeed={update} note={note} setNote={setNote} />
             )}
           </div>
           <footer className="editor-foot">
@@ -484,9 +374,10 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
                     stash({ text: manuscript, pictures });
                     editing(undefined);
                     preview(null);
-                    edit(seed.name || seed.world ? emptySeed() : { ...sample });
+                    resetEditor((n) => n + 1);
+                    edit(filled ? emptySeed() : { ...sample });
                     setNote('');
-                    show(seed.name || seed.world ? '' : artist);
+                    show(filled ? '' : artist);
                     pose({});
                     remember(undefined);
                     take(undefined);
@@ -495,7 +386,7 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
                     keepPlaceArt(false);
                   }}
                 >
-                  {seed.name || seed.world ? (
+                  {filled ? (
                     <>
                       <Dice5 />
                       全部留白
