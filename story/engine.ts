@@ -99,6 +99,7 @@ import {
   farewellWords,
   leftScene,
   meetsHere,
+  attendsAppointment,
   addressedMessages,
   privateArrival,
 } from './commands.ts';
@@ -1799,11 +1800,13 @@ async function morning(s: Save, c: Command, model: Model, progress: Progress, si
       impression,
     });
   s.day++;
+  const stated = expressedPeriod(c.text, true);
+  const attending = !s.remote && attendsAppointment(c, stated);
   const meeting =
-    !s.remote && !c.alone && !c.text.trim() && (choose || c.destination)
+    attending || (!s.remote && !c.alone && !c.text.trim() && (choose || c.destination))
       ? todaysMeeting(s, c.destination)
       : undefined;
-  s.period = expressedPeriod(c.text, true) ?? meeting?.slot ?? Math.max(0, times.indexOf(day.nextTime || ''));
+  s.period = stated ?? meeting?.slot ?? Math.max(0, times.indexOf(day.nextTime || ''));
   s.plan = { intent: day.intent, friction: day.friction, pressure: day.pressure };
   if (c.kind === 'advance') {
     if (c.destination) s.location = c.destination;
@@ -1819,6 +1822,9 @@ async function morning(s: Save, c: Command, model: Model, progress: Progress, si
     s.goal = s.chapters.at(-1)!.nextGoal;
     s.plan = { intent: s.goal, friction: currentConflict(s), pressure: '' };
   }
+  // Use the same route and opening-hour checks as a manually selected
+  // destination. An explicit different time must not transport the player.
+  if (attending && meeting && meeting.slot === s.period) return meeting.place;
 }
 
 function recordChanges(s: Save, t: Turn, proposal: Proposal) {
@@ -1898,8 +1904,10 @@ export async function play(
     delete chapter.conflictSource;
     Object.assign(chapter, wish);
   }
-  if (c.kind === 'advance' || c.kind === 'continue') await morning(next, c, model, progress, signal);
-  else if (c.kind !== 'begin') {
+  if (c.kind === 'advance' || c.kind === 'continue') {
+    const rendezvous = await morning(next, c, model, progress, signal);
+    if (rendezvous) c = { ...c, destination: rendezvous };
+  } else if (c.kind !== 'begin') {
     // A brief exchange can take place within one period. Preserve the
     // current opportunity to act at a deadline, especially in the finale.
     const turns = s.turns.slice(-3);

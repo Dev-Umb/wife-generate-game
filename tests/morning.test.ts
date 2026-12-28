@@ -336,3 +336,56 @@ test('a discarded diary echo cannot establish a source link or feed the next dra
   assert.equal(requests.length, 2);
   assert.ok(!JSON.stringify(requests[1].data).includes(line));
 });
+
+test('a short first-person arrival honours a single agreed time and place, even when the character chose the venue', async () => {
+  const s = initial();
+  append(
+    s,
+    command('talk', '明晚一起吃顿饭吗？我请客。地方你挑。'),
+    proposal({ item: '', action: '未央当场挑了个地方。', line: '行，明晚带你去厨房尝我的拿手菜。' })
+  );
+  s.episodes.push(rememberTurn(lastTurn(s)));
+  for (const text of ['晚上，我准时赴约。', '我如约到了。', '我按时赶到约好的地方。']) {
+    const m = agent('舞台');
+    const next = await play(s, startTomorrow(s, text), m);
+    assert.equal(next.period, 4);
+    assert.equal(next.location, '厨房');
+    assert.equal(lastTurn(next).text, text);
+    assert.equal(lastTurn(next).location, '厨房');
+    assert.equal(s.location, '前厅');
+    const request = m.requests.find((t) => t.name === 'scene')!;
+    assert.match(JSON.stringify(request.data), /今天的会面/);
+  }
+  for (const text of [
+    '“我准时赴约。”',
+    '我想去赴约。',
+    '我没去赴约。',
+    '我会准时赴约吗？',
+    '我不打算赴约。',
+    '早上，我准时赴约。',
+    '九点，我准时赴约。',
+    '一小时后我准时赴约。',
+    '她准时赴约。',
+    '我来不及到约好的地方。',
+    '我准时到了。',
+  ]) {
+    assert.equal((await play(s, startTomorrow(s, text), agent())).location, '前厅', text);
+  }
+  assert.equal((await play(s, startTomorrow(s, '我准时赴约。', '舞台'), agent())).location, '舞台');
+  const arrive = startTomorrow(s, '我准时赴约。');
+  const blocked = structuredClone(s);
+  blocked.seed.rules = '夜晚厨房关闭。';
+  await assert.rejects(play(blocked, arrive, agent()), /此时不能前往/);
+  const cancelled = structuredClone(s);
+  append(cancelled, command('talk', '明晚的约会取消。'), proposal({ line: '好，那就不去了。', item: '' }));
+  assert.equal((await play(cancelled, arrive, agent())).location, '前厅');
+  const distant = fake((task) =>
+    task.name === 'scene' ? { ...uniqueScene(2), action: '', line: '我这边还没出门。' } : undefined
+  );
+  assert.equal((await play({ ...s, remote: true }, arrive, distant)).location, '前厅');
+  s.episodes.at(-1)!.suppressed = true;
+  assert.equal((await play(s, startTomorrow(s, '我准时赴约。'), agent())).location, '前厅');
+  s.episodes.at(-1)!.suppressed = false;
+  append(s, command('talk', '明天上午在排练室见吧。'), proposal({ line: '好啊，上午见。', item: '' }));
+  assert.equal((await play(s, startTomorrow(s, '我准时赴约。'), agent())).location, '前厅');
+});

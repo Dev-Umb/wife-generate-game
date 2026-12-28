@@ -145,6 +145,21 @@ const atTime = (v: string) =>
       /^(?:[一二两三四五六七八九十零\d]{1,3}点(?:半|[一二三四五六七八九十零\d]{1,3}分)?|\d{1,2}[:：]\d{2})(?:整|钟)?[，,\s]*/u,
       ''
     );
+
+/** Resolve only a standalone statement of attendance. A named destination,
+ * quotation, declined invitation or plan to go isn't an implicit arrival. */
+export function attendsAppointment(c: Command, statedPeriod: number | undefined) {
+  if (c.kind !== 'advance' || c.destination || c.alone) return false;
+  // Only remove day parts that expressedPeriod can check against the date.
+  // Do not discard an exact hour, a relative delay or an expectation.
+  const act = c.text
+    .trim()
+    .replace(statedPeriod === undefined ? /^(?:今天|现在|此刻)[，,\s]*/u : sceneTime, '')
+    .replace(/^我/, '')
+    .replace(/[。！!.]+$/u, '');
+  if (/^(?:按约|如约|依约)(?:来|赶)?到了?$/u.test(act)) return true;
+  return /^(?:准时|按时|按约|如约|依约)?(?:赴了?约|(?:来|赶)?到了?(?:约好|约定)的(?:地点|地方))$/u.test(act);
+}
 const reunion = /^(?:碰头|碰面|见面|会合|汇合|重逢|见了面|碰了头)/;
 function meets(s: Save, words: string) {
   return companion(s).some((p) =>
