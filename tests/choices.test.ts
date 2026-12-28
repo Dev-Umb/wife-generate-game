@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { emptySeed } from '../story/types.ts';
 import { choicesFor, toggleChoice, sample, initialSeed, worlds, type Topic } from '../novel/choices.ts';
 import { createBook } from '../story/director.ts';
-import { fake } from './fixtures.ts';
+import { openingBrief } from '../story/openings.ts';
+import { fake, world } from './fixtures.ts';
 
 const get = (key: Topic['key'], world = '') => choicesFor(world).find((row) => row.key === key)!;
 
@@ -84,4 +85,50 @@ test('choices supply author constraints, never a generated ending, a private not
   assert.ok(!request.includes(chosen('note')));
   assert.ok(!request.includes(chosen('playerLook')));
   assert.ok(!request.includes('长脚鱼'));
+});
+
+test('a new idea rotates the prompt, preserves all chosen tags and never sends the discarded draft', async () => {
+  const first = openingBrief();
+  const previous = {
+    ...world,
+    title: '半张桌子的灯',
+    premise: '她帮着收碗换来半张空桌试摆照片。另一人提着一束向日葵。',
+    secret: '旧稿无人知晓的相册',
+  };
+  const opening = openingBrief(previous);
+  assert.notEqual(first.angle, opening.angle);
+  const seed = { ...emptySeed(), job: '自由摄影师，25 岁', start: '夜市', desire: '挣到第一笔钱。' };
+  const again = { ...world, title: '半张桌子', premise: '她取回风景照片，在夜市借了半张桌子试摆。' };
+  const fresh = { ...world, title: '拍完别走', premise: '邻居捧着相机在等她合影。' };
+  let tries = 0;
+  const model = fake((task) => (task.name === 'world' ? (++tries === 1 ? again : fresh) : undefined));
+  const book = await createBook(model, seed, undefined, opening);
+  assert.equal(book.title, fresh.title);
+  assert.equal(book.identity, seed.job);
+  assert.equal(book.goal, seed.desire);
+  assert.equal(book.places[0], seed.start);
+  assert.doesNotMatch(JSON.stringify(model.requests), /向日葵|无人知晓/);
+  const calls = model.requests.filter((r) => r.name === 'world');
+  assert.equal(calls.length, 2);
+  assert.notEqual(JSON.stringify(calls[0].data), JSON.stringify(calls[1].data));
+  const same = fake((t) => (t.name === 'world' ? again : undefined));
+  await assert.rejects(createBook(same, seed, undefined, opening), /保留原稿/);
+  assert.equal(same.requests.filter((r) => r.name === 'world').length, 2);
+  assert.equal(previous.title, '半张桌子的灯');
+});
+
+test('two stories can begin with the same chosen frame and contain the same requested places', async () => {
+  const seed = { ...emptySeed(), premise: world.premise };
+  const m = fake();
+  const result = await createBook(m, seed, undefined, openingBrief(world));
+  assert.equal(result.premise, seed.premise);
+  assert.equal(m.requests.filter((r) => r.name === 'world').length, 1);
+  assert.doesNotMatch(JSON.stringify(m.requests[0].data), /取材方向/);
+  const anchored = openingBrief({ title: '古代剧院的光', premise: '她在剧院排练，外面在下雨。' });
+  assert.ok(
+    !anchored.repeats(
+      { ...emptySeed(), start: '古代剧院' },
+      { ...world, title: '古代剧院', premise: '她在剧院门口看别人排练。' }
+    )
+  );
 });

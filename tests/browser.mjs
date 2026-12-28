@@ -96,6 +96,10 @@ await ctx.route('**/*', async (route) => {
   if (name === 'world' && mode === 'world-fail')
     return route.fulfill({ status: 502, headers, json: { error: 'offline' } });
   let out = canned[name];
+  if (name === 'world' && mode === 'new-start') {
+    mode = 'ok';
+    out = { ...out, premise: '门卫拿来两张退票，未央临时改了主意。' };
+  }
   if (mode === 'slow-hints' && name === 'options') {
     mode = 'ok';
     await new Promise((resolve) => {
@@ -470,8 +474,10 @@ try {
   await click('自定义修改');
   assert.equal(await goal.inputValue(), editedGoal);
   assert.equal(requested.length, beforeReload);
+  mode = 'new-start';
   await click('重新构思');
   await idle();
+  await page.getByText('门卫拿来两张退票，未央临时改了主意。', { exact: true }).waitFor();
   await click('自定义修改');
   assert.notEqual(await goal.inputValue(), editedGoal);
   await click('恢复刚才的内容');

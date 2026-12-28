@@ -16,6 +16,7 @@ import {
 } from '../story/types.ts';
 import type { Model } from '../story/model.ts';
 import { turnModels } from '../story/retry.ts';
+import { openingBrief } from '../story/openings.ts';
 import { artist, paper } from '../services/illustration.ts';
 import { fromLegacy, legacySeed, playerNote } from '../services/novelStore.ts';
 import { makeWriter, type DraftArt, type Study, type Workspace } from '../services/setupDraft.ts';
@@ -190,12 +191,13 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
       true
     );
   };
-  const submit = () =>
-    step('构思人物与世界…', async (model, signal) => {
+  const submit = () => {
+    const opening = openingBrief(book ?? undefined);
+    return step('构思人物与世界…', async (model, signal) => {
       const data = cleanSeed(seed);
       const { createBook } = await import('../story/director.ts');
       signal.throwIfAborted();
-      const next = await createBook(model, data, signal);
+      const next = await createBook(model, data, signal, opening);
       signal.throwIfAborted();
       // Don't discard a hand-edited proof on a failed or cancelled request.
       if (proof)
@@ -209,6 +211,7 @@ export function Setup({ home, open, legacy, draft, resumed }: Props) {
       preview(next);
       adjust(false);
     });
+  };
   const begin = () =>
     step('揭开第一幕…', async (model, signal, progress) => {
       if (!book || !generated) return;

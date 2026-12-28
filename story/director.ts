@@ -1,5 +1,6 @@
 import { list, FormatError, type Model, type Task } from './model.ts';
 import { estimateTokens } from './context.ts';
+import { openingBrief } from './openings.ts';
 import { asksForEvent } from './recollection.ts';
 import { visibleReceipt } from './fulfillment.ts';
 import { inVoice } from './reference.ts';
@@ -79,51 +80,68 @@ export async function generate<T extends object>(
   }
 }
 
-export async function createBook(model: Model, seed: Seed, signal?: AbortSignal): Promise<Book> {
+export async function createBook(
+  model: Model,
+  seed: Seed,
+  signal?: AbortSignal,
+  opening = openingBrief()
+): Promise<Book> {
   model = inVoice(model, seed);
   const { playerLook: _artOnly, ...writingSeed } = seed;
-  const book = await generate<Book>(
-    model,
-    {
-      name: 'world',
-      instruction:
-        director +
-        `
+  const world: Task<Book> = {
+    name: 'world',
+    instruction:
+      director +
+      `
 为成年角色创造一个可以一直生活下去的世界。严格采用已填内容，留白处发挥。名字、职业、时代、人物身份与具体要求不可偷换。硬规则没有例外，不得暗设违反规则的过去、出身或隐情。配角不能是玩家或主角。
 playerRole 和大纲里的“我”指玩家，job、种族和愿望属于主角。严禁移植玩家的性别、工作、经历、资产或秘密给主角。
 目标需靠她自己的能力推进，近期能有一段完整经历。困难源于她的个性与生活环境。没有玩家参与她仍会行动。
 把选中的设定写成有来由的相遇。她之前经历了什么，为什么偏偏今天行动，眼下有什么事值得和眼前人说？用一个日常细节把这三件事连起来。初识时别编造共同回忆。读者只看开篇也能看懂，不依赖私密设定、插画、典故或自造术语。
+若有取材方向，在不违背玩家选择的前提下，由此构想本次起因。让她自己先作出有理由的行动。别习惯性地把几件东西排开，等玩家替她挑选、评价或出主意。不要把写作要求写成剧情。
 七天只是阅读章节的长度。除非玩家要求，不要编造时限、规则惩罚、系统任务、神秘坐标、失忆或生死危机。
 此时仅建立起点和冲突，绝不预写每日剧情、阶段任务、最后真相或注定结局。起始地点须与初遇相符。所有人物和地点均为原创。`,
-      data: { 创作约束: writingSeed },
-      temperature: 0.92,
-      maxTokens: 1460,
-      fields: {
-        title: '具有文学感的短篇篇名，2至10字，无书名号',
-        name: '角色姓名，不带引号、年龄或注释',
-        identity: '成年年龄、种族、职业和生活处境，30字内',
-        voice: '个性和说话的独特节奏，带一点矛盾，40字内',
-        interests:
-          '撇开职业和本周目标，什么事让她忘了时间？给一项意料之外的爱好和一段在意的人际牵挂。两件事彼此无关，不能都是工作或手艺的变体。别预定后续情节，50字内',
-        look: '可画成全身立绘的外貌、衣着细节与色彩，60字内',
-        past: '一件亲历的小事和它留下的影响，能看出她为什么想这样做，40字内',
-        world: '具体的世界观与城市生活，70字内',
-        law: '故事中不可违反的规律或现实约束，50字内',
-        premise:
-          '玩家能直接读的开篇小引。写她遇到了什么事，由此为什么今天两人会在这个地方碰面。两三句，80字内，不泄密、不预判选择',
-        goal: '她这一周自己想做成的一件具体小事，30字内',
-        conflict: '她为此要牺牲的东西或不愿越过的界限，35字内',
-        secret: '只有角色知道的一件私人往事，非公开介绍，50字内',
-        relation: '开局双方确有的关系，15字内',
-        places: list('四个可前往的地点名，首个为开场地点，紧邻且不同用途，各2至10字', 4, 5),
-        cast: list('配角姓名、身份和独立动机，各25字内', 2, 3),
-        startTime: { one: times },
-        first:
-          '接着开篇小引，她为此试了什么，眼前碰到什么具体麻烦或想向对方说什么。征询停在回答前，不替玩家行动或同意。50字内',
-      },
+    data: { 创作约束: writingSeed, 取材方向: seed.premise.trim() ? undefined : opening.angle },
+    temperature: 0.92,
+    maxTokens: 1460,
+    fields: {
+      title: '具有文学感的短篇篇名，2至10字，无书名号',
+      name: '角色姓名，不带引号、年龄或注释',
+      identity: '成年年龄、种族、职业和生活处境，30字内',
+      voice: '个性和说话的独特节奏，带一点矛盾，40字内',
+      interests:
+        '撇开职业和本周目标，什么事让她忘了时间？给一项意料之外的爱好和一段在意的人际牵挂。两件事彼此无关，不能都是工作或手艺的变体。别预定后续情节，50字内',
+      look: '可画成全身立绘的外貌、衣着细节与色彩，60字内',
+      past: '一件亲历的小事和它留下的影响，能看出她为什么想这样做，40字内',
+      world: '具体的世界观与城市生活，70字内',
+      law: '故事中不可违反的规律或现实约束，50字内',
+      premise:
+        '玩家能直接读的开篇小引。写她遇到了什么事，由此为什么今天两人会在这个地方碰面。两三句，80字内，不泄密、不预判选择',
+      goal: '她这一周自己想做成的一件具体小事，30字内',
+      conflict: '她为此要牺牲的东西或不愿越过的界限，35字内',
+      secret: '只有角色知道的一件私人往事，非公开介绍，50字内',
+      relation: '开局双方确有的关系，15字内',
+      places: list('四个可前往的地点名，首个为开场地点，紧邻且不同用途，各2至10字', 4, 5),
+      cast: list('配角姓名、身份和独立动机，各25字内', 2, 3),
+      startTime: { one: times },
+      first:
+        '接着开篇小引，她为此试了什么，眼前碰到什么具体麻烦或想向对方说什么。征询停在回答前，不替玩家行动或同意。50字内',
     },
-    signal
-  );
+  };
+  let book = await generate<Book>(model, world, signal);
+  if (opening.repeats(writingSeed, book)) {
+    book = await generate<Book>(
+      model,
+      {
+        ...world,
+        instruction:
+          world.instruction +
+          '\n这次的相遇与上一稿太接近。保留玩家选择的内容，换一个具体的起因、行动和篇名。',
+        data: { 创作约束: writingSeed, 取材方向: opening.alternative },
+      },
+      signal
+    );
+    if (opening.repeats(writingSeed, book)) throw new FormatError('两次构思都太像原来的开篇，已保留原稿。');
+  }
   if (seed.name.trim()) book.name = seed.name.trim();
   // A short generated biography can easily join facts about two people.
   // Preserve the author's role verbatim, including a separately chosen race.
