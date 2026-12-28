@@ -1164,6 +1164,16 @@ try {
   await click('相遇');
   await noTyping();
   assert.equal(await b('独立接委托').getAttribute('aria-pressed'), 'true');
+  await click('海边小城');
+  await click('人物');
+  await noTyping();
+  assert.equal(await b('骑士').getAttribute('aria-pressed'), 'true');
+  assert.equal(await b('25 岁').getAttribute('aria-pressed'), 'true');
+  await click('相遇');
+  await click('移除自定义角色自己的愿望');
+  await noTyping();
+  await click('奇幻异界');
+  await click('独立接委托');
   assert.equal(requested.length, beforeChoices);
   await screenshot('choices-selected');
   await click('生成设定');

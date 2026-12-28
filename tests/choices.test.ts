@@ -57,6 +57,9 @@ test('age is optional, follows a preset job change and never rewrites a custom b
   assert.equal(withAge, '骑士，25 岁');
   assert.equal(jobs(withAge).options.find((x) => x.label === '旅店老板')!.value, '旅店老板，25 岁');
   assert.equal(jobs(withAge).ages![0].value, '骑士');
+  const afterSwitch = choicesFor('未来科幻', withAge).find((t) => t.key === 'job')!;
+  assert.equal(afterSwitch.options.find((t) => t.label === '骑士')?.value, withAge);
+  assert.equal(afterSwitch.ages![0].value, '骑士');
   assert.equal(jobs('来自远方的骑士，25 岁').ages, undefined);
   assert.equal(jobs(sample.job).ages, undefined);
 });

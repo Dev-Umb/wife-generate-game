@@ -21,6 +21,7 @@ function ChoiceRow({ topic, value, set }: { topic: Topic; value: string; set: (t
   const chosen = topic.many ? value.split('\n') : [value];
   const active = choices.filter((item) => chosen.includes(item.value));
   const manual = chosen.filter((line) => line && !choices.some((x) => x.value === line));
+  const ages = topic.ages;
   const visible = choices.filter((item, i) => expanded || i < limit || active.includes(item));
   const custom = topic.key !== 'startTime' && topic.key !== 'reference';
   const hasMore = expanded || choices.length > visible.length;
@@ -103,15 +104,20 @@ function ChoiceRow({ topic, value, set }: { topic: Topic; value: string; set: (t
           );
         })}
         {!!manual.length && !editing && (
-          <button
-            className="chosen-text"
-            aria-label={'修改自定义' + topic.label}
-            aria-pressed="true"
-            onClick={() => edit(true)}
-          >
-            <Feather />
-            <span>{topic.key === 'note' ? '已写私人手记' : manual.join(' · ')}</span>
-          </button>
+          <div className="chosen-text">
+            <button aria-label={'修改自定义' + topic.label} aria-pressed="true" onClick={() => edit(true)}>
+              <Feather />
+              <span>{topic.key === 'note' ? '已写私人手记' : manual.join(' · ')}</span>
+            </button>
+            {manual.length === 1 && topic.key !== 'note' && (
+              <button
+                aria-label={'移除自定义' + topic.label}
+                onClick={() => set(chosen.filter((v) => !manual.includes(v)).join('\n'))}
+              >
+                <X />
+              </button>
+            )}
+          </div>
         )}
       </div>
       {editing ? (
@@ -135,22 +141,22 @@ function ChoiceRow({ topic, value, set }: { topic: Topic; value: string; set: (t
         </div>
       ) : (
         active.map((item) =>
-          item.label === item.value ? null : (
+          item.label === item.value || ages ? null : (
             <p className="choice-detail" key={item.label}>
               {item.value}
             </p>
           )
         )
       )}
-      {topic.ages && !editing && (
+      {ages && !editing && (
         <div className="choice-ages" role="group" aria-label="角色年龄">
           <p className="choice-hint">角色年龄</p>
           <div className="choice-list">
-            {topic.ages.map((age) => (
+            {ages.map((age) => (
               <button
                 key={age.label}
                 aria-pressed={age.value === value}
-                onClick={() => set(age.value === value ? topic.ages![0].value : age.value)}
+                onClick={() => set(age.value === value ? ages[0].value : age.value)}
               >
                 {age.label}
               </button>

@@ -177,16 +177,23 @@ export function toggleChoice(current: string, group: Topic, value: string) {
   const result = (lines.includes(value) ? lines.filter((v) => v !== value) : [...lines, value]).join('\n');
   return result.length > (group.max ?? 320) ? current : result;
 }
+const knownJobs = new Set([
+  ...Object.values(JOBS_MAP).flat(),
+  ...Object.values(settings).flatMap((v) => v.jobs),
+]);
+
 // Age and occupation share the existing free-text field. Only decompose
 // combinations that these buttons can actually produce, never a biography.
 function identityOptions(occupations: string[], job: string) {
   const labels = ['19 岁', '22 岁', '25 岁', '28 岁', '32 岁', '40 岁'];
   const age = labels.find((label) => job.endsWith('，' + label));
   const base = age ? job.slice(0, -age.length - 1) : job;
-  const preset = occupations.includes(base);
+  const preset = knownJobs.has(base);
+  // Keep the previously selected occupation editable after switching worlds.
+  const options = preset && !occupations.includes(base) ? [...occupations, base] : occupations;
   const suffix = age && preset ? '，' + age : '';
   return {
-    options: [...occupations.map((v) => tag(v, v + suffix)), tag('杂志插画师', sample.job)],
+    options: [...options.map((v) => tag(v, v + suffix)), tag('杂志插画师', sample.job)],
     ages: preset ? [tag('不限', base), ...labels.map((label) => tag(label, base + '，' + label))] : undefined,
   };
 }
