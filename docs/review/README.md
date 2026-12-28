@@ -3,6 +3,7 @@
 审查起点为 `feat/living-story` 的 `0eefd258298c57086041f154cc666fb08762bb19`。修改在 `feat/companion-continuity`。[架构与记忆](../ENGINE.md)说明每一幕可用的材料。原始实玩和样章保留在 [playthrough](../playthrough/README.md)。
 
 - [《长脚的鱼》从新建到第八日](playthrough.md) 记录实际选择、失败、耗时和读后检查。
+- [《半张桌子的灯》从标签开局到告别](tagged-opening.md) 记录七日里玩家的决定、换日赴约和同一组标签的不同开场。
 - [《夏末留座》四幕重放](contrast.md) 保留同输入下的两个版本和阅读意见。
 - 本页以旧版失败测试、浏览器复现或真实文本为依据。文件列出主要入口，用 `git show --name-only <提交>` 可查对应的全部改动。表中测试文件均位于 `tests/`。
 
