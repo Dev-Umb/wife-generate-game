@@ -1,15 +1,17 @@
 import { backdrop } from '../services/backdrop.ts';
-import { Voices } from './Voices.tsx';
+import { ReplyLabel, Voices } from './Voices.tsx';
 import { ClosingBond } from './ClosingBond.tsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Feather, X } from 'lucide-react';
 import { stagePortrait } from '../services/illustration.ts';
 import { forkAt } from '../services/novelStore.ts';
-import { privateTurn, playerView, chapterSources } from '../story/memory.ts';
+import type { RecordedPath } from '../services/readingPaths.ts';
+import { hiddenSources, privateTurn, playerView, chapterSources } from '../story/memory.ts';
 import { leftScene } from '../story/commands.ts';
 import { timeOf, weekOf, type Save } from '../story/types.ts';
 import { pad, useGame, type Amend } from './ui.tsx';
 import { Stage } from './Stage.tsx';
+import { puppetFor } from './Puppet.tsx';
 
 /** Shelf artwork and introductory copy stay out of the original transcript,
  * the playable fork and every character's memory. */
@@ -23,31 +25,47 @@ export interface Frontispiece {
 /** Pure playback. Loading and paging do not write to the shelf, request a
  * completion or mark a memory as recalled. Branch creation is opt-in. */
 export function Playback({
-  s,
+  s: main,
+  choices,
   start = 0,
+  sharedOnly,
   intro,
   restore,
   close,
 }: {
   s: Save;
+  choices?: RecordedPath[];
   start?: number;
+  sharedOnly?: boolean;
   intro?: Frontispiece;
   restore: Amend;
   close: () => void;
 }) {
-  const [index, seek] = useState(start);
+  const [index, setIndex] = useState(start);
+  const [alternate, preview] = useState<RecordedPath>();
+  const s = alternate?.book ?? main;
+  const seek = (to: number, side?: RecordedPath) => {
+    preview(side);
+    setIndex(to);
+  };
   const dialog = useRef<HTMLDialogElement>(null);
   const { motion, run } = useGame();
   const t = s.turns[index];
+  const choice = !alternate && choices?.find((path) => path.from === t.id);
   const p = t.scene;
   const chapter = t.kind === 'resolve' ? s.chapters[weekOf(t.day) - 1] : undefined;
   const coda = chapter && chapterSources(s, chapter);
-  const days = [...new Set(s.turns.map((v) => v.day))];
-  const last = s.turns.length - 1;
+  const visible = React.useMemo(() => {
+    const hidden = sharedOnly ? hiddenSources(main) : undefined;
+    return main.turns.flatMap((t, i) => (hidden?.has(t.id) ? [] : [i]));
+  }, [main, sharedOnly]);
+  const days = [...new Set(visible.map((i) => main.turns[i].day))];
+  const position = visible.indexOf(index);
+  const last = visible.at(-1)!;
   const cg = s.frames[t.id];
   const place = backdrop(s, t.location, t.period);
-  const back = () => seek((i) => Math.max(i - 1, 0));
-  const forward = () => seek((i) => Math.min(i + 1, last));
+  const back = () => seek(visible[Math.max(position - 1, 0)]);
+  const forward = () => seek(alternate ? index : visible[Math.min(position + 1, visible.length - 1)]);
   useEffect(() => {
     const el = dialog.current!;
     el.showModal();
@@ -63,6 +81,7 @@ export function Playback({
       ref={dialog}
       aria-label="逐幕回看"
       onCancel={(e) => {
+        e.stopPropagation();
         e.preventDefault();
         close();
       }}
@@ -71,7 +90,7 @@ export function Playback({
         if (e.target instanceof HTMLSelectElement || e.altKey || e.metaKey || e.ctrlKey) return;
         if (e.key === 'ArrowLeft') back();
         else if (e.key === 'ArrowRight') forward();
-        else if (e.key === 'Home') seek(0);
+        else if (e.key === 'Home') seek(visible[0]);
         else if (e.key === 'End') seek(last);
         else return;
         e.preventDefault();
@@ -83,6 +102,8 @@ export function Playback({
           brightness={cg ? undefined : place.brightness}
           illustration={!!cg}
           portrait={cg ? '' : stagePortrait(s, t.day, p.mood)}
+          puppet={puppetFor(s, stagePortrait(s, t.day, p.mood))}
+          line={p.line}
           name={s.book.name}
           mood={p.mood}
           period={t.period}
@@ -90,11 +111,11 @@ export function Playback({
           motion={motion}
         />
         <header className="top reader-head">
-          <button className="round" aria-label="返回书架" onClick={close}>
+          <button className="round" aria-label={sharedOnly ? '返回回忆' : '返回书架'} onClick={close}>
             <X />
           </button>
           <div className="day">
-            <small>回看</small>
+            <small>{alternate ? '另一条线 · 实玩片段' : '回看'}</small>
             <div>
               <span>{s.book.title}</span>
             </div>
@@ -102,7 +123,7 @@ export function Playback({
           <select
             aria-label="跳到某一天"
             value={t.day}
-            onChange={(e) => seek(s.turns.findIndex((v) => v.day === Number(e.target.value)))}
+            onChange={(e) => seek(visible.find((i) => main.turns[i].day === Number(e.target.value))!)}
           >
             {days.map((d) => (
               <option key={d} value={d}>
@@ -136,14 +157,13 @@ export function Playback({
             </span>
             <span className="hairline" />
             <h2>{chapter?.title || p.title}</h2>
-            <small>
-              {pad(index + 1)}　/　{pad(s.turns.length)}
-            </small>
+            <small>{alternate ? '另一次选择' : pad(position + 1) + '　/　' + pad(visible.length)}</small>
           </header>
           <div className="prose" key={t.id} tabIndex={0}>
+            <ReplyLabel s={s} t={t} />
             {t.text && (
               <p className="utterance">
-                {s.seed.player || '我'}　{playerView(s, t)}
+                {s.seed.player || '我'}　{sharedOnly ? t.text : playerView(s, t)}
               </p>
             )}
             {p.action && <p className="action">{p.action}</p>}
@@ -151,18 +171,29 @@ export function Playback({
             <ClosingBond s={s} bond={coda?.bond} turnId={t.id} />
             {coda?.echo && <p className="epilogue">本章完　·　{coda.echo}</p>}
           </div>
+          {choice && (
+            <div className="replay-picks" role="group" aria-label="看两次实玩的不同选择">
+              <small>{choice.question}</small>
+              <button className="glass" onClick={() => seek(index + 1, choice)}>
+                {choice.alternate}
+              </button>
+              <button className="glass" onClick={forward}>
+                {choice.original}
+              </button>
+            </div>
+          )}
           <div className="replay-turn">
-            <button className="glass" onClick={back} disabled={index === 0}>
+            <button className="glass" onClick={back} disabled={position === 0}>
               <ChevronLeft />
-              上一幕
+              {alternate ? '重选' : '上一幕'}
             </button>
             <button className="bare" onClick={branch} title="另存当前进度，不改变原书">
               <Feather />
               从这里续写
             </button>
-            {index < last ? (
+            {index < last || alternate ? (
               <button className="primary" onClick={forward}>
-                下一幕
+                {alternate ? '回原线' : choice ? '沿原线' : '下一幕'}
                 <ChevronRight />
               </button>
             ) : (
@@ -171,7 +202,7 @@ export function Playback({
               </button>
             )}
           </div>
-          <progress aria-label="回看进度" value={index + 1} max={s.turns.length} />
+          <progress aria-label="回看进度" value={position + 1} max={visible.length} />
         </section>
       </main>
     </dialog>

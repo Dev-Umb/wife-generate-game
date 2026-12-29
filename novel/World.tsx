@@ -34,6 +34,7 @@ import { setAgreement } from '../story/commitments.ts';
 import { upcomingMeetings } from '../story/meetings.ts';
 import { visibleReceipt } from '../story/fulfillment.ts';
 import { agreementTimeline } from '../story/timeline.ts';
+import { MapCard, ObjectCards, cardImage } from './FieldGuide.tsx';
 
 const labels = {
   open: '有效',
@@ -95,6 +96,14 @@ export function World({ s, tab, close, send, amend, sketch }: Props) {
       {locked && <p className="hint">本章已收束。进入下一章后可继续行动。</p>}
       {page === 'map' && (
         <>
+          {s.edition && (
+            <MapCard
+              edition={s.edition}
+              save={s}
+              go={locked ? undefined : go}
+              send={locked ? undefined : send}
+            />
+          )}
           {!locked && (
             <Field
               label="抵达时想说的话或动作 · 可留白"
@@ -320,13 +329,26 @@ export function World({ s, tab, close, send, amend, sketch }: Props) {
       )}
       {page === 'items' && (
         <>
+          {s.edition && (
+            <>
+              <ObjectCards
+                edition={s.edition}
+                save={s}
+                go={locked ? undefined : go}
+                send={locked ? undefined : send}
+              />
+              <h3>随身行囊</h3>
+            </>
+          )}
           {!inventory.length && (
             <p className="hint">行囊还是空的。只有在故事里真正交到你手里的东西才会收进来。</p>
           )}
           {inventory.map((i) => (
             <article key={i.id} className="entry">
               <h3>{i.label}</h3>
-              {i.image && <img className="item-photo" alt={i.label} src={i.image} />}
+              {(i.image || cardImage(s.edition, i.label)) && (
+                <img className="item-photo" alt={i.label} src={i.image || cardImage(s.edition, i.label)} />
+              )}
               <div className="actions">
                 <button
                   className="subtle"

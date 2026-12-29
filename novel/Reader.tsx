@@ -1,15 +1,18 @@
 import { backdrop, placeKey } from '../services/backdrop.ts';
-import { Voices } from './Voices.tsx';
+import { ReplyLabel, Voices } from './Voices.tsx';
 import { ClosingBond } from './ClosingBond.tsx';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Album,
+  Box,
   BookMarked,
   Check,
   ChevronLeft,
   Compass,
   Ellipsis,
   Feather,
+  GitBranch,
   Image as Picture,
   MapPin,
   Menu,
@@ -32,30 +35,34 @@ import {
 import type { Suggest } from '../story/engine.ts';
 import { cacheSuggestions } from '../services/novelStore.ts';
 import { settlement } from '../story/continuity.ts';
-import { inVoice } from '../story/reference.ts';
 import { carried } from '../story/inventory.ts';
 import { playerInput, leftScene, startTomorrow } from '../story/commands.ts';
-import { playerOptions } from '../story/options.ts';
+import { freshOptions } from '../story/options.ts';
 import { privateTurn, playerView, chapterSources } from '../story/memory.ts';
 import { createModel } from '../story/model.ts';
 import { turnModels } from '../story/retry.ts';
 import { Stage } from './Stage.tsx';
+import { puppetFor } from './Puppet.tsx';
 import { Field, pad, Panel, SettingsButton, useGame, type Amend } from './ui.tsx';
 import { Journal, type JournalTab } from './Journal.tsx';
 import { World, type WorldTab } from './World.tsx';
+import { Compare, WhatIf } from './WhatIf.tsx';
+import { canReconsider } from '../story/alternatives.ts';
 import { Artwork } from './Artwork.tsx';
 import { dayLook, outfitKey, stagePortrait } from '../services/illustration.ts';
 
-type Overlay = 'world' | 'art' | 'log' | 'end' | 'menu' | 'interact' | null;
+type Overlay = 'world' | 'art' | 'log' | 'end' | 'menu' | 'interact' | 'compare' | 'instead' | null;
 interface Props {
   s: Save;
   amend: Amend;
   home: () => void;
   branch: () => void;
+  origin?: Save;
+  back: () => void;
   shelf: () => void;
 }
 
-function PlayerWords({ children }: { children: string }) {
+function PlayerWords({ children, reconsider }: { children: string; reconsider?: () => void }) {
   const ref = useRef<HTMLParagraphElement>(null);
   const [expanded, expand] = useState(false);
   const [clips, showToggle] = useState(false);
@@ -88,11 +95,32 @@ function PlayerWords({ children }: { children: string }) {
           {expanded ? '收起' : '展开'}
         </button>
       )}
+      {reconsider && (
+        <button
+          className="bare replay-choice"
+          onClick={(event) => {
+            event.stopPropagation();
+            reconsider();
+          }}
+          title="从刚才做决定的地方分开，保留原来的故事"
+        >
+          <GitBranch aria-hidden="true" size={14} />
+          换个选择
+        </button>
+      )}
     </div>
   );
 }
 
-function Prose({ s }: { s: Save }) {
+function Prose({
+  s,
+  reconsider,
+  voice,
+}: {
+  s: Save;
+  reconsider?: () => void;
+  voice: (turn: string) => void;
+}) {
   const t = lastTurn(s),
     { motion } = useGame();
   const { action, line } = t.scene;
@@ -101,6 +129,11 @@ function Prose({ s }: { s: Save }) {
     motion && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : words.length
   );
   const full = n >= words.length;
+  // Keep her listening while the narrator and the guest have the floor.
+  const speaking = !!line && n > words.length - Array.from(line).length;
+  useEffect(() => {
+    if (speaking) voice(t.id);
+  }, [speaking, voice, t.id]);
   const showAll = () => set(words.length);
   useEffect(() => {
     if (full) return;
@@ -121,7 +154,10 @@ function Prose({ s }: { s: Save }) {
   const a = Array.from(action);
   return (
     <div className="prose" onClick={showAll}>
-      {t.text && <PlayerWords>{(s.seed.player || '我') + '　' + playerView(s, t)}</PlayerWords>}
+      <ReplyLabel s={s} t={t} />
+      {t.text && (
+        <PlayerWords reconsider={reconsider}>{(s.seed.player || '我') + '　' + playerView(s, t)}</PlayerWords>
+      )}
       {action && (
         <p className="action">
           {a.slice(0, n)}
@@ -133,7 +169,7 @@ function Prose({ s }: { s: Save }) {
   );
 }
 
-export function Reader({ s, amend, home, branch, shelf }: Props) {
+export function Reader({ s, amend, home, branch, shelf, origin, back }: Props) {
   const { run, motion, text, suggestions } = useGame();
   const [inspiration, inspire] = useState<{ id: string; options: string[]; automatic?: boolean }>();
   const hintJob = useRef<AbortController | null>(null);
@@ -169,6 +205,7 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
     }
   }
   const [overlay, toggle] = useState<Overlay>(null);
+  const [speakingTurn, voice] = useState('');
   const [artOnly, showArt] = useState(false);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
@@ -212,6 +249,7 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
   };
   const turn = lastTurn(s),
     scene = turn.scene;
+  const canChange = React.useMemo(() => canReconsider(s, s.turns.length - 1), [s]);
   const week = weekOf(s.day),
     today = dayOf(s.day),
     ending = isClosed(s),
@@ -265,20 +303,8 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
   const ideas = () =>
     run('看看还能怎么回应…', async (signal) => {
       stopHints();
-      const draft = { ...scene, options: [] as string[] };
-      const alone = privateTurn(turn);
-      const c = { ...command(turn.kind, turn.text), alone };
-      await playerOptions(
-        inVoice(createModel(text), s.seed),
-        alone ? { ...s, remote: true } : s,
-        c,
-        draft,
-        signal
-      );
-      signal.throwIfAborted();
-      if (!draft.options.length)
-        throw new Error('这次没有找到符合场景的回应。可以再试一次，或写下自己的行动。');
-      inspire({ id: turn.id, options: draft.options });
+      const options = await freshOptions(createModel(text), s, signal);
+      inspire({ id: turn.id, options });
       close();
     });
   const nextDay = () => {
@@ -292,6 +318,8 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
     <main className={'page reader' + (artOnly ? ' art-only' : '')}>
       <Stage
         portrait={foreground ? '' : portrait}
+        puppet={puppetFor(s, portrait)}
+        line={ending || speakingTurn === turn.id ? scene.line : ''}
         background={foreground || background.image}
         brightness={foreground ? undefined : background.brightness}
         illustration={!!foreground}
@@ -327,6 +355,14 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
           <button className="bare" onClick={() => world('map')} aria-label="探索">
             <Compass />
             <span>探索</span>
+          </button>
+          <button className="bare" onClick={() => world('items')} aria-label="道具卡" title="道具卡与行囊">
+            <Box />
+            <span>道具卡</span>
+          </button>
+          <button className="bare" onClick={() => journal('moments')} aria-label="关键回忆" title="关键回忆">
+            <Album />
+            <span>回忆</span>
           </button>
           <button className="bare" onClick={() => journal('log')} aria-label="手账">
             <BookMarked />
@@ -366,7 +402,12 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
               已记下
             </button>
           </header>
-          <Prose key={turn.id} s={s} />
+          <Prose
+            key={turn.id}
+            s={s}
+            voice={voice}
+            reconsider={canChange ? () => toggle('instead') : undefined}
+          />
           {(newItem || activeThread || scene.discovery) && (
             <div className="clues">
               {newItem && <button onClick={() => world('items')}>＋ {newItem.label}</button>}
@@ -501,7 +542,9 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
       {overlay === 'world' && (
         <World s={s} close={close} send={send} amend={amend} tab={worldPage} sketch={art} />
       )}
-      {overlay === 'log' && <Journal s={s} amend={amend} close={close} start={logPage} />}
+      {overlay === 'log' && (
+        <Journal s={s} amend={amend} send={ending ? undefined : send} close={close} start={logPage} />
+      )}
       {overlay === 'end' && (
         <Panel
           caption={'DAY　' + pad(s.day)}
@@ -568,6 +611,10 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
           />
         </Panel>
       )}
+      {overlay === 'instead' && canChange && (
+        <WhatIf s={s} index={s.turns.length - 1} amend={amend} close={close} />
+      )}
+      {overlay === 'compare' && origin && <Compare origin={origin} copy={s} back={back} close={close} />}
       {overlay === 'menu' && (
         <Panel title={title} caption={'CHAPTER　' + pad(week)} close={close}>
           <p className="hint">
@@ -575,6 +622,8 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
           </p>
           <div className="link-list">
             <button onClick={() => world('profile')}>人物与世界</button>
+            <button onClick={() => world('items')}>道具卡与行囊</button>
+            <button onClick={() => journal('moments')}>关键回忆</button>
             <button onClick={() => world('threads')}>约定与界限</button>
             <button onClick={() => journal('shared')}>记忆索引</button>
             {!ending && <button onClick={ideas}>给我一点灵感</button>}
@@ -587,7 +636,10 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
             >
               隐藏文字看画面
             </button>
+            {canChange && <button onClick={() => toggle('instead')}>换掉刚才的选择</button>}
             <button onClick={branch}>从这里创建分支</button>
+            {origin && <button onClick={() => toggle('compare')}>对照两条故事线</button>}
+            {origin && <button onClick={back}>回到原线</button>}
             <button
               onClick={() => {
                 close();
@@ -634,6 +686,11 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
       {overlay === 'art' && (
         <Artwork
           portrait={s.portrait}
+          dynamic={{
+            id: s.id,
+            puppet: s.puppet,
+            adopt: (next, signal) => amend({ ...s, ...next, faces: {} }, signal),
+          }}
           outfit={dayLook(s, s.day)}
           faces={s.faces}
           mood={scene.mood}
@@ -665,8 +722,10 @@ export function Reader({ s, amend, home, branch, shelf }: Props) {
               if (image) next.frames[key] = image;
               else delete next.frames[key];
             } else if (kind === 'portrait' && face) next.faces = { ...s.faces, [face]: image };
-            else if (kind === 'portrait') next.portrait = image;
-            else if (kind === 'item') next.items.find((i) => i.id === sketch)!.image = image;
+            else if (kind === 'portrait') {
+              if (next.portrait !== image) delete next.puppet;
+              next.portrait = image;
+            } else if (kind === 'item') next.items.find((i) => i.id === sketch)!.image = image;
             else {
               const key =
                 kind === 'scene'

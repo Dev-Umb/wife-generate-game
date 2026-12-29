@@ -18,9 +18,12 @@ import type { Study } from '../services/setupDraft.ts';
 import { Field, Panel, SettingsButton, Tabs, useGame } from './ui.tsx';
 import { ExpressionBatch, slots } from './ExpressionBatch.tsx';
 import { PortraitProof } from './PortraitProof.tsx';
+import { PuppetStudio, type PuppetTarget } from './PuppetStudio.tsx';
+import { studioJob } from '../services/preparation.ts';
 
 export interface ArtworkProps {
   portrait: string;
+  dynamic?: PuppetTarget;
   background: string;
   backgroundNote?: string;
   opening?: { place: string; only: boolean; set: (only: boolean) => void };
@@ -33,6 +36,7 @@ export interface ArtworkProps {
   frame?: string;
   item?: { label: string; image?: string };
   begin?: CanvasKind;
+  memoryTitle?: string;
   faces?: Expressions;
   outfit?: { day: number; portrait: string; faces: Expressions };
   study?: Study;
@@ -62,8 +66,10 @@ export function Artwork(props: ArtworkProps) {
   const reference = dayReference || portrait;
   const guideLabel = dayReference ? '这次参考当日造型' : '这次参考常驻立绘';
   const [batch, openBatch] = useState(false);
+  const [animate, animateIn] = useState(false);
   const [includePlayer, showPlayer] = useState(false);
   const [guide, setGuide] = useState('');
+  const [rerouted, report] = useState('');
   const eligible = canGuide(art, kind, reference) && (kind === 'scene' || todayOnly || !!slot);
   const guided = eligible && guide === reference;
   const [images, change] = useState<Record<string, string>>({
@@ -115,10 +121,14 @@ export function Artwork(props: ArtworkProps) {
   };
   const render = () =>
     run('绘制' + labels[kind] + '…', async (signal) => {
+      let actual = art.model;
       const result = await checkedImage(
-        await illustrate(art, kind, prompt, signal, guided ? reference : undefined)
+        await illustrate(art, kind, prompt, signal, guided ? reference : undefined, (name) => {
+          actual = name;
+        })
       );
       signal.throwIfAborted();
+      report(art.model !== actual ? result : '');
       image(result);
       if (kind === 'portrait' || kind === 'background')
         remember?.({ kind, face: (kind === 'portrait' && slot) || undefined, image: result, prompt });
@@ -133,6 +143,17 @@ export function Artwork(props: ArtworkProps) {
     ? { portrait: '角色立绘', background: '此地背景', scene: '本幕插画' }
     : { portrait: '角色立绘', background: '故事背景' };
   const batchAvailable = kind === 'portrait' && !todayOnly && canGuide(art, 'portrait', portrait);
+  if (animate && props.dynamic)
+    return (
+      <PuppetStudio
+        target={props.dynamic}
+        portrait={portrait}
+        look={props.look}
+        style={props.style}
+        close={close}
+        back={() => animateIn(false)}
+      />
+    );
   if (batch && batchAvailable)
     return (
       <ExpressionBatch
@@ -150,7 +171,9 @@ export function Artwork(props: ArtworkProps) {
     );
   return (
     <Panel
-      title={item ? '绘制「' + item.label + '」' : '画室'}
+      title={
+        props.memoryTitle ? '绘制「' + props.memoryTitle + '」' : item ? '绘制「' + item.label + '」' : '画室'
+      }
       caption="ILLUSTRATION"
       close={close}
       extra="wide"
@@ -179,7 +202,7 @@ export function Artwork(props: ArtworkProps) {
         </>
       }
     >
-      {!item && (
+      {!item && !props.memoryTitle && (
         <Tabs
           values={options}
           label="画布"
@@ -207,6 +230,16 @@ export function Artwork(props: ArtworkProps) {
           )}
         </div>
         <div>
+          {kind === 'portrait' && props.dynamic && (
+            <>
+              <button className="subtle puppet-launch" onClick={() => animateIn(true)}>
+                {props.dynamic.puppet ? '查看与调整动态立绘' : '制作动态立绘'} · Live2D
+              </button>
+              {studioJob(props.dynamic.id) && (
+                <small className="hint">上次提交的立绘可在这里查看和领取。</small>
+              )}
+            </>
+          )}
           {kind === 'portrait' && props.outfit && (
             <label className="option-line">
               <input
@@ -327,9 +360,15 @@ export function Artwork(props: ArtworkProps) {
             />
           </div>
           <p className="hint">
-            {art.provider === 'aimon' ? 'Aimon · gpt-image' : '绘图服务 · ' + (art.model || 'Gradio')}
+            {art.provider === 'aimon'
+              ? 'Aimon · ' + (art.model === 'gpt-image' ? 'gpt-image' : 'Banana 3')
+              : '绘图服务 · ' + (art.model || 'Gradio')}
             {guided ? '。将附上参考图。' : '。本次生图只发送文字。'}
             {art.provider === 'aimon' && '由云端生成，可能产生费用。'}
+            {art.provider === 'aimon' &&
+              !guided &&
+              art.model === 'gpt-image' &&
+              '若 GPT 拒绝新会话，改由 Banana 3 绘制一次。'}
             {todayOnly
               ? '当天的每一幕都会使用这套造型。可另配当日表情，次日恢复常驻立绘。插画优先。'
               : kind === 'portrait'
@@ -338,6 +377,9 @@ export function Artwork(props: ArtworkProps) {
                   : '透明图直接用作立绘。纯色底可以在「设置 · 阅读」里选择隐藏底色，其余图片以动态肖像卡呈现。'
                 : ''}
           </p>
+          {rerouted && rerouted === current && (
+            <p role="status">GPT 会话未建立，这张由 Aimon · Banana 3 绘制。</p>
+          )}
           <div className="actions minor">
             {hasStudy && (
               <button

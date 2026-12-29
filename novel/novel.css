@@ -393,7 +393,10 @@ a.bare:hover {
   gap: 10px;
   margin-left: 6px;
 }
-.bookmarks button {
+.bookmarks :is(button, .sample-bet) {
+  display: flex;
+  align-items: center;
+  text-decoration: none;
   justify-content: flex-start;
   padding: 0 24px;
   min-height: 49px;
@@ -409,7 +412,7 @@ a.bare:hover {
   margin-left: auto;
   transition: transform 0.25s;
 }
-.bookmarks button:hover svg:last-child {
+.bookmarks :is(button, .sample-bet):hover svg:last-child {
   transform: translateX(4px);
 }
 .bookmarks .cover-play {
@@ -554,7 +557,7 @@ a.bare:hover {
   .bookmarks .cover-play {
     min-height: 56px;
   }
-  .bookmarks button {
+  .bookmarks :is(button, .sample-bet) {
     min-height: 46px;
     font-size: 15px;
   }
@@ -585,7 +588,7 @@ a.bare:hover {
     gap: 6px;
     width: 222px;
   }
-  .bookmarks button,
+  .bookmarks :is(button, .sample-bet),
   .bookmarks .cover-play {
     min-height: 37px;
     font-size: 13px;

@@ -1,5 +1,15 @@
 import React from 'react';
-import type { Scene } from '../story/types.ts';
+import type { Save, Scene, Turn } from '../story/types.ts';
+import { isMuted } from '../story/memory.ts';
+
+export function ReplyLabel({ s, t }: { s: Save; t: Turn }) {
+  const prior = t.replyTo && !isMuted(s, t.replyTo) && s.turns.find((p) => p.id === t.replyTo);
+  return prior ? (
+    <small className="reply-label">
+      说起第 {prior.day} 日 · {prior.scene.title}
+    </small>
+  ) : null;
+}
 
 function Line({
   name,

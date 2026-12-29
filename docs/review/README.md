@@ -1,5 +1,7 @@
 # 《第八日》陪伴与连续性复核
 
+[新版玩法与分岔实玩](../play-design.md) · [后台筹备和动态立绘](../../README.md#开篇手册和后台筹备)
+
 审查起点为 `feat/living-story` 的 `0eefd258298c57086041f154cc666fb08762bb19`。修改在 `feat/companion-continuity`。[架构与记忆](../ENGINE.md)说明每一幕可用的材料。原始实玩和样章保留在 [playthrough](../playthrough/README.md)。
 
 - [《长脚的鱼》从新建到第八日](playthrough.md) 记录实际选择、失败、耗时和读后检查。

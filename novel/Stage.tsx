@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { builtInPortrait, paper } from '../services/illustration.ts';
-import type { Emotion } from '../story/types.ts';
+import type { Emotion, Puppet } from '../story/types.ts';
+import { LivePortrait } from './Puppet.tsx';
 
 import { useGame } from './ui.tsx';
 import { hasAlpha, paperMask } from './matte.ts';
@@ -64,6 +65,8 @@ interface Props {
   motion: boolean;
   click?: () => void;
   remote?: boolean;
+  puppet?: Puppet;
+  line?: string;
 }
 export function Stage({
   background,
@@ -77,6 +80,8 @@ export function Stage({
   motion,
   click,
   remote,
+  puppet,
+  line,
 }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
@@ -146,7 +151,7 @@ export function Stage({
       />
       <div className="light" />
       {portrait && !remote && (
-        <div className={'hero ' + (cutout ? 'cutout' : 'cameo')}>
+        <div className={'hero ' + (puppet || cutout ? 'cutout' : 'cameo')}>
           <img
             src={portrait}
             alt={name || ''}
@@ -160,6 +165,7 @@ export function Stage({
                 : undefined
             }
           />
+          {puppet && <LivePortrait puppet={puppet} mood={mood} line={line} motion={motion} />}
           {click && (
             <button
               aria-label="与角色互动"

@@ -12,7 +12,7 @@ import {
   testConnection,
 } from '../story/model.ts';
 import type { TextConfig, ArtConfig } from '../story/types.ts';
-import { together, writingTeam } from '../story/collaboration.ts';
+import { banana, together, writingTeam } from '../story/collaboration.ts';
 import { Done, Field, Panel, Tabs, useGame } from './ui.tsx';
 
 export interface Preferences {
@@ -150,9 +150,13 @@ const options = <T extends TextConfig | ArtConfig>(
         />
       )}
       {cloudArt && (
-        <p>
-          gpt-image　<span className="hint">云端绘图 · 服务端授权</span>
-        </p>
+        <label className="field">
+          <span>云端绘图 · 服务端授权</span>
+          <select value={conf.model} onChange={(e) => set({ ...conf, model: e.target.value })}>
+            <option value="gpt-image">gpt-image · 支持参考图</option>
+            <option value={banana}>Banana 3 · 文字生图</option>
+          </select>
+        </label>
       )}
       {p === 'aimon' && !cloudArt && !team && (
         <>

@@ -204,17 +204,39 @@ export function StoryChoices({ seed, setSeed, note, setNote }: Props) {
   );
 }
 
-export function BookIntro({ book, seed, change }: { book: Book; seed: Seed; change: () => void }) {
+export function BookIntro({ book, seed, change }: { book: Book; seed: Seed; change?: () => void }) {
   return (
     <article className="book-intro">
       <small>{[book.places[0], book.startTime].filter(Boolean).join('　·　')}</small>
       <h2>{book.title}</h2>
       <p>{book.premise}</p>
+      <h3>世界观</h3>
+      <p>{book.world}</p>
+      {book.law && <p>{book.law}</p>}
+      <h3>角色卡</h3>
       <dl>
         <div>
           <dt>{book.name}</dt>
           <dd>{book.identity}</dd>
         </div>
+        {book.voice && (
+          <div>
+            <dt>性格</dt>
+            <dd>{book.voice}</dd>
+          </div>
+        )}
+        {book.interests && (
+          <div>
+            <dt>日常</dt>
+            <dd>{book.interests}</dd>
+          </div>
+        )}
+        {book.look && (
+          <div>
+            <dt>外貌</dt>
+            <dd>{book.look}</dd>
+          </div>
+        )}
         {seed.playerRole && (
           <div>
             <dt>{seed.player || '你'}</dt>
@@ -232,10 +254,12 @@ export function BookIntro({ book, seed, change }: { book: Book; seed: Seed; chan
           <dd>{book.goal}</dd>
         </div>
       </dl>
-      <button className="edit-proof" onClick={change}>
-        <Feather />
-        自定义修改
-      </button>
+      {change && (
+        <button className="edit-proof" onClick={change}>
+          <Feather />
+          自定义修改
+        </button>
+      )}
     </article>
   );
 }

@@ -17,6 +17,8 @@ import {
 import { artist } from '../services/illustration.ts';
 import { books, commit, fork, removeBook } from '../services/novelStore.ts';
 import { drafts, dropDraft, recoverDraft, type Draft, type Workspace } from '../services/setupDraft.ts';
+import { DraftProgress } from './Preparation.tsx';
+import { removePreparations, studioJob } from '../services/preparation.ts';
 import { getAllSessions } from '../services/storageService.ts';
 import type { GameState } from '../types.ts';
 import type { Save } from '../story/types.ts';
@@ -26,6 +28,7 @@ import { Stage } from './Stage.tsx';
 import { Setup } from './Setup.tsx';
 import { Reader } from './Reader.tsx';
 import { Playback, type Frontispiece } from './Playback.tsx';
+import type { RecordedPath } from '../services/readingPaths.ts';
 import {
   Context,
   Busy,
@@ -56,6 +59,36 @@ interface ShelfProps {
 }
 // Fixed local archives only. The query string cannot supply a file or URL.
 const readings = [
+  {
+    key: 'yuzu',
+    cover: '/art/cover-yuzu.webp',
+    title: '柚子与早班车',
+    chapter: '这回不谈分成',
+    label: '翻开闻夏与江野的实玩',
+    caption: '闻夏 × 江野　·　27 幕　·　三处分岔',
+    detail: '小顾吹了两遍小号，哪一遍装了弱音器？猜错了，刚画好的画就归他。两种选择都可以试。',
+    file: new URL('../docs/playthrough/yuzu.afterseven.json', import.meta.url),
+    paths: [
+      {
+        question: '闻夏要去邻镇找老朋友吃顿午饭。你跟她去吗？',
+        original: '买票，一起上车',
+        alternate: '留下帮忙看摊',
+        file: new URL('../docs/playthrough/yuzu-station.afterseven.json', import.meta.url),
+      },
+      {
+        question: '哪一遍的喇叭口里塞了铝罩？猜错了，画归小顾。',
+        original: '赌第二遍',
+        alternate: '赌第一遍',
+        file: new URL('../docs/playthrough/yuzu-music.afterseven.json', import.meta.url),
+      },
+      {
+        question: '理发师还没剪完另一边的刘海，你打算…',
+        original: '给她画张像',
+        alternate: '聊起初见',
+        file: new URL('../docs/playthrough/yuzu-then.afterseven.json', import.meta.url),
+      },
+    ],
+  },
   {
     key: 'fish',
     cover: '/art/artist.png',
@@ -186,18 +219,26 @@ function Shelf({
   const [removing, ask] = useState<Save>();
   const [deleting, askDiscard] = useState<Draft>();
   const [backingUp, confirm] = useState<Save>();
-  const [playback, show] = useState<{ s: Save; start?: number; intro?: Frontispiece }>();
+  const [playback, show] = useState<{
+    s: Save;
+    start?: number;
+    intro?: Frontispiece;
+    choices?: RecordedPath[];
+  }>();
   const file = useRef<HTMLInputElement>(null);
   const { run } = useGame();
   const sample = (entry: (typeof readings)[number], restart = false, scene = 1) =>
     run('翻开实玩存档…', async (signal) => {
-      const { restoreArchive } = await import('../services/archive.ts');
-      const response = await fetch(entry.file, { signal });
-      if (!response.ok) throw new Error('暂时打不开实玩存档。');
-      const s = restoreArchive(await response.text());
-      signal.throwIfAborted();
+      const { openReading } = await import('../services/readingPaths.ts');
+      const { s, choices } = await openReading(entry.file, restart ? undefined : entry.paths, signal);
       if (restart) edit(s);
-      else show({ s, intro: entry.intro, start: scene >= 1 && scene <= s.turns.length ? scene - 1 : 0 });
+      else
+        show({
+          s,
+          choices,
+          intro: entry.intro,
+          start: scene >= 1 && scene <= s.turns.length ? scene - 1 : 0,
+        });
     });
   useEffect(() => {
     const entry = readingByLink();
@@ -304,7 +345,12 @@ function Shelf({
                   <span>
                     <small>草稿　·　{dateLabel(d.updated)}</small>
                     <strong>{title}</strong>
-                    <small>{d.book ? '故事开始之前' : '人物与世界'}　·　继续创作</small>
+                    {d.preparation ? (
+                      <DraftProgress id={d.preparation} />
+                    ) : (
+                      <small>{d.book ? '故事开始之前' : '人物与世界'}　·　继续创作</small>
+                    )}
+                    <DraftProgress id={studioJob(d.id)} studio />
                   </span>
                   <ChevronRight />
                 </button>
@@ -334,6 +380,7 @@ function Shelf({
                   <small>
                     {s.location}　·　第 {s.turns.length} 幕　·　{dateLabel(s.updated)}
                   </small>
+                  <DraftProgress id={studioJob(s.id)} studio />
                 </div>
                 <ChevronRight />
               </button>
@@ -413,6 +460,9 @@ function Shelf({
           }
         >
           <p>这份草稿的设定和画作将从此浏览器删除。已开始的故事不受影响。</p>
+          {(deleting.preparation || studioJob(deleting.id)) && (
+            <p>同时停止后台任务并删除未领取的素材。已发出的请求可能仍会计费。</p>
+          )}
         </Panel>
       )}
       {backingUp && (
@@ -462,6 +512,7 @@ function Shelf({
             《{removing.book.title}》第 {removing.day}{' '}
             天的这份存档、手记和插画将从此浏览器移除。其他分支仍会保留。
           </p>
+          {studioJob(removing.id) && <p>同时停止画室任务并删除未领取的立绘。已发出的请求可能仍会计费。</p>}
         </Panel>
       )}
     </Panel>
@@ -517,6 +568,17 @@ function Cover({
             新的故事
             <ArrowRight />
           </button>
+          {!latest && (
+            <a
+              className="cover-alt sample-bet"
+              href="?read=yuzu&scene=16"
+              title="在海堤猜小号，体验两条实玩路线。无需生成。"
+            >
+              <BookOpen />
+              先玩一幕
+              <ChevronRight />
+            </a>
+          )}
           <button className="cover-alt" onClick={shelf}>
             <Library />
             我的书架
@@ -640,6 +702,7 @@ export function NovelApp() {
     run('删除草稿…', async () => {
       await dropDraft(row);
       sync((old) => old.filter((d) => d.id !== row.id));
+      await removePreparations(row.id, row.preparation);
     });
   const read = (save: Save) => {
     list(false);
@@ -660,6 +723,7 @@ export function NovelApp() {
       await removeBook(record);
       order((prev) => prev.filter((r) => r.id !== record.id));
       if (s?.id === record.id) go('cover');
+      await removePreparations(record.id);
     });
   const showShelf = () =>
     run('整理书架…', async (signal) => {
@@ -676,6 +740,19 @@ export function NovelApp() {
       order(latest);
       if (latest.length) read(latest[0]);
       else list(true);
+    });
+  const origin =
+    s?.parent && s.turns.length
+      ? library.find((b) => b.id === s.parent && b.turns[0]?.id === s.turns[0].id)
+      : undefined;
+  const back = () =>
+    run('打开原来的故事…', async (signal) => {
+      const updated = await books();
+      signal.throwIfAborted();
+      order(updated);
+      const base = updated.find((b) => b.id === origin?.id);
+      if (!base) throw new Error('找不到原来的故事。当前分支仍保留在书架。');
+      read(base);
     });
   const home = () => {
     go('cover');
@@ -701,7 +778,16 @@ export function NovelApp() {
         <Setup home={home} open={amend} legacy={legacy} draft={draft} resumed={resumed} />
       )}
       {screen === 'reader' && s && (
-        <Reader key={s.id} s={s} amend={amend} home={home} branch={() => duplicate(s)} shelf={showShelf} />
+        <Reader
+          key={s.id}
+          s={s}
+          amend={amend}
+          home={home}
+          branch={() => duplicate(s)}
+          shelf={showShelf}
+          origin={origin}
+          back={back}
+        />
       )}
       {shelf && (
         <Shelf

@@ -66,6 +66,7 @@ export function Panel({
       aria-label={title}
       className={'panel ' + extra}
       onCancel={(e) => {
+        e.stopPropagation();
         e.preventDefault();
         close();
       }}

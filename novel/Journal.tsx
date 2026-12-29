@@ -12,12 +12,15 @@ import {
   chapterSources,
   replaySources,
 } from '../story/memory.ts';
-import { lastTurn, timeOf, type Episode, type Save, type Turn } from '../story/types.ts';
+import { lastTurn, timeOf, type Command, type Episode, type Save, type Turn } from '../story/types.ts';
 import { expressionNames } from '../services/illustration.ts';
+import { Moments } from './Moments.tsx';
+import { DownloadRig } from './Puppet.tsx';
 import { exportText, Field, pad, Panel, Tabs, useGame, type Amend } from './ui.tsx';
 
 const tabs = {
   log: '回放',
+  moments: '关键回忆',
   shared: '共同记忆',
   about: '关于我',
   player: '我的手记',
@@ -29,6 +32,7 @@ export type JournalTab = keyof typeof tabs;
 interface Props {
   s: Save;
   amend: Amend;
+  send?: (command: Command) => void;
   close: () => void;
   start?: JournalTab;
 }
@@ -79,7 +83,7 @@ function Sources({ s, t, from }: { s: Save; t: Turn; from: ReturnType<typeof rep
     </div>
   );
 }
-export function Journal({ s, amend, close, start = 'log' }: Props) {
+export function Journal({ s, amend, send, close, start = 'log' }: Props) {
   const { run } = useGame();
   const [tab, pick] = useState<JournalTab>(start);
   const [phrase, search] = useState('');
@@ -135,6 +139,9 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
     });
   };
   const photos = [
+    ...(s.edition?.prologue ? [['序章 · ' + s.book.title, s.edition.prologue]] : []),
+    ...(s.edition?.map ? [['世界地图', s.edition.map]] : []),
+    ...(s.edition?.objects?.map((url, i) => [s.edition?.atlas.spots[i]?.object || '道具', url]) ?? []),
     ...(s.portrait ? [['立绘', s.portrait]] : []),
     ...(s.background ? [['背景', s.background]] : []),
     ...Object.entries(s.faces ?? {})
@@ -176,8 +183,11 @@ export function Journal({ s, amend, close, start = 'log' }: Props) {
             进入幕后
           </button>
         </div>
+      ) : tab === 'moments' ? (
+        <Moments s={s} amend={amend} send={send} />
       ) : tab === 'archive' ? (
         <>
+          {s.puppet && <DownloadRig puppet={s.puppet} />}
           <div className="photos">
             {photos.map(([label, url], i) => (
               <a key={i} href={url} download={label}>

@@ -3,7 +3,7 @@ import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
-import { canned, uniqueScene, proposal, privateEntry } from './fixtures.ts';
+import { canned, uniqueScene, proposal, privateEntry, world } from './fixtures.ts';
 import { readingChecks } from './reading.mjs';
 
 const browser = await chromium.launch({
@@ -96,6 +96,20 @@ await ctx.route('**/*', async (route) => {
   if (name === 'world' && mode === 'world-fail')
     return route.fulfill({ status: 502, headers, json: { error: 'offline' } });
   let out = canned[name];
+  if (name === 'world_cards') {
+    const places = JSON.parse(payload.messages[1].content).地点;
+    out = Object.fromEntries(
+      Object.entries({
+        events: '借用画板',
+        causes: '写生班的学生想找一块画板。',
+        objects: '木画板',
+        origins: '画室借给学生的板子。',
+        uses: '垫在画纸下面。',
+        residents: '画师',
+        actions: '我想去借木画板',
+      }).map(([k, v]) => [k, places.map((_, i) => v + (i + 1))])
+    );
+  }
   if (name === 'world' && mode === 'new-start') {
     mode = 'ok';
     out = { ...out, premise: '门卫拿来两张退票，未央临时改了主意。' };
@@ -200,10 +214,46 @@ try {
   await page.keyboard.press('Escape');
   await dialog('我的书架').waitFor();
   const covers = page.locator('.reading-cover');
-  assert.equal(await page.locator('.reading-cover:not(.fish)').count(), 9);
-  assert.equal(await covers.count(), 10);
-  await covers.evaluateAll((imgs) => Promise.all(imgs.map((img) => img.decode())));
-  await screenshot('shelf-ten');
+  assert.equal(await page.locator('.reading-cover:not(.fish)').count(), 10);
+  assert.equal(await covers.count(), 11);
+  // Native lazy loading only fetches the covers near the viewport.
+  for (const cover of await covers.all()) {
+    await cover.scrollIntoViewIfNeeded();
+    await cover.evaluate((img) => img.decode());
+  }
+  await covers.first().scrollIntoViewIfNeeded();
+  await screenshot('shelf-eleven');
+  await close();
+  await page.getByRole('link', { name: '先玩一幕' }).click();
+  const bet = dialog('逐幕回看');
+  await bet.waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: '赌第一遍' }).waitFor();
+  assert.match(await bet.innerText(), /哪遍塞了东西/);
+  assert.doesNotMatch(await bet.innerText(), /猜错啦|猜对了/);
+  await screenshot('yuzu-choice');
+  await click('赌第一遍');
+  assert.match(await bet.innerText(), /你的画我赢不走/);
+  assert.doesNotMatch(await bet.innerText(), /猜错啦/);
+  await click('重选');
+  await click('赌第二遍');
+  assert.match(await bet.innerText(), /猜错啦/);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByLabel('跳到某一天').selectOption('3');
+  await click('下一幕');
+  await click('留下帮忙看摊');
+  assert.match(await bet.innerText(), /香菜算成芹菜/);
+  await click('回原线');
+  assert.match(await bet.innerText(), /同乘一班车/);
+  await page.getByLabel('跳到某一天').selectOption('7');
+  await click('聊起初见');
+  assert.match(await bet.innerText(), /说起第 1 日/);
+  assert.match(await bet.innerText(), /直接剥了分你一半/);
+  await click('回原线');
+  assert.match(await bet.innerText(), /半边歪刘海/);
+  assert.equal(requested.length, 0);
+  assert.equal((await db()).length, 0);
+  await click('返回书架');
   await click('翻开秦澄与陆禾的实玩');
   await dialog('逐幕回看').waitFor();
   assert.match(await dialog('逐幕回看').innerText(), /桌沿上的两条鱼/);
@@ -333,6 +383,93 @@ try {
   assert.deepEqual(greetings.sort(), ['claude-opus-5-6', 'gemini-4-neon']);
   await click('保存');
   await page.reload();
+  {
+    // Team mode publishes the manuscript first. A closed tab must never
+    // submit twice, start a story, or silently re-enable paid artwork.
+    let posted = 0,
+      key = '',
+      ready = false,
+      removed = false;
+    const endpoint = '**/__after-seven/preparation';
+    const atlas = {
+      layout: 32,
+      spots: [
+        {
+          place: world.places[0],
+          event: '掉了一朵花',
+          cause: '花姨捡到一朵花。',
+          object: '绢花',
+          provenance: '一朵白绢花。',
+          use: '可以别在帽上。',
+        },
+      ],
+    };
+    await page.route(endpoint, (route) => {
+      const { action, ticket, input } = route.request().postDataJSON();
+      if (action === 'submit') {
+        posted++;
+        key = ticket;
+        assert.equal(input.mode, 'text');
+        assert.equal(input.seed.playerLook, undefined);
+      }
+      assert.equal(ticket, key);
+      if (action === 'result') return route.fulfill({ json: { book: world, edition: { atlas } } });
+      if (action === 'remove') {
+        removed = true;
+        return route.fulfill({ json: { missing: true } });
+      }
+      return route.fulfill({
+        json: {
+          book: world,
+          mode: 'text',
+          phase: ready ? 'ready' : 'running',
+          current: ready ? undefined : 'atlas',
+          done: ready ? ['book', 'atlas'] : ['book'],
+          atlas: ready ? atlas : undefined,
+          errors: {},
+        },
+      });
+    });
+    await click('新的故事');
+    const picker = page.getByLabel('后台筹备方式');
+    await picker.selectOption('text');
+    await page.getByText('草稿已存到书架').waitFor();
+    await page.reload();
+    await click('我的书架');
+    await click(/^继续创作「/);
+    assert.equal(await picker.inputValue(), 'text');
+    await click('提交后台筹备');
+    await page.getByRole('heading', { name: '角色卡' }).waitFor();
+    assert.match(await page.locator('.book-intro').innerText(), /世界观/);
+    assert.equal(await b('进入第一天').count(), 0);
+    assert.equal((await db()).length, 0);
+    await click('返回标题页');
+    await click('我的书架');
+    await page
+      .locator('.draft-row')
+      .getByText(/筹备中/)
+      .waitFor();
+    ready = true;
+    await page.reload();
+    await click('我的书架');
+    await click(/^继续创作「/);
+    await b('进入第一天').waitFor();
+    await click('道具卡');
+    assert.match(await page.locator('.relics').innerText(), /绢花/);
+    await click('重新构思');
+    assert.equal(await picker.inputValue(), 'text');
+    await click('返回');
+    assert.equal(posted, 1);
+    assert.equal(removed, true);
+    assert.equal((await db()).length, 0);
+    await page.reload();
+    await click('我的书架');
+    await click('删除草稿「测试档」');
+    await click('删除草稿');
+    await page.locator('.draft-row').waitFor({ state: 'detached' });
+    await close();
+    await page.unroute(endpoint);
+  }
   await click('查看云端故事模型');
   assert.equal(await team.inputValue(), 'team');
   await textService.selectOption('llama');
@@ -437,6 +574,20 @@ try {
   assert.equal(await (await custom('其他地点')).inputValue(), '老礼堂\n东侧门厅\n斜坡上的菜场');
   mode = 'ok';
   await click('重试这一步');
+  const intro = page.locator('.before-story');
+  await intro.getByText('世界观', { exact: true }).waitFor();
+  await intro.getByText('角色卡', { exact: true }).waitFor();
+  await click('地图与事件', intro);
+  await intro.getByText('借用画板1', { exact: true }).waitFor();
+  await intro.locator('.atlas-legend button').nth(1).click();
+  await intro.getByText('借用画板2', { exact: true }).waitFor();
+  await click('道具卡', intro);
+  await intro.locator('.relic-strip button').nth(1).click();
+  await intro.locator('.guide-entry h3').getByText('木画板2').waitFor();
+  assert.equal(await intro.locator('.lead-action').count(), 0);
+  await click('回忆', intro);
+  assert.equal((await db()).length, 0);
+  await click('角色与世界', intro);
   await click('自定义修改');
   await page.getByLabel('篇名').fill('在这里等我');
   assert.deepEqual([...loadedStoryModules], ['director']);
@@ -668,6 +819,16 @@ try {
   const before = (await db())[0];
   assert.equal(before.revision, 5); // opening, two expression edits and two outfit edits
   assert.equal(before.turns.length, 1);
+  const guideStart = requested.length;
+  await click('道具卡');
+  const fieldGuide = dialog('世界手册');
+  await fieldGuide.locator('.relic-strip button').nth(1).click();
+  await fieldGuide.locator('.lead-action').click();
+  assert.equal(await page.getByLabel('我想这样做').inputValue(), '我想去借木画板2');
+  await page.keyboard.press('Escape');
+  await close();
+  assert.equal(requested.length, guideStart);
+  assert.deepEqual((await db())[0], before);
   assert.equal(before.seed.player, '夏初');
   assert.equal(before.book.interests, '下雨天喜欢和邻居比跳格子。');
   await click('手账');
@@ -744,12 +905,39 @@ try {
   assert.equal(committed.items.length, 1);
   assert.deepEqual(committed.turns.at(-1).scene.options, []);
   assert.equal(requested.filter((x) => x.name === 'options').length, beforeHint);
+  await click('换个选择');
+  await dialog('如果当时…').getByText('当时我的选择').click();
+  await click('改一改这句话');
+  assert.equal(await page.getByLabel('换一句话或一个动作').inputValue(), committed.turns.at(-1).text);
+  assert.equal(requested.filter((x) => x.name === 'options').length, beforeHint);
+  await click('生成其他回应');
+  // The prior scene may already offer the same options. Wait until the
+  // suggestion request has finished and the editor is interactive again.
+  await idle();
+  await dialog('如果当时…').getByRole('button', { name: '等谢幕' }).waitFor();
+  const advice = requested.filter((x) => x.name === 'options');
+  assert.equal(advice.length, beforeHint + 1);
+  assert.doesNotMatch(JSON.stringify(advice.at(-1)), /周六去看戏/);
+  assert.equal(await page.getByLabel('换一句话或一个动作').inputValue(), committed.turns.at(-1).text);
+  await page.getByLabel('换个地方').selectOption({ index: 1 });
+  await page.getByLabel(/后 · 可留白/).focus();
+  await page.keyboard.press('Escape');
+  await dialog('如果当时…').waitFor({ state: 'hidden' });
+  assert.deepEqual((await db())[0], committed);
+  await click('关键回忆');
+  await click('所有共同场景');
+  await click('如果当时…');
+  await page.getByLabel('换一句话或一个动作').fill('如果我没答应呢？');
+  await screenshot('alternative');
+  await page.keyboard.press('Escape');
+  await close();
+  assert.deepEqual((await db())[0], committed);
   await free().fill('这一句我还没写完');
   await click('故事菜单');
   await click('给我一点灵感');
   await page.locator('.suggest button').first().waitFor();
   assert.equal(await free().inputValue(), '这一句我还没写完');
-  assert.equal(requested.filter((x) => x.name === 'options').length, beforeHint + 1);
+  assert.equal(requested.filter((x) => x.name === 'options').length, beforeHint + 2);
   assert.deepEqual((await db())[0], committed);
   await free().fill('');
   await toggleHints();
@@ -1212,6 +1400,24 @@ try {
   await click('去下一天');
   await readDay(2);
   assert.equal(await free().inputValue(), '');
+  await click('关键回忆');
+  await click('所有共同场景');
+  await b('如果当时…').last().click();
+  await page.getByLabel('换一句话或一个动作').fill('今天我想去看看风向。');
+  await click('试试这个选择');
+  await idle();
+  const paths = await db();
+  const fork = paths.find((f) => f.parent === fromTags.id);
+  assert.equal(fork.turns.at(-1).text, '今天我想去看看风向。');
+  assert.equal(fork.turns.at(-2).id, paths.find((f) => f.id === fromTags.id).turns.at(-2).id);
+  await click('故事菜单');
+  await click('对照两条故事线');
+  await page.locator('.compare-lines').getByText('今天我想去看看风向。').waitFor();
+  await click('回到原线');
+  await idle();
+  await click('故事菜单');
+  assert.equal(await b('对照两条故事线').count(), 0);
+  await close();
   assert.deepEqual(errors, []);
   console.log(
     'Passed browser flow: new book, mobile reader, private note, double submit, abort, 503, optional hints, draft retention, reload, conflicting tabs, recall, week one, day eight, fork, delete, backup and restore.'
