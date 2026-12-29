@@ -61,10 +61,11 @@ export function setAgreement(item: Thread, at: string, state: Thread['state'], r
   if (resolution) item.resolution = resolution;
   else delete item.resolution;
 }
-export function rememberChange(s: Save, c: Command) {
+export function rememberChange(s: Save, c: Command, toGuest = false) {
   const text = declarativeText(c.text);
   if (!text || question.test(text) || /别取消|不取消|没取消|没撤|不撤|不要撤|别撤|不作废/.test(text)) return;
   const privacy = consent(text);
+  if (toGuest && !privacy) return;
   const open = s.threads.filter((t) => t.state === 'open' && !isMuted(s, t.source));
   if (privacy || cancellation.test(text)) {
     const opposite = privacy === 'private' ? 'share' : 'private';

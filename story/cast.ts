@@ -1,24 +1,34 @@
 import { isMuted } from './memory.ts';
 import { calledGuest } from './reference.ts';
 import { castName, onStage, visibleParts } from './voices.ts';
-import { timeOf, type Save, type Command } from './types.ts';
+import { timeOf, type Save, type Command, type Landmark } from './types.ts';
 import { FormatError, type Model, type Task } from './model.ts';
 
 interface Guest {
   name: string;
   bio: string;
+  local?: Landmark;
 }
 const voices = (text: string) => text.replace(/[“「『"]([^”」』"\n]*)[”」』"]/g, ' ');
 
 /** Calling someone by name and mentioning them to the lead are different
  * actions. Never move the camera to a private conversation off screen. */
 export function addressedGuest(s: Save, c: Command): Guest | undefined {
-  if (c.kind !== 'talk' || s.remote || c.alone || c.delivered) return;
-  return localGuest(s, c.text);
+  if (!['talk', 'move'].includes(c.kind) || s.remote || c.alone || c.delivered) return;
+  const guest = localGuest(s, c.text);
+  return c.kind === 'talk' || guest?.local ? guest : undefined;
+}
+
+// A map contact is local to this card. Older cards sometimes name
+// the same person in the introduction and at the start of the item note.
+export function residentOf(spot: Landmark) {
+  const name =
+    spot.resident ?? spot.provenance.match(/^([\p{Script=Han}]{2,4}?)(?:从|自带|的|买|交给|带来)/u)?.[1];
+  if (name && name.length >= 2 && spot.cause.includes(name)) return name;
 }
 /** Identify a speaker using only the cast sheet and the reader's present
  * words. A private visit never routes the answer to the companion. */
-export function localGuest(s: Save, text: string): Guest | undefined {
+export function localGuest(s: Save, text: string, location = s.location): Guest | undefined {
   const stage = voices(text);
   if (
     !/[?？]|请问|问(?:问|道|了)|请教|打听|你说说|您说说|你自己说|您自己说|轮到[您你]说|请[您你]回答/.test(
@@ -32,8 +42,13 @@ export function localGuest(s: Save, text: string): Guest | undefined {
     )
   )
     return;
-  const names = s.book.cast.map(castName);
-  for (const [i, bio] of s.book.cast.entries()) {
+  const cast: Guest[] = s.book.cast.map((bio) => ({ name: castName(bio), bio }));
+  const spot = s.edition?.atlas.spots.find((p) => p.place === location);
+  const person = spot && residentOf(spot);
+  if (spot && person && !cast.some((g) => g.name === person))
+    cast.push({ name: person, bio: person + '，' + spot.cause + ' ' + spot.provenance, local: spot });
+  const names = cast.map((g) => g.name);
+  for (const [i, guest] of cast.entries()) {
     const name = names[i];
     if (
       !name ||
@@ -53,15 +68,15 @@ export function localGuest(s: Save, text: string): Guest | undefined {
         (/(?:对|向|朝|冲|给)$/.test(lead) && /^(?:打听|问|请教|询问|说|喊|道|开口|递)/.test(follow)) ||
         (/(?:递给|交给|看向|转向)$/.test(lead) && /您|你自己说|您自己说/.test(text)))
     )
-      return { name, bio };
+      return guest;
     for (const line of text.split(/[“「『"\n]/)) {
       const part = line.trim();
       if (
-        calledGuest(s, part) === name &&
+        (guest.local ? part.split(/[，,！!、：: ]/)[0] === name : calledGuest(s, part) === name) &&
         !/^(?:如果|假如|记得|你说|比如|我想跟)/.test(stage.trim()) &&
         !/^(?:我|他|她|它)(?:昨天|当年|上次|当时|总想|一直想)(?:问|说)/.test(stage.trim())
       )
-        return { name, bio };
+        return guest;
     }
   }
 }
@@ -90,11 +105,18 @@ export async function guestScene<T extends { line: string; action: string; cues:
       data: {
         世界: [s.book.world, s.book.law, s.seed.rules, s.seed.limits],
         所在: [s.day, timeOf(s.period), s.location],
-        回答问题的人: bio,
+        回答问题的人:
+          guest.local && prior.length
+            ? [name, guest.local.provenance, '以此前现场的结果为准，不重复最初遇到的事。']
+            : bio,
         也在场的主角: [s.book.name, s.book.identity, s.book.voice],
         玩家: s.seed.player,
         玩家表示由自己完成: c.text.match(/(?:我来|让我来|我负责|这次我来)[^？！。！”」\n]{1,38}/u)?.[0],
-        配角先前在此参与的事: prior.map((t) => [t.day, ...visibleParts(t.scene)]),
+        配角先前在此参与的事: prior.map((t) => [
+          t.day,
+          ...(t.scene.guest ? ['玩家对你说「' + t.text.slice(0, 280) + '」'] : []),
+          ...visibleParts(t.scene),
+        ]),
         上一幕: visible.at(-1)?.day === s.day ? onStage(visible.at(-1)!.scene) : undefined,
         刚刚玩家说: c.text,
         必须修正: issue || undefined,

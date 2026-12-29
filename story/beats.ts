@@ -4,9 +4,9 @@ import { canon, generate } from './director.ts';
 import { changedCircumstance, effectContext } from './effects.ts';
 import { isMuted, visibleTurns } from './memory.ts';
 import { activePlan, containsTopic, restingTopics } from './attention.ts';
-import { skipsTime, elapsedDirection, lifeEvents, currentInterests } from './timeline.ts';
+import { skipsTime, elapsedDirection, lifeEvents, currentInterests, personalHistory } from './timeline.ts';
 import type { Model } from './model.ts';
-import { initiative, agencyContext, arrivalBeat, afterAttempt } from './arc.ts';
+import { initiative, agencyContext, arrivalBeat, afterAttempt, aftermathScene } from './arc.ts';
 import { stage } from './setting.ts';
 import { sequence, reopensPermission } from './sequence.ts';
 
@@ -71,10 +71,12 @@ export function needsCut(s: Save, c: Command, recent: Turn[]) {
  * A profession and an unresolved wish are different things. Explicit
  * player input may always lead the conversation back to a former goal. */
 export function freeDay(s: Save, c: Command) {
-  if (c.text || !['act', 'advance', 'quiet', 'divert'].includes(c.kind)) return;
+  if (!['act', 'advance', 'quiet', 'divert'].includes(c.kind)) return;
+  const pause = !s.remote && (!c.text || arrivalBeat(s, c)) ? aftermathScene(s) : undefined;
+  if (c.text && !pause) return;
   const result = settlement(s);
   const visit = sequence(s)?.visit;
-  const decided = result ?? visit?.t ?? changedCircumstance(s, c);
+  const decided = result ?? visit?.t ?? changedCircumstance(s, c) ?? pause;
   if (!decided) return;
   const facts = canon(s);
   const later = s.turns.slice(s.turns.indexOf(decided) + 1).filter((t) => !isMuted(s, t.id));
@@ -93,6 +95,11 @@ export function freeDay(s: Save, c: Command) {
     第三人表态: facts.第三人表态仅限当时明确同意的范围,
     世界: [s.seed.world || s.book.world, s.seed.rules, s.book.law, s.seed.limits],
     此地: s.remote ? '分开，角色只能发送消息' : s.location,
+    玩家本轮输入: c.text || undefined,
+    之前留下的改变: pause && [pause.day, pause.scene.action, pause.scene.line],
+    亲口说过的经历不能当作首次发生:
+      (pause || result || visit) &&
+      personalHistory(s, s.day - 1, result ?? visit?.t).filter(([, line]) => !containsTopic(resting, line)),
     就地决定: here && [here.限制, here.异地设施不在眼前, here.同地最后画面只供确认物件],
     时段: timeOf(s.period),
     惦记的事: currentInterests(s),
@@ -103,7 +110,7 @@ export function freeDay(s: Save, c: Command) {
       .slice(-3),
     关系演变: '已经建立的关系仍然有效。接着写在新关系里做什么，无需重复相识、确立关系或加入团体。',
     可以联系的配角: s.book.cast,
-    眼下想做的事: (result || visit) && decided.day < s.day && c.kind !== 'divert' ? life : undefined,
+    眼下想做的事: (result || visit || pause) && decided.day < s.day && c.kind !== 'divert' ? life : undefined,
     本人最近说过:
       visit && !result
         ? undefined
@@ -113,11 +120,13 @@ export function freeDay(s: Save, c: Command) {
             .map((t) => [t.day, t.scene.line]),
     刚刚的互动: c.kind === 'quiet' ? later.at(-1)?.scene.action : undefined,
     要求:
-      (result
-        ? '她本周的目标已经有了结果。若谈到另一次相似的经历，用新时间、地点或对象区分开。别让一句“那回”听起来推翻了前事。'
-        : visit
-          ? '她已亲自到过目的地。不能退回到申请、准备或再次出发。不替她断言所有条件都已满足。'
-          : '与心愿有关的重要事物已经离场，愿望的最终结果仍不确定，不等于要再次告别。') +
+      (pause
+        ? '当时说过的经历优先于小传。承认之前已经发生的改变，别重复几天来的行程或另约一次。愿望尚未判定。让玩家亲眼看到自己刚才的举动带来的变化，不要突然自顾自说起别处的事。'
+        : result
+          ? '她本周的目标已经有了结果。若谈到另一次相似的经历，用新时间、地点或对象区分开。别让一句“那回”听起来推翻了前事。'
+          : visit
+            ? '她已亲自到过目的地。不能退回到申请、准备或再次出发。不替她断言所有条件都已满足。'
+            : '与心愿有关的重要事物已经离场，愿望的最终结果仍不确定，不等于要再次告别。') +
       '转入生活里的另一件小事。玩家没看过她的兴趣、私记或今日安排。用眼前一个具体细节引出这次行动，第一次出现的人让人听得出是谁。私事只能由她自愿提起，不能替玩家知情。原先的矛盾或已经办完的事不能再来一次。让决定有可见的代价或收获。别只拿放物件、收拾、做饭或继续工作。不要代替玩家行动。',
   };
 }

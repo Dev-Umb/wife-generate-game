@@ -78,6 +78,23 @@ export function asksForEvent(s: Save, c: Command) {
   );
 }
 
+/** A present invitation followed by a memory question isn't two memory
+ * questions. The answer to the invitation cannot exist in a past turn. */
+export function invitationWithMemory(s: Save, c: Command) {
+  if (c.kind !== 'talk' || /[“「『"”」』]/.test(c.text)) return;
+  const questions = c.text.match(/[^?？]+[?？]/gu);
+  if (questions?.length !== 2 || questions.join('') !== c.text.trim()) return;
+  const past = questions.filter((text) => asksForEvent(s, { ...c, text }));
+  if (past.length !== 1) return;
+  const now = questions.find((text) => text !== past[0])!;
+  if (
+    /当时|以前|上次|上回|记得|记不记|那[回天次晚]|来着|答应过|说过|约好|其实|猜[猜的]|后来|是谁/.test(now) ||
+    !/行吗|行不行|可以吗|可不可以|好吗|好不好|能不能|愿意|要不要|不如|想不想|方便吗|一起.{0,18}吗/.test(now)
+  )
+    return;
+  return { past: past[0].trim(), now: now.trim() };
+}
+
 function narrator(q: string) {
   // A request for both a guess and its later disclosure needs the two
   // voices. The second question's "I told you" can't hide the first.
@@ -90,6 +107,13 @@ function narrator(q: string) {
     /([我你])(?:是|当时|那时|那天|后来|当场|又|接着){0,3}(?:(?:怎么|如何)(?:回(?:答|应|复|话|[我你他她的])|答(?:复|话|[我你他她的])|接(?:话|的|下去)|说的)|(?:回[答应复]?|答复)(?:了)?[我你]?(?:什么|哪句))/
   );
   if (reply) return /[?？].+[?？]/.test(focus) ? undefined : reply[1];
+  // In "我跟你说过什么" the person adjacent to "说" is the addressee.
+  if (!/[?？].+[?？]/.test(focus)) {
+    const indirect = focus.match(
+      /([我你])[^。！？?]{0,32}?(?:跟|对|向)([我你])(?:亲口|明确|特别|特意)?(?:说|提|讲|交代|嘱咐)/
+    );
+    if (indirect) return indirect[2] === '你' ? '我' : '你';
+  }
   const refs = [
     ...q.matchAll(
       /([我你])(?:当时|刚才|那天|上次|昨天|昨晚|以前|之前|自己|亲口)?(?:为什么|为啥)?(?:说|答应|提到|告诉|讲过|许诺|写过)/g

@@ -43,6 +43,9 @@ function rawOf(item: unknown) {
 }
 export function included(data: Data) {
   const originals = new Set<string>();
+  // A quote deliberately attached to the current message is required
+  // input, unlike automatically ranked recollections below.
+  if (typeof data.本轮引用的共同经历 === 'string') originals.add(data.本轮引用的共同经历);
   for (const k of recollections) {
     const list = data[k];
     if (Array.isArray(list))

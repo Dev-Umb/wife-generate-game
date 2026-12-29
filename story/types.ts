@@ -70,6 +70,10 @@ export interface Command {
   /** The player has chosen to follow the character's morning itinerary. */
   follow?: boolean;
   itemId?: string;
+  /** Explicitly follow this public clue at its location. Not a possession. */
+  lead?: string;
+  /** A quoted shared turn, resolved from this branch at the time of speaking. */
+  replyTo?: string;
   /** Explicitly start a private action, even if the pair were together. */
   alone?: boolean;
   /** The caller has separated a sent message from the player's own actions. */
@@ -123,6 +127,8 @@ export interface Reflection {
   summary: string;
   cues: string[];
   consequence?: string;
+  /** Scene direction only. Never evidence that a wish was granted. */
+  aftermath?: boolean;
   inspiredBy?: string;
   // Offstage events are private. Only a deliberately shared scene is player-facing.
   personal: string;
@@ -160,6 +166,7 @@ export interface Turn {
   text: string;
   scene: Scene;
   recalled: string[];
+  replyTo?: string;
   /** IDs, routes and counts only. No hidden text or serialized prompt. */
   context?: {
     via: Record<string, 'local' | 'index' | 'place' | 'source'>;
@@ -184,6 +191,8 @@ export interface Episode {
   source: string[];
   /** One witnessed turn that changed tomorrow's possibilities. */
   consequence?: string;
+  /** Scene direction only. Never evidence that a wish was granted. */
+  aftermath?: boolean;
   /** Prior episode used to write this private entry, never a public source. */
   inspiredBy?: string;
   body?: string;
@@ -205,7 +214,37 @@ export interface Thread {
   changes?: { at: string; state: Thread['state']; resolution?: string }[];
 }
 
+/** A field guide describes possibilities. It grants neither inventory nor
+ * memories. Those still require a visible, committed turn. */
+export interface Landmark {
+  place: string;
+  event: string;
+  cause: string;
+  object: string;
+  provenance: string;
+  use: string;
+  action?: string;
+  resident?: string;
+}
+export interface Atlas {
+  layout: number;
+  spots: Landmark[];
+}
+export interface Puppet {
+  runtime: string;
+  bundle: string;
+  layers: number;
+  parameters: number;
+}
+export interface Edition {
+  atlas: Atlas;
+  map?: string;
+  objects?: string[];
+  prologue?: string;
+}
 export interface Save {
+  /** A single portrait upgrade also works on editions predating world cards. */
+  puppet?: Puppet;
   version: 1;
   id: string;
   revision: number;
@@ -213,6 +252,7 @@ export interface Save {
   parent?: string;
   seed: Seed;
   book: Book;
+  edition?: Edition;
   day: number;
   period: number;
   remote: boolean;

@@ -1,6 +1,7 @@
 import { grams, hiddenSources, isMuted, visibleTurns, norm, statements } from './memory.ts';
 import { weekOf, type Save, type Thread, type Turn, type Scene } from './types.ts';
 import { arrangements, localWeekday } from './episodes.ts';
+import { castName } from './voices.ts';
 
 const key = (s: string) =>
   norm(s)
@@ -53,6 +54,10 @@ export function agreementTimeline(s: Save): AgreementEntry[] {
   return s.threads.map((thread): AgreementEntry => {
     if (thread.state !== 'open') return { thread, status: thread.state };
     if (hidden.has(thread.source)) return { thread, status: 'muted' };
+    // Preserve the provenance on older saves without assigning a wager
+    // to the wrong person. Manual notes and usage rights stay effective.
+    if (!thread.manual && !thread.kind && s.turns.some((t) => t.id === thread.source && t.scene.guest))
+      return { thread, status: 'history' };
     const appointment = dates.find((x) => x.t.id === thread.source);
     const words = appointment?.words || thread.text;
     const due = dueDay(words, thread.day);
@@ -349,7 +354,7 @@ export function phaseShift(tail: Turn[], text: string) {
 }
 
 const reunited =
-  /和好(?:了|啦|如初|了的|的那天)|重归于好|已经和好|已经和解|和解了|言归于好|冰释前嫌|破冰成功|误会解开了|原谅(?:了|我了)|不再冷战|结束了冷战/;
+  /和好(?:了|啦|如初|了的|的那天)|重归于好|已经和好|已经和解|和解了|言归于好|冰释前嫌|破冰成功|误会解开了|(?:事|话|误会|心结)(?:情)?(?:也|都|总算|终于)?说开了|原谅(?:了|我了)|不再冷战|结束了冷战/;
 const estranged = /冷战|生.{0,4}气|别扭|闹翻|闹僵|吵架|绝交|不理|疏远|误会|道歉|和好|破冰|和解|赔礼|闹矛盾/;
 const wishful =
   /如果|要是|没有|还没|并没|(?:没|不|别)(?:能|肯|想|愿意|曾|会)?(?:和好|和解|原谅)|可能|大概|万一|假如|能否|希望|试着|怎么才能|想要|打算|准备|才会|要能|[?？]/;
@@ -362,6 +367,36 @@ const changedRole = (text: string) =>
   affiliation.test(text) &&
   !wishful.test(text) &&
   !/拒绝|不愿|难以|想去|正要|将要|未能|失败|尝试|去拜师|明天|过几天|明晚/.test(text);
+
+/** A past change can matter even if the original wish was more specific. */
+export function changedRelationship(t: Turn) {
+  return [t.scene.action, t.scene.line].some((v) =>
+    v.split(/(?<=[。！？；\n])/).some((line) => restored(line) || changedRole(line))
+  );
+}
+
+/** Reopen the ends of the most recent day and the first and latest
+ * remarks about familiar people this week. A casual anecdote may never
+ * make the evening highlight. Only the companion's own dialogue counts. */
+export function personalHistory(s: Save, day: number, after?: Turn): [number, string][] {
+  // A resolved arc has its own outcome record. Retire the preparatory
+  // conversation with it, keeping changes in relationships in lifeEvents.
+  const visible = visibleTurns(s);
+  const tail = after ? visible.slice(visible.indexOf(after) + 1) : visible;
+  const spoken = tail.filter((t) => t.day <= day && t.day > day - 7 && t.scene.line);
+  const recent = spoken.filter((t) => t.day === day);
+  const names = s.book.cast.map(castName).filter((n) => n.length >= 2);
+  const related = names.flatMap((name) => {
+    const mentions = spoken.filter((t) => t.scene.line.includes(name));
+    return mentions.length ? [mentions[0], mentions.at(-1)] : [];
+  });
+  const selected = new Set([
+    recent[0],
+    recent.at(-1),
+    ...spoken.filter((t) => related.includes(t)).slice(-6),
+  ]);
+  return spoken.filter((t) => selected.has(t)).map((t) => [t.day, t.scene.line]);
+}
 
 /** These are pointers to public scenes. They don't establish truth by
  * themselves. Read actual words, including refusals, never the index text

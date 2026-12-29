@@ -328,6 +328,20 @@ export function reopen(s: Save, selected: Pick<Recalled, 'id'>[], budget = 2300)
   return result;
 }
 
+/** A reader can point at one scene, never at an arbitrary memory,
+ * a day summary, or a paragraph supplied by the caller. */
+export function sharedQuote(s: Save, turnId: string) {
+  const m = availableMemories(s, 'shared').resolve('scene:' + turnId);
+  if (
+    m?.owner === 'shared' &&
+    m.sources?.length === 1 &&
+    m.sources[0] === turnId &&
+    m.original &&
+    m.original.length <= 2300
+  )
+    return m;
+}
+
 /** Public, read-only provenance for the reader. Resolve recorded IDs
  * without replaying a search today. Reject future, private, unavailable
  * and superseded material, even for a hand-edited import. */

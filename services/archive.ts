@@ -28,7 +28,7 @@ const validImage = (value: string) =>
 const image = z.string().refine(validImage);
 const face = image.optional();
 const faces = z.object({ calm: face, glad: face, pensive: face, surprised: face, firm: face, shy: face });
-const seed = z.object({
+export const seedSchema = z.object({
   reference: z.enum(['', ...references]).optional(),
   player: text,
   playerRole: text,
@@ -52,7 +52,7 @@ const seed = z.object({
   start: text,
   startTime: text.optional(),
 });
-const book = z.object({
+export const bookSchema = z.object({
   title: label,
   name: label,
   identity: text,
@@ -136,6 +136,7 @@ const turn = z.object({
   text,
   scene,
   recalled: tags,
+  replyTo: id.optional(),
   context: z
     .object({
       via: z.record(id, z.enum(['local', 'index', 'place', 'source'])),
@@ -165,6 +166,7 @@ const episode = z.object({
   cues: tags,
   source: z.array(id).max(20000),
   consequence: id.optional(),
+  aftermath: yes.optional(),
   inspiredBy: id.optional(),
   body: text.optional(),
   notedAt: id.optional(),
@@ -201,11 +203,50 @@ const thread = z.object({
     .max(20000)
     .optional(),
 });
+const short = z.string().trim().min(1).max(500);
+export const atlasSchema = z.object({
+  layout: z.int().min(0).max(0xffffffff),
+  spots: z
+    .array(
+      z.object({
+        place: label,
+        event: short,
+        cause: short,
+        object: short,
+        provenance: short,
+        use: short,
+        action: short.optional(),
+        resident: z.string().min(1).max(12).optional(),
+      })
+    )
+    .min(1)
+    .max(4),
+});
+const edition = z.object({
+  atlas: atlasSchema,
+  map: face,
+  prologue: face,
+  objects: z.array(image).max(4).optional(),
+});
+const puppet = z.object({
+  runtime: z
+    .string()
+    .max(12_000_000)
+    .regex(/^UDJMUlQ[A-Za-z0-9+/]+={0,2}$/),
+  bundle: z
+    .string()
+    .max(16_000_000)
+    .regex(/^UEsDB[A-Za-z0-9+/]+={0,2}$/),
+  layers: z.int().min(1).max(128),
+  parameters: z.int().min(1).max(1000),
+});
 const archive = z.object({
   version: z.literal(1),
   id,
-  seed,
-  book,
+  seed: seedSchema,
+  book: bookSchema,
+  edition: edition.optional(),
+  puppet: puppet.optional(),
   day,
   period,
   remote: yes,
@@ -248,6 +289,12 @@ export function restoreArchive(raw: string): Save {
   const result = archive.safeParse(value);
   if (!result.success) throw invalid();
   const s: Save = { ...result.data, id: newId(), parent: result.data.id, revision: 0, updated: Date.now() };
+  if (
+    s.edition &&
+    (s.edition.atlas.spots.some((p) => !s.book.places.includes(p.place)) ||
+      (s.edition.objects && s.edition.objects.length !== s.edition.atlas.spots.length))
+  )
+    throw invalid();
   const seen = new Map<string, number>();
   let date = 1,
     closed = false,
@@ -258,11 +305,25 @@ export function restoreArchive(raw: string): Save {
     if (t.kind === 'advance' && dayOf(date) === 7) throw invalid();
     if (t.kind === 'advance' || t.kind === 'continue') date++;
     if (t.day !== date || !s.places.includes(t.location)) throw invalid();
-    if (
-      t.scene.guest &&
-      (t.remote || t.kind !== 'talk' || localGuest(s, t.text)?.name !== t.scene.guest.name)
-    )
-      throw invalid();
+    if (t.replyTo) {
+      const idx = seen.get(t.replyTo);
+      if (
+        t.kind !== 'talk' ||
+        idx === undefined ||
+        privateTurn(s.turns[idx]) ||
+        !t.recalled.includes('scene:' + t.replyTo)
+      )
+        throw invalid();
+    }
+    if (t.scene.guest) {
+      const speaker = localGuest(s, t.text, t.location);
+      if (
+        t.remote ||
+        (t.kind !== 'talk' && !(t.kind === 'move' && speaker?.local)) ||
+        speaker?.name !== t.scene.guest.name
+      )
+        throw invalid();
+    }
     closed = t.kind === 'resolve';
     if (closed) {
       if (dayOf(date) !== 7 || s.chapters[n]?.week !== n + 1) throw invalid();

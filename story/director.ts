@@ -17,7 +17,7 @@ import {
   mappedPlace,
 } from './memory.ts';
 import { settlement, similarity } from './continuity.ts';
-import { turningPoints } from './arc.ts';
+import { aftermathScene, turningPoints } from './arc.ts';
 import { sequence, progressContext, unverifiedGrant } from './sequence.ts';
 import { effectContext } from './effects.ts';
 import { repeatedGoal, currentConflict, reviewSequel } from './nextChapter.ts';
@@ -32,6 +32,7 @@ import {
   receipts,
   lifeEvents,
   currentInterests,
+  personalHistory,
   repeatsResolution,
 } from './timeline.ts';
 import { boundaries } from './commitments.ts';
@@ -320,7 +321,7 @@ export function history(s: Save) {
     ]);
 }
 
-type IndexEntry = Pick<Reflection, 'summary' | 'cues' | 'evidence' | 'stance' | 'consequence'>;
+type IndexEntry = Pick<Reflection, 'summary' | 'cues' | 'evidence' | 'stance' | 'consequence' | 'aftermath'>;
 type PrivateDay = Omit<Reflection, keyof IndexEntry>;
 
 // The shared indexer cannot see the diary, backstage tensions or tomorrow's
@@ -347,7 +348,7 @@ async function indexDay(model: Model, s: Save, signal?: AbortSignal): Promise<In
     fragments[i] = row;
     full.add(scene);
   }
-  type Choices = IndexEntry & { main: string; echo: string };
+  type Choices = IndexEntry & { main: string; echo: string; stage?: 'changed' | 'pending' };
   const index = await generate<Choices>(
     model,
     {
@@ -363,11 +364,15 @@ async function indexDay(model: Model, s: Save, signal?: AbortSignal): Promise<In
         片段: fragments,
         选择方法:
           'main 选最值得记住的一幕编号，echo 选另一幕相关但不同的经历。consequence 独立选出明确改变以后处境或人际关系的一幕，例如和解、失约、告别、实际成功或失败。仅有打算、猜想、气氛不算。没有就选 0。',
+        阶段说明: model.splitDirection
+          ? 'stage 仅判断这一幕以后是否应演余波。事情已经办完、机会已过或两个人已经把心结说开，选 changed。刚到门口、答应尝试、暂时卡住、准备明天再试、没有确凿变化都选 pending。不得据此推断心愿是否达成。'
+          : undefined,
       },
       fields: {
         main: { one: ids },
         echo: { one: ['0', ...ids] },
         consequence: { one: ['0', ...ids] },
+        ...(model.splitDirection ? { stage: { one: ['changed', 'pending'] } } : {}),
         summary:
           '用一句具体短语概括选中片段中谁做了什么和直接结果。35字内。只概括原话，不猜意图和后续，不把打算写成已完成。',
         cues: list('共同记忆搜索词，可含人物、物件、承诺、话题、别称', 3, 6),
@@ -404,7 +409,7 @@ async function indexDay(model: Model, s: Save, signal?: AbortSignal): Promise<In
     summary,
     cues: index.cues,
     ...(source ? { evidence: index.evidence, stance: index.stance } : {}),
-    ...(consequence ? { consequence } : {}),
+    ...(consequence ? { consequence, ...(index.stage === 'changed' ? { aftermath: true } : {}) } : {}),
   };
 }
 
@@ -572,12 +577,13 @@ export async function reflect(
     );
   const resting = restingTopics(s);
   const unrelated = (v: string) => !containsTopic(resting, v) && !privateItems.some((w) => v.includes(w));
+  const pause = !path?.visit && aftermathScene(s, index);
   // Diary writing gets no list of props, past diary titles, or the shop
   // where the two met. Those lists tend to turn into a repeated itinerary.
   const goal =
     s.chapters.length === weekOf(s.day)
       ? s.chapters.at(-1)?.nextGoal
-      : result || path?.visit
+      : result || path?.visit || pause
         ? undefined
         : s.goal;
   const daysOff = !goal;
@@ -602,6 +608,9 @@ export async function reflect(
       ...(daysOff ? [] : [s.book.identity, s.book.past]),
     ],
     工作以外的生活: currentInterests(s),
+    亲口说过的经历按日期记录只作前情: daysOff
+      ? personalHistory(s, s.day, result ?? path?.visit?.t).filter(([, line]) => unrelated(line))
+      : undefined,
     已经改变的处境以原文为准: lifeEvents(s, index.consequence),
     不能倒退的变化: effectContext(s),
     今天决定留下的余波: ripple
@@ -612,11 +621,16 @@ export async function reflect(
           '这些是已经发生的原文。只取由此多出或失去的一种选择。写明天生活里的一件小事和她自己的顾虑，不能重做、推翻结果或另派任务。',
         ]
       : undefined,
-    目标已有结果: ripple
-      ? '从心愿的后果走向她工作以外本来就在意的人和事，别添加新的任务。'
-      : daysOff
-        ? '原来最费心的事情已经告一段落。把多出来的时间花在平常顾不到的一段关系或兴趣上，主动改变和别人相处的方式。不要换一种材料做原来的事。'
-        : undefined,
+    今天的变化如何影响明天: pause
+      ? '心愿尚未判定。本人说过的经历优先于开局小传。已经试过的事情不能再说成初次尝试，不能重复之前的行程、另约一遍或臆断已经成功。明天先过自己的一天，试着让最近的相处改变一个生活习惯，给对方一个意料之外、情理之中的回应。'
+      : undefined,
+    目标已有结果: pause
+      ? undefined
+      : ripple
+        ? '从心愿的后果走向她工作以外本来就在意的人和事，别添加新的任务。'
+        : daysOff
+          ? '原来最费心的事情已经告一段落。把多出来的时间花在平常顾不到的一段关系或兴趣上，主动改变和别人相处的方式。不要换一种材料做原来的事。'
+          : undefined,
     与玩家相处时已经做到的事: daysOff
       ? dayTurns(s)
           .slice(-2)
@@ -637,11 +651,13 @@ export async function reflect(
     已经办完: now.已经发生不可再次交付或收费.filter((x) => unrelated(String(x[2]))).slice(-2),
   };
   const planFields = {
-    intent: ripple
-      ? '只写这件事的余波。改变给她腾出了什么时间，或使她得面对谁？写她明天自己选的一件日常小事，30字内'
-      : daysOff
-        ? '不做工作或相似事情。她明天想主动改变一段怎样的关系，或者跨过什么个人难关？写出能做到的具体行为，30字内'
-        : '明天她基于最新进展、为实现愿望决定亲自做的新行动，30字内',
+    intent: pause
+      ? '从今天不同于以往的一点出发，换一个她在乎的人或一件生活小事。别重复这几天的行程或约人重做。30字内'
+      : ripple
+        ? '只写这件事的余波。改变给她腾出了什么时间，或使她得面对谁？写她明天自己选的一件日常小事，30字内'
+        : daysOff
+          ? '不做工作或相似事情。她明天想主动改变一段怎样的关系，或者跨过什么个人难关？写出能做到的具体行为，30字内'
+          : '明天她基于最新进展、为实现愿望决定亲自做的新行动，30字内',
     friction: ripple
       ? '以前不用选、现在却有点为难的两件小事。约束从已发生的事和性格里来，30字内'
       : daysOff

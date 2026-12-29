@@ -1,6 +1,6 @@
 import type { TextConfig, ArtConfig } from './types.ts';
 import { packContext, type ContextRead } from './context.ts';
-import { assignedModel, director, together, writer, writingTeam } from './collaboration.ts';
+import { assignedModel, banana, director, together, writer, writingTeam } from './collaboration.ts';
 import { chatRequest } from './sampling.ts';
 
 export const localDefaults: TextConfig = {
@@ -50,6 +50,8 @@ export function remoteArtEndpoint(value: string) {
 // Only an explicit new selection can change the cloud service. Never
 // restore the retired local renderer or inherit a key from another URL.
 export function savedArt(config?: Partial<ArtConfig>, version?: number): ArtConfig {
+  if (version === 2 && config?.provider === 'aimon' && config.model === banana)
+    return { ...artDefaults, model: banana };
   if (version === 2 && config?.provider && ['openai', 'gemini', 'gradio'].includes(config.provider)) {
     try {
       if (config.provider !== 'gemini') remoteArtEndpoint(config.base ?? '');
@@ -272,6 +274,7 @@ export async function sendJson(
       401: '密钥无效',
       403: '没有访问权限',
       404: '请检查模型名与接口地址',
+      409: '服务端会话冲突。已保留当前内容，请更换模型或稍后重试。',
       429: '请求过多或余额不足',
       502: '上游没有正常返回。当前进度已保留，可稍后重试。',
       503: '模型尚未就绪',

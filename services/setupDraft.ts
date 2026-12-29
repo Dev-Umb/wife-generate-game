@@ -1,4 +1,13 @@
-import { newId, type Book, type Emotion, type Expressions, type Seed } from '../story/types.ts';
+import type { PreparationMode } from '../story/preparation.ts';
+import {
+  newId,
+  type Book,
+  type Edition,
+  type Emotion,
+  type Expressions,
+  type Puppet,
+  type Seed,
+} from '../story/types.ts';
 
 export interface Manuscript {
   seed: Seed;
@@ -11,6 +20,10 @@ export interface Manuscript {
   legacyId?: string;
   placeArt: boolean;
   openingOnly?: boolean;
+  preparation?: string;
+  preparationMode?: PreparationMode;
+  /** The world & appearance used to build the current set of cards. */
+  prepared?: Book;
 }
 export interface Study {
   kind: 'portrait' | 'background';
@@ -19,6 +32,8 @@ export interface Study {
   prompt: string;
 }
 export interface DraftPictures {
+  puppet?: Puppet;
+  edition?: Edition;
   study?: Study;
   portrait: string;
   ground: string;
@@ -108,6 +123,7 @@ export function makeWriter(initial?: Workspace) {
   let last = Promise.resolve();
   let pending = 0;
   return {
+    id,
     save(text: Manuscript, images: DraftArt) {
       const seq = ++pending;
       last = last

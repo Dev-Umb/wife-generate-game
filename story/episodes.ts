@@ -85,7 +85,7 @@ export function arrangements(s: Save) {
     if (thread.kind || thread.state !== 'open' || hidden.has(thread.source)) return [];
     const i = s.turns.findIndex((t) => t.id === thread.source);
     const t = s.turns[i];
-    if (!t) return [];
+    if (!t || (t.scene.guest && !thread.manual)) return [];
     const parts = statements(t.text);
     const at = parts.findIndex((x) => x.includes(thread.text) || thread.text.includes(x));
     if (

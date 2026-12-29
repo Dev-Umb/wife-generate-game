@@ -1,5 +1,6 @@
 import { list, type Model } from './model.ts';
-import { isMuted, norm, grams } from './memory.ts';
+import { isMuted, norm, grams, privateTurn } from './memory.ts';
+import { inVoice } from './reference.ts';
 import { solo } from './commands.ts';
 import { carried, disputedItem } from './inventory.ts';
 import { receipts } from './timeline.ts';
@@ -9,7 +10,26 @@ import { clockIssue } from './calendar.ts';
 import { fixtureIssue } from './setting.ts';
 import { effectIssue } from './effects.ts';
 import { asksForComparison, visibleParts } from './voices.ts';
-import type { Save, Command, Scene } from './types.ts';
+import { command, lastTurn, type Save, type Command, type Scene } from './types.ts';
+
+/** Explicitly requested writing help. In a branch, the caller must pass
+ * only the history up to the decision, never the outcome being changed. */
+export async function freshOptions(model: Model, s: Save, signal: AbortSignal) {
+  const t = lastTurn(s);
+  const alone = privateTurn(t);
+  if (
+    s.episodes.some(
+      (e) => (e.suppressed || e.supersededBy || (!alone && e.owner === 'player')) && e.source.includes(t.id)
+    )
+  )
+    throw new Error('这一幕已经停用，无法据此生成回应。');
+  const draft = { ...t.scene, options: [] as string[] };
+  const c = { ...command(t.kind, t.text), alone };
+  await playerOptions(inVoice(model, s.seed), alone ? { ...s, remote: true } : s, c, draft, signal);
+  signal.throwIfAborted();
+  if (!draft.options.length) throw new Error('这次没有找到符合场景的回应。可以再试一次，或写下自己的行动。');
+  return draft.options;
+}
 
 /** Suggestions are never facts. A bad one should not discard a valid scene,
  * restart generation or remove the option to type something entirely new. */
@@ -226,11 +246,18 @@ export async function playerOptions(
   if (valid.length === 2 && norm(valid[0]) !== norm(valid[1])) return;
   p.options = [...new Set(valid)];
   const privateScene = solo(s, c);
+  const guest = !privateScene && !s.remote && !allowOption ? p.guest : undefined;
   const mode = privateScene
     ? '我在独处。只写我眼下能独自做的事情，不联系别人。'
     : s.remote
       ? '我收到对方的消息。两项都直接写我发出的消息正文，用“你”称呼对方，不能有第三人称、转述、当面动作、括号或旁白。回应对方话里的一个细节，再给一句允许她做决定的话。'
-      : '第一条必须纯对白，直接写一句玩家当面说的话，15字内。第二条写一个我主动做的动作或不同方向的对白，20字内。不能凭空拿出现场没有的道具。不要加序号或解释。';
+      : guest
+        ? '在场有三个人。第一条直接叫「' +
+          guest.name +
+          '」，用他的名字和逗号开头，以问号结尾，接他的回答提出一件可以当场尝试的事。第二条和' +
+          s.book.name +
+          '说，或做个动作，看看两个人会怎么反应。不能替人答应、编造输赢或复述问题。'
+        : '第一条必须纯对白，直接写一句玩家当面说的话，15字内。第二条写一个我主动做的动作或不同方向的对白，20字内。不能凭空拿出现场没有的道具。不要加序号或解释。';
   try {
     const replacement = await model.ask<{ options: string[] }>(
       {
@@ -240,7 +267,9 @@ export async function playerOptions(
         instruction:
           '你是' +
           self +
-          '。这是一个双人对话，你只写' +
+          '。这是' +
+          (guest ? '三人同场' : '双人对话') +
+          '，你只写' +
           self +
           '下一步的两种可选回应。每条只有一句简短对白或一个动作，不写冒号和引号，不把两者拼在一起。始终用第一人称“我”代表' +
           self +
@@ -262,6 +291,7 @@ export async function playerOptions(
               需遵守: [s.book.law, s.seed.rules, s.seed.limits],
               我刚说过或做过: correcting ? undefined : c.text,
               我看见: p.action || undefined,
+              当场另一人和原话: guest ? [guest.name, guest.line] : undefined,
               对方发言已标明人物: p.line
                 ? p.line.replace(/我|你/g, (x) => (x === '我' ? s.book.name : self))
                 : undefined,

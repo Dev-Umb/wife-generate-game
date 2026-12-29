@@ -2,7 +2,7 @@
  * never an arbitrary API path or upstream host. Key material stays here. */
 import type { Connect, Plugin } from 'vite';
 import { execFile } from 'node:child_process';
-import { director, writer } from '../story/collaboration.ts';
+import { banana, director, gameArt, writer } from '../story/collaboration.ts';
 import { chatRequest } from '../story/sampling.ts';
 
 const base = 'https://aimon.umb.ink/v1';
@@ -31,7 +31,7 @@ function gameCredential(scope: 'story' | 'image'): Promise<string> {
   });
 }
 export function credentialScope(body: Record<string, unknown>) {
-  if (body.kind === 'art' && body.model === 'gpt-image') return 'image';
+  if (body.kind === 'art' && gameArt(body.model)) return 'image';
   if (body.kind === 'text' && (body.model === writer || body.model === director)) return 'story';
   if (body.kind === 'text' || body.kind === 'catalog') return 'text';
 }
@@ -105,7 +105,7 @@ export function gameRequest(body: Record<string, unknown>) {
     };
   if (
     body.kind === 'art' &&
-    model === 'gpt-image' &&
+    gameArt(model) &&
     prompt.length <= 3000 &&
     typeof size === 'string' &&
     ['1024x1536', '1024x1024', '1536x1024'].includes(size)
@@ -123,93 +123,152 @@ export function hitOutputLimit(data: { choices?: { finish_reason?: unknown }[] }
   const reason = data?.choices?.[0]?.finish_reason;
   return typeof reason === 'string' && /^(?:length|max_tokens)$/i.test(reason);
 }
+/** One validated request path for interactive calls and persisted preparation jobs.
+ * Never echo an upstream body, user-provided URL, or arbitrary exception message. */
+export class RelayFailure extends Error {
+  constructor(
+    message: string,
+    readonly temporary = false,
+    readonly status = 200
+  ) {
+    super(message);
+  }
+}
+export async function dispatchAimon(input: object, abort = new AbortController().signal) {
+  const body = input as Record<string, unknown>;
+  const spec = gameRequest(body);
+  if (!spec) throw new RelayFailure('不支持这个请求或图像格式。', false, 400);
+  const scope = credentialScope(body);
+  const image = scope === 'image';
+  const key =
+    scope === 'story' || scope === 'image' ? await gameCredential(scope) : process.env.AIMON_API_KEY?.trim();
+  if (!key)
+    throw new RelayFailure(
+      image
+        ? '未找到 Aimon 绘图凭据。请解锁本机钥匙串或在服务端设置 AIMON_IMAGE_API_KEY。你可以继续上传图片。'
+        : scope === 'story'
+          ? '未找到故事专用凭据。请解锁本机钥匙串或在服务端设置 AIMON_STORY_API_KEY。'
+          : '自选模型和目录需要在服务端配置 AIMON_API_KEY，故事专用凭据只支持 Opus 5.6 与 Gemini Neon。'
+    );
+  abort.throwIfAborted();
+  const signal = AbortSignal.any([abort, AbortSignal.timeout(image ? 285000 : 145000)]);
+  const post = (data?: Record<string, unknown>) =>
+    fetch(spec.url, {
+      method: spec.data || spec.form ? 'POST' : 'GET',
+      headers: {
+        Authorization: 'Bearer ' + key,
+        ...(spec.form ? {} : { 'Content-Type': 'application/json' }),
+      },
+      body: spec.form ?? (data ? JSON.stringify(data) : undefined),
+      redirect: 'error',
+      signal,
+    });
+  try {
+    let { response: upstream, omitted } =
+      spec.data && 'messages' in spec.data
+        ? await chatRequest(spec.data, post, signal)
+        : { response: await post(spec.data), omitted: undefined };
+    let used = body.model;
+    // The gateway rejects this request *before* dispatch. Never replay an
+    // ambiguous timeout, an edit, a different 409, or any other provider failure.
+    if (image && body.model === 'gpt-image' && upstream.status === 409) {
+      const code = (await upstream.json().catch(() => null))?.error?.code;
+      if (code === 'session_restart_required') {
+        if (spec.form || !spec.data)
+          throw new RelayFailure(
+            'Aimon 未能建立 GPT 参考图会话（409）。已保留原画。可取消「参考立绘」改用文字绘制，或稍后再试。'
+          );
+        signal.throwIfAborted();
+        used = banana;
+        upstream = await post({ ...spec.data, model: banana });
+      }
+    }
+    if (!upstream.ok) {
+      if (!upstream.bodyUsed) await upstream.body?.cancel();
+      const status = upstream.status >= 400 ? upstream.status : 502;
+      const msg: Record<number, string> = {
+        400: '服务不支持这次请求，请检查模型和输入。',
+        401: '请检查服务端凭据。',
+        403: '服务端凭据无权使用此模型。',
+        409: '模型会话冲突，请稍后重试或更换模型。',
+        429: '请求过多或余额不足，请稍后再试。',
+        502: '上游没有正常返回，已保留进度。',
+        503: '模型尚未就绪，请稍后再试。',
+        504: '上游等待超时，已保留进度。',
+      };
+      throw new RelayFailure(
+        `Aimon ${status} · ${msg[status] || '请求未完成，请稍后再试。'}`,
+        [408, 500, 502, 503, 504].includes(status)
+      );
+    }
+    const data = await upstream.json();
+    if (body.kind === 'catalog') {
+      const models = Array.isArray(data?.data)
+        ? data.data
+            .map((m: { id: string }) => m.id)
+            .filter((m: unknown) => typeof m === 'string' && modelName.test(m))
+        : [];
+      return { models };
+    }
+    if (!image && hitOutputLimit(data))
+      throw new RelayFailure('模型达到输出上限，未收到完整内容。当前进度已保留。');
+    const result = image ? data?.data?.[0]?.b64_json : data?.choices?.[0]?.message?.content;
+    if (typeof result !== 'string' || result.includes(key) || (image && result.length > 16 * 1024 * 1024))
+      throw new RelayFailure('上游未返回可用内容，请检查所选模型和接口。');
+    return { result, omitted, ...(image ? { model: used } : {}) };
+  } catch (err) {
+    abort.throwIfAborted();
+    if (err instanceof RelayFailure) throw err;
+    throw new RelayFailure('Aimon 请求未完成，请检查服务和模型。', true);
+  }
+}
+
+type Handler = (body: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>;
+export function localJson(handler: Handler, references = false): Connect.NextHandleFunction {
+  return async (req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Cache-Control', 'no-store');
+    const end = (data: unknown, status = 200) => {
+      if (res.destroyed) return;
+      res.statusCode = status;
+      res.end(JSON.stringify(data));
+    };
+    if (
+      req.method !== 'POST' ||
+      !/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '') ||
+      !localOrigin(req.headers.host || '', req.headers.origin || '', req.socket.remoteAddress || '')
+    )
+      return end({}, 403);
+    const abort = new AbortController();
+    res.once('close', () => abort.abort());
+    try {
+      req.setEncoding('utf8');
+      let raw = '';
+      const limit =
+        references && req.headers['x-after-seven-reference'] === '1' ? (maxArt * 4) / 3 + 16000 : 125000;
+      for await (const chunk of req) {
+        raw += chunk;
+        if (raw.length > limit) return end({}, 413);
+      }
+      const body = JSON.parse(raw);
+      if (
+        !body ||
+        typeof body !== 'object' ||
+        Array.isArray(body) ||
+        (raw.length > 125000 && !body.reference)
+      )
+        return end({}, 400);
+      end(await handler(body, abort.signal));
+    } catch (err) {
+      if (err instanceof RelayFailure) end({ error: err.message, temporary: err.temporary }, err.status);
+      else if (err instanceof SyntaxError) end({}, 400);
+      else end({ error: '本机服务未完成这次请求，请稍后再试。', temporary: true });
+    }
+  };
+}
 export function aimon(): Plugin {
   const mount = (server: { middlewares: Connect.Server }) => {
-    server.middlewares.use('/__after-seven/aimon', async (req, res) => {
-      res.setHeader('Content-Type', 'application/json');
-      res.setHeader('Cache-Control', 'no-store');
-      const end = (data: object, status = 200) => {
-        if (res.destroyed) return;
-        res.statusCode = status;
-        res.end(JSON.stringify(data));
-      };
-      if (
-        req.method !== 'POST' ||
-        !req.headers['content-type']?.startsWith('application/json') ||
-        !localOrigin(req.headers.host || '', req.headers.origin || '', req.socket.remoteAddress || '')
-      )
-        return end({}, 403);
-      const abort = new AbortController();
-      res.once('close', () => abort.abort());
-      try {
-        req.setEncoding('utf8');
-        let raw = '';
-        const limit = req.headers['x-after-seven-reference'] === '1' ? (maxArt * 4) / 3 + 16000 : 125000;
-        for await (const chunk of req) {
-          raw += chunk;
-          if (raw.length > limit) return end({}, 413);
-        }
-        const body = JSON.parse(raw);
-        if (!body || typeof body !== 'object' || Array.isArray(body)) return end({}, 400);
-        const spec = gameRequest(body);
-        if (!spec || (raw.length > 125000 && !spec.form)) return end({}, 400);
-        const scope = credentialScope(body);
-        const image = scope === 'image';
-        const key =
-          scope === 'story' || scope === 'image'
-            ? await gameCredential(scope)
-            : process.env.AIMON_API_KEY?.trim();
-        if (!key)
-          return end({
-            error: image
-              ? '未找到 Aimon 绘图凭据。请解锁本机钥匙串或在服务端设置 AIMON_IMAGE_API_KEY。你可以继续上传图片。'
-              : scope === 'story'
-                ? '未找到故事专用凭据。请解锁本机钥匙串或在服务端设置 AIMON_STORY_API_KEY。'
-                : '自选模型和目录需要在服务端配置 AIMON_API_KEY，故事专用凭据只支持 Opus 5.6 与 Gemini Neon。',
-          });
-        if (abort.signal.aborted) return;
-        const signal = AbortSignal.any([
-          abort.signal,
-          AbortSignal.timeout(body.kind === 'art' ? 285000 : 145000),
-        ]);
-        const post = (data?: Record<string, unknown>) =>
-          fetch(spec.url, {
-            method: spec.data || spec.form ? 'POST' : 'GET',
-            headers: {
-              Authorization: 'Bearer ' + key,
-              ...(spec.form ? {} : { 'Content-Type': 'application/json' }),
-            },
-            body: spec.form ?? (data ? JSON.stringify(data) : undefined),
-            redirect: 'error',
-            signal,
-          });
-        const { response: upstream, omitted } =
-          spec.data && 'messages' in spec.data
-            ? await chatRequest(spec.data, post, signal)
-            : { response: await post(spec.data), omitted: undefined };
-        if (!upstream.ok) {
-          if (!upstream.bodyUsed) await upstream.body?.cancel();
-          return end({}, upstream.status >= 400 ? upstream.status : 502);
-        }
-        const data = await upstream.json();
-        if (body.kind === 'catalog') {
-          const models = Array.isArray(data?.data)
-            ? data.data
-                .map((m: { id: string }) => m.id)
-                .filter((m: unknown) => typeof m === 'string' && modelName.test(m))
-            : [];
-          return end({ models });
-        }
-        if (!image && hitOutputLimit(data))
-          return end({ error: '模型达到输出上限，未收到完整内容。当前进度已保留。' });
-        const result = image ? data?.data?.[0]?.b64_json : data?.choices?.[0]?.message?.content;
-        if (typeof result !== 'string' || result.includes(key))
-          return end({ error: '上游未返回可用内容，请检查所选模型和接口。' });
-        end({ result, omitted });
-      } catch {
-        end({ error: 'Aimon 请求未完成，请检查服务和模型。', temporary: true });
-      }
-    });
+    server.middlewares.use('/__after-seven/aimon', localJson(dispatchAimon, true));
   };
   return { name: 'after-seven-aimon', configureServer: mount, configurePreviewServer: mount };
 }

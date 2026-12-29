@@ -1,7 +1,7 @@
 import { isMuted, visibleTurns, grams, formerChapters, availableMemories } from './memory.ts';
 import { activePlan, restingTopics, openingContext } from './attention.ts';
 import { settlement, changesSubject, stepsBack } from './continuity.ts';
-import { skipsTime } from './timeline.ts';
+import { changedRelationship, dueDay, skipsTime } from './timeline.ts';
 import { laterToday } from './meetings.ts';
 import { openingRelation } from './objects.ts';
 import { dayOf, timeOf, weekOf, type Save, type Scene, type Command } from './types.ts';
@@ -161,6 +161,59 @@ export function afterAttempt(s: Save, c: Command) {
   };
 }
 
+/** A consequence and a win are independent. Give a setback one quiet
+ * day. After a change of circumstances, wait for a new choice instead of
+ * staging the entire trip again. Only affects the director's initiative.
+ * At bedtime the new shared index isn't in the save yet. */
+export function aftermathScene(s: Save, tonight?: { consequence?: string; aftermath?: boolean }) {
+  const target = tonight ? s.day + 1 : s.day;
+  const week = weekOf(s.day);
+  if (
+    dayOf(target) < 3 ||
+    weekOf(target) !== week ||
+    settlement(s) ||
+    s.chapters.length >= week ||
+    s.threads.some(
+      (t) => t.state === 'open' && !t.kind && dueDay(t.text, t.day) === target && !isMuted(s, t.source)
+    )
+  )
+    return;
+  const visible = visibleTurns(s).filter((t) => weekOf(t.day) === week);
+  const facts = new Map<string, { day: number; aftermath?: boolean }>();
+  for (const e of s.episodes)
+    if (
+      e.owner === 'shared' &&
+      e.day < target &&
+      e.consequence &&
+      !e.suppressed &&
+      !e.supersededBy &&
+      e.source.includes(e.consequence)
+    )
+      facts.set(e.consequence, e);
+  if (tonight?.consequence) facts.set(tonight.consequence, { day: s.day, aftermath: tonight.aftermath });
+  if (!facts.size) return;
+  const concrete = [...grams(s.goal)].filter(
+    (w) => !/自己|亲自|一个|一次|终于|这周|可以|希望|完成|一起|好好|朋友|[你我她他的了是]/.test(w)
+  );
+  const related = visible.filter((t) =>
+    concrete.some((w) => t.scene.action.includes(w) || t.scene.line.includes(w))
+  );
+  for (const source of [...visible].reverse()) {
+    const fact = facts.get(source.id);
+    if (!fact || source.day !== fact.day || source.scene.goalStatus !== 'advanced') continue;
+    const lasting = fact.aftermath || changedRelationship(source);
+    if (!lasting && (source.day !== target - 1 || dayOf(target) > 5)) continue;
+    if (
+      !related.some((t) => t.day < source.day) ||
+      !related.some((t) => t.day === source.day && t.scene.goalStatus === 'advanced')
+    )
+      continue;
+    // Direct later evidence, including a setback, re-opens the question.
+    if (visible.slice(visible.indexOf(source) + 1).some((t) => t.scene.pivot || t.scene.goalProof)) return;
+    return source;
+  }
+}
+
 /** The scene budget is a request for a choice, never an appointment for
  * a particular plot event. Deliberate digressions and quiet time win. */
 export function initiative(s: Save, c: Command) {
@@ -169,6 +222,7 @@ export function initiative(s: Save, c: Command) {
     changesSubject(c) ||
     skipsTime(c.text) ||
     settlement(s) ||
+    ((c.kind === 'resolve' || (!c.text && ['advance', 'act'].includes(c.kind))) && aftermathScene(s)) ||
     changedCircumstance(s, c) ||
     sequence(s)?.visit
   )

@@ -4,11 +4,14 @@ import type { TextConfig } from './types.ts';
  * used for these two models and never for an arbitrary catalogue entry. */
 export const writer = 'gemini-4-neon';
 export const director = 'claude-opus-5-6';
+export const banana = 'gemini-nano-banana-3';
+export const gameArt = (model: unknown) => model === 'gpt-image' || model === banana;
 export const together: TextConfig = { provider: 'aimon', base: '', model: writer, director, key: '' };
 
 // Classify work by what it produces. All reader-facing dialogue, prose,
 // character notes, letters, coda and options stay with the writer.
 const editorial = new Set([
+  'world_cards',
   'world',
   'premise',
   'criterion',

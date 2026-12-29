@@ -10,7 +10,7 @@ import { isMuted, playerView, recall, rememberTurn, statements, rememberPlayer }
 import { continuityIssue, reservationIssue, stepsBack } from '../story/continuity.ts';
 import { asksForEvent } from '../story/recollection.ts';
 import { testimony } from '../story/testimony.ts';
-import { timeIssue } from '../story/timeline.ts';
+import { agreements, timeIssue } from '../story/timeline.ts';
 import { directOffer, offerIssue, replyRequest, replyDirection } from '../story/speech.ts';
 
 const talk = (text: string) => command('talk', text);
@@ -276,4 +276,46 @@ test('the character can reject an invitation but ignoring the actual question tr
     ),
     ''
   );
+});
+test('a wager made with a guest stays theirs on a return visit', async () => {
+  const s = await play(fresh(), command('begin'), fake());
+  const wager = '猜错了就把我的画送你';
+  const model = fake((t) =>
+    t.name === 'cast'
+      ? {
+          ...proposal({
+            action: '小郑藏起硬币。',
+            line: '我来作证。',
+            agreement: wager,
+            item: '',
+            cues: ['硬币', '正面', '画'],
+          }),
+          answer: '行，你先猜。',
+        }
+      : undefined
+  );
+  const first = await play(s, talk('小郑，' + wager + '。我们猜正反，好吗？'), model, undefined, undefined, {
+    suggestions: false,
+  });
+  const turn = lastTurn(first);
+  assert.equal(turn.scene.guest?.name, '小郑');
+  assert.equal(first.threads.length, 0);
+  const old = { id: turn.id, text: wager, state: 'open' as const, day: first.day, source: turn.id };
+  first.threads.push(old);
+  assert.deepEqual(agreements(first), []);
+  first.threads[0].manual = true;
+  assert.deepEqual(agreements(first), [wager]);
+  first.threads = [];
+  const ask = fake((t) =>
+    t.name === 'cast'
+      ? {
+          ...proposal({ action: '小郑松开手。', line: '猜得好！', item: '', cues: ['硬币', '正面', '画'] }),
+          answer: '正面朝上，猜对了。',
+        }
+      : undefined
+  );
+  await play(first, talk('小郑，我猜正面朝上，能揭晓了吗？'), ask, undefined, undefined, {
+    suggestions: false,
+  });
+  assert.ok(JSON.stringify(ask.requests.find((t) => t.name === 'cast')?.data).includes(wager));
 });

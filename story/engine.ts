@@ -24,6 +24,7 @@ import {
   grams,
   formerChapters,
   availableMemories,
+  sharedQuote,
   reopen,
   recall,
   onReturn,
@@ -75,7 +76,13 @@ import {
   keepsakeIssue,
 } from './evidence.ts';
 import { testimony, missingAnswer, recallLine, disputesScene } from './testimony.ts';
-import { asksCompletion, asksForEvent, recallEvent, missingMemory } from './recollection.ts';
+import {
+  asksCompletion,
+  asksForEvent,
+  recallEvent,
+  missingMemory,
+  invitationWithMemory,
+} from './recollection.ts';
 import {
   carryTimeCut,
   elapsedDirection,
@@ -125,6 +132,7 @@ import { departures, outOfFrame, restoredAfterDeparture, fixtureIssue, fixtures 
 import {
   agencyContext,
   initiative,
+  aftermathScene,
   afterAttempt,
   turningPoints,
   noMovement,
@@ -147,6 +155,7 @@ import {
   type Progress,
 } from './types.ts';
 
+import { localLead } from './atlas.ts';
 export { newSave } from './types.ts';
 
 const actor =
@@ -401,19 +410,27 @@ function recordsFor(s: Save, c: Command) {
   const entrusted = seek && !scope && !owed && !trail?.submission ? keepsake(s, c) : undefined;
   return { scope, owed, trail: entrusted ? undefined : trail, entrusted };
 }
-export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], records = recordsFor(s, c)) {
+export function sceneTask(
+  s: Save,
+  c: Command,
+  selected: Recalled[] = [],
+  records = recordsFor(s, c),
+  combined?: ReturnType<typeof invitationWithMemory>
+) {
   selected = reopen(s, selected);
   const { scope, owed, trail, entrusted } = records;
   const record = owed ?? trail ?? entrusted;
   const recent = recentTurns(s);
-  const witness = testimony(s, c);
+  const witness = combined ? { quotes: [], exact: [] } : testimony(s, c);
   const resting = restingTopics(s, c.text);
   const personal = personalTopics(s, c);
   const retired = [...resting, ...personal].filter(
     (word) =>
       !selected.some((m) => m.original.includes(word)) && !witness.quotes.some((q) => q.text.includes(word))
   );
-  const evidence = mentions(s, c.text);
+  const evidence = combined
+    ? s.turns.filter((t) => selected.some((m) => m.sources?.includes(t.id)))
+    : mentions(s, c.text);
   const locationMemory =
     (c.kind === 'move' || c.kind === 'meet') && !changesSubject(c) && !skipsTime(c.text) && !selected.length
       ? onReturn(s)
@@ -432,35 +449,42 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
   // The narrator may have evidenced a visit but not every precondition.
   // Let the character respond to a new personal invitation on its own
   // terms, without granting or replaying the earlier goal to do so.
-  const afterChoice = c.kind === 'resolve' && (!!done || (!!arrival && closingOffer(c)));
+  const experienced = c.kind === 'resolve' && !done && !arrival ? aftermathScene(s) : undefined;
+  const afterChoice = c.kind === 'resolve' && (!!done || !!experienced || (!!arrival && closingOffer(c)));
   const window = finalWindow(s, c);
   const invite = closingOffer(c);
   const performance = stageRequest(s, c) && !cut;
-  const leisure = freeDay(s, c);
-  const recentChange = leisure ? (done ?? arrival?.t ?? changedCircumstance(s, c)) : undefined;
-  const memories =
-    exit ||
-    jumping ||
-    (invite && !afterChoice) ||
-    ((afterChoice || window || performance) && !witness.quotes.length)
-      ? []
-      : [
-          ...selected,
-          ...recall(
-            s,
-            c.text,
-            recent,
-            3000 - selected.reduce((n, x) => n + x.original.length, 0),
-            (ep, text) =>
-              (!recentChange ||
-                ep.pinned ||
-                (ep.owner === 'character' && ep.day >= recentChange.day) ||
-                ep.day > recentChange.day) &&
-              !selected.some((sel) => sel.id === ep.id) &&
-              !ep.source.some((id) => prior.has(id)) &&
-              (!hasRetiredTopic(text, retired) || !!ep.pinned)
-          ),
-        ].slice(0, 4);
+  const leisure =
+    c.text && (witness.quotes.length || scope || record || jumping || exit) ? undefined : freeDay(s, c);
+  const recentChange = leisure
+    ? (done ?? arrival?.t ?? changedCircumstance(s, c) ?? aftermathScene(s))
+    : undefined;
+  const memories = c.replyTo
+    ? []
+    : combined
+      ? selected
+      : exit ||
+          jumping ||
+          (invite && !afterChoice) ||
+          ((afterChoice || window || performance) && !witness.quotes.length)
+        ? []
+        : [
+            ...selected,
+            ...recall(
+              s,
+              c.text,
+              recent,
+              3000 - selected.reduce((n, x) => n + x.original.length, 0),
+              (ep, text) =>
+                (!recentChange ||
+                  ep.pinned ||
+                  (ep.owner === 'character' && ep.day >= recentChange.day) ||
+                  ep.day > recentChange.day) &&
+                !selected.some((sel) => sel.id === ep.id) &&
+                !ep.source.some((id) => prior.has(id)) &&
+                (!hasRetiredTopic(text, retired) || !!ep.pinned)
+            ),
+          ].slice(0, 4);
   const asking =
     !cut && !jumping && (!!scope || !!record || !!witness.quotes.length || needsFacts(c, evidence, memories));
   const past = history(s).filter((d) => !hasRetiredTopic(JSON.stringify(d), retired));
@@ -702,6 +726,12 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
       近期相处给她的感受只作参考: impressions,
       边界: [s.seed.limits, prior.明确不可公开, prior.仍有效的玩家约定或限制],
       本章已经落定: done ? [done.scene.goalStatus, done.scene.goalProof] : undefined,
+      她已亲历的变化: experienced && [
+        experienced.day,
+        experienced.scene.action,
+        experienced.scene.line,
+        '这是已经发生的事，不能重新赴约或推断愿望的每个细节都已满足。',
+      ],
       之前的行动:
         !done && arrival
           ? [arrival.t.day, arrival.quote, '只回应玩家眼前的问题。不能由这次经历推断此前已经达成所有条件。']
@@ -858,6 +888,22 @@ export function sceneTask(s: Save, c: Command, selected: Recalled[] = [], record
     }
   }
   task.instruction += '\n' + rhythm;
+  if (combined) {
+    task.instruction +=
+      '\n玩家同时提出了眼下的邀请和一个旧事问题。两件都要回应。先用查到的原话回答，把那个细节用在当下的决定里。她可以接受、改约或拒绝，玩家尚未兑现的提议不能视作已发生的事实。';
+    task.fields.line =
+      '简短说清上次的具体细节，再说此刻愿不愿意、想怎样做。原话没有提供答案就承认不知道。70字内。';
+    task.data = {
+      ...(task.data as object),
+      精确回忆: undefined,
+      玩家曾说: undefined,
+      当下的提议: combined.now,
+      问到的旧事: combined.past,
+      想起的片段: selected.map((m) => [m.day, m.original]),
+    };
+  }
+  const localEvent = localLead(s, c);
+  if (localEvent && !focused) task.data = { ...(task.data as object), 本地见闻: localEvent };
   return {
     task,
     memories: focused ? [] : memories,
@@ -907,6 +953,7 @@ async function writeSolo(model: Model, s: Save, c: Command, signal?: AbortSignal
             使用: c.itemId ? s.items.find((x) => x.id === c.itemId)?.label : undefined,
             配角仅在本地有关时出现: s.book.cast,
             此地亲历按发生顺序: here.map(({ day, time, input, result }) => [day, time, input, result]),
+            本地见闻: localLead(s, c, true),
             玩家当下行动: c.text,
             改稿要求: issue,
           },
@@ -1020,9 +1067,25 @@ async function writeScene(
   const precise = facts.exact.length > 0 || !!facts.relation;
   const records = recordsFor(s, spoken);
   const specific = !!records.owed || !!records.trail?.submission || !!records.entrusted;
-  const guest = !specific && !records.scope && !skipsTime(c.text) ? addressedGuest(s, spoken) : undefined;
+  const guest = !specific && !records.scope && !skipsTime(c.text) ? addressedGuest(s, c) : undefined;
+  const quote = c.replyTo ? sharedQuote(s, c.replyTo) : undefined;
   const quiet = ['talk', 'meet', 'move', 'advance'].includes(c.kind) && quietQuestion(c.text);
+  if (c.replyTo && (!quote || guest || quiet || pending || specific || records.scope))
+    throw new Error('这条引用只用于两人聊往事。要与旁人交谈、处理物品或约定，请回到自由行动。');
+  const combined =
+    !quote &&
+    !quiet &&
+    !guest &&
+    !pending &&
+    !specific &&
+    !records.scope &&
+    !changesSubject(c) &&
+    !skipsTime(c.text)
+      ? invitationWithMemory(s, c)
+      : undefined;
   if (
+    !quote &&
+    !combined &&
     !guest &&
     !changesSubject(c) &&
     !skipsTime(c.text) &&
@@ -1068,10 +1131,20 @@ async function writeScene(
     }
   }
   const correction = pending ? undefined : disputedItem(s, c);
-  const selected =
-    !guest && !help && !pending && !correction && !specific && c.kind === 'talk' && !changesSubject(c)
-      ? await selectByMeaning(s, c.text, model, progress, signal)
-      : [];
+  if (quote && correction) throw new Error('请在自由行动里先核对这件物品。');
+  // Reopen only the selected source, and give the character a fresh
+  // decision in the ordinary scene writer. A recollection by itself
+  // cannot accept today's invitation or make a meeting.
+  const remembered = combined
+    ? await recallEvent(model, s, { ...c, text: combined.past }, signal)
+    : undefined;
+  const selected = quote
+    ? []
+    : combined
+      ? reopen(s, remembered?.ids.map((id) => ({ id: 'scene:' + id })) ?? [])
+      : !guest && !help && !pending && !correction && !specific && c.kind === 'talk' && !changesSubject(c)
+        ? await selectByMeaning(s, c.text, model, progress, signal)
+        : [];
   const {
     task,
     memories,
@@ -1090,10 +1163,12 @@ async function writeScene(
     leisure,
     window,
     performance,
-  } = sceneTask(s, c, selected, records);
+  } = sceneTask(s, c, selected, records, combined);
   const page = pending && !guest ? await readPage(model, s, c, signal) : undefined;
   const personalHelp =
     help &&
+    !quote &&
+    !combined &&
     !guest &&
     !page &&
     !focused &&
@@ -1179,6 +1254,7 @@ async function writeScene(
     };
   }
   const beat =
+    !quote &&
     !guest &&
     !focused &&
     !afterChoice &&
@@ -1365,6 +1441,11 @@ async function writeScene(
     task.instruction +=
       '\n昨天已经有过一次尝试。今天可以让两个人的关系发生可见的变化，给一句真心话或做一件平常做不到的事。让她本人先行动或开口，不需要有顾客、旁观者或新道具。不得把陪伴或已经发生的事算作新的目标进展。';
   }
+  if (quote) {
+    memories.unshift(quote);
+    task.instruction +=
+      '\n玩家主动提起了一幕共同经历。那时的我和你按原话分清，只让这个片段中一个具体细节改变此刻的选择或心情。人仍在今天，关系、位置和物品以最新事实为准，不要重演、解释旧场面，不把旧提议当成今天的承诺。';
+  }
   const continuity = effectContext(s, c);
   if (!guest && directOffer(c)) {
     const offer = c.text
@@ -1491,6 +1572,7 @@ async function writeScene(
                       : task.data;
       const renewed = !bridge && attempt === 3 && freelyActing;
       const reduce =
+        !quote &&
         attempt === 3 &&
         !bridge &&
         !correction &&
@@ -1523,6 +1605,7 @@ async function writeScene(
                 ...task,
                 data: {
                   ...(renewed ? immediateChoice(s, c, focusWish, issue) : (reframed as object)),
+                  ...(quote ? { 本轮引用的共同经历: quote.original } : {}),
                   引起这次选择的原文只看影响不复述:
                     priorAction && anchored(priorAction.原话) ? priorAction : undefined,
                   外观只供核对不必描写:
@@ -1780,7 +1863,9 @@ async function morning(s: Save, c: Command, model: Model, progress: Progress, si
       owner: 'shared',
       title: day.summary,
       cues: day.cues,
-      ...(day.consequence ? { consequence: day.consequence } : {}),
+      ...(day.consequence
+        ? { consequence: day.consequence, ...(day.aftermath ? { aftermath: true } : {}) }
+        : {}),
       source: today.map((t) => t.id),
     });
   const source =
@@ -1840,7 +1925,9 @@ function recordChanges(s: Save, t: Turn, proposal: Proposal) {
   ) {
     s.places.push(discovery);
   } else t.scene.discovery = '';
-  if (!(t.remote && !t.scene.line)) recordAgreement(s, t, agreement, cancel);
+  // A promise made to a guest is heard in the scene. It is not a date
+  // with the companion and cannot cancel an arrangement made with her.
+  if (!t.scene.guest && !(t.remote && !t.scene.line)) recordAgreement(s, t, agreement, cancel);
   if (t.kind === 'talk' && t.text && !/拒绝|不要|不想|不行|不去/.test(t.text)) {
     s.score = Math.min(
       1000,
@@ -1888,6 +1975,8 @@ export async function play(
   if (c.kind === 'advance' && c.destination && !s.places.includes(c.destination))
     throw new Error('请从地图里选择明天的起点');
   if (c.kind === 'talk' && !c.text.trim()) throw new Error('请写下你想做的事');
+  if (c.replyTo && (c.kind !== 'talk' || c.alone || !sharedQuote(s, c.replyTo)))
+    throw new Error('这段共同经历在本线已不可用，请重新选择。');
   if (c.kind === 'use' && !carried(s, 'player').some((item) => item.id === c.itemId))
     throw new Error('物品不在背包里');
   const next = structuredClone(s);
@@ -2016,7 +2105,8 @@ export async function play(
       c = { ...c, text: messages.redacted };
     }
   }
-  if (!solo(next, c)) rememberChange(next, c);
+  if (c.replyTo && solo(next, c)) throw new Error('要和对方聊起旧事，请直接说想告诉对方的话。');
+  if (!solo(next, c)) rememberChange(next, c, !!addressedGuest(next, c));
   progress(
     c.kind === 'begin' ? '揭开第一幕…' : c.kind === 'resolve' ? '写下这一周的结局…' : '下一幕正在发生…'
   );
@@ -2026,7 +2116,15 @@ export async function play(
   else if (c.kind !== 'resolve' && !proposal.options.length && deferOptions) {
     // The reader can paint and persist the verified scene immediately.
     // Snapshot before recording the response. It is not its own history.
-    const snapshot = structuredClone({ ...next, portrait: '', background: '', frames: {}, faces: {} });
+    const snapshot = structuredClone({
+      ...next,
+      portrait: '',
+      background: '',
+      frames: {},
+      faces: {},
+      puppet: undefined,
+      edition: next.edition ? { atlas: next.edition.atlas } : undefined,
+    });
     deferOptions(async (abort) => {
       abort.throwIfAborted();
       const draft = { ...proposal, options: [] as string[] };
@@ -2051,6 +2149,7 @@ export async function play(
     at: now,
     scene,
     recalled,
+    ...(c.replyTo && recalled.includes('scene:' + c.replyTo) ? { replyTo: c.replyTo } : {}),
     ...('context' in rendered
       ? { context: rendered.context }
       : recalled.length

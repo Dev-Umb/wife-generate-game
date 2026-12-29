@@ -1,4 +1,5 @@
 import { plainBackdrop } from './chroma.ts';
+import { gameArt } from '../story/collaboration.ts';
 import { askAimon, remoteArtEndpoint, geminiURL, sendJson } from '../story/model.ts';
 import type { ArtConfig, Emotion, Expressions, Save } from '../story/types.ts';
 
@@ -164,7 +165,8 @@ export async function illustrate(
   kind: CanvasKind,
   prompt: string,
   signal?: AbortSignal,
-  guide?: string
+  guide?: string,
+  onModel?: (name: string) => void
 ) {
   const { provider, key, model, base } = config;
   const portrait = kind === 'portrait',
@@ -175,10 +177,11 @@ export async function illustrate(
   if (guide && !canGuide(config, kind, guide))
     throw new Error('目前仅支持在 Aimon 选择 gpt-image 后参考常驻立绘。');
   if (provider === 'aimon') {
-    if (model !== 'gpt-image') throw new Error('Aimon 绘图仅使用 gpt-image。');
+    if (!gameArt(model)) throw new Error('请选择 Aimon 的 GPT Image 或 Banana 3。');
     const size = portrait ? '1024x1536' : square ? '1024x1024' : '1536x1024';
     const reference = guide ? await referenceData(guide, timer) : undefined;
     const data = await askAimon({ kind: 'art', model, prompt, size, reference }, timer, 300000);
+    if (gameArt(data.model)) onModel?.(data.model);
     return inline(data.result);
   }
   if (!['gemini', 'openai', 'gradio'].includes(provider))
